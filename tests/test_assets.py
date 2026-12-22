@@ -161,6 +161,18 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(self.requests, [item.url for item in (*COMMON, HY)])
         self.assertFalse(self.model(assets, "qwen3")["installed"])
 
+    async def test_ocr_only_needs_neither_a_model_nor_the_server(self) -> None:
+        assets = self.assets()
+        await self.install(assets, "ocr-only")
+        self.assertCountEqual(self.requests, [OCR.url, ENGLISH.url])
+        self.assertTrue(assets.catalog()["ocr"]["installed"])
+        self.go_offline()
+        paths = await assets.prepare("ocr-only", Event())
+        for path, item in ((paths.ocr, OCR), (paths.data, ENGLISH)):
+            self.assertEqual(path.read_bytes(), CONTENT[item.name])
+        self.assertTrue(os.access(paths.ocr, os.X_OK))
+        self.assertEqual(self.requests, [])
+
     async def test_second_model_reuses_the_shared_files(self) -> None:
         assets = await self.installed()
         self.assertEqual(self.model(assets, "qwen3")["needed"], QWEN.size + EXTRACT_SPACE)
