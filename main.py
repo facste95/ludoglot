@@ -97,6 +97,8 @@ class Plugin:
             return {"active": False, "message": "", "text": ""}
         active = run.session.active
         message = run.message
+        if active and run.roles.warning:
+            message = f"{run.roles.warning} · {message}"
         if active and run.warning:
             message = f"{run.warning} · {message}"
         return {

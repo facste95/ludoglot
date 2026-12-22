@@ -8,7 +8,7 @@ from .assets import Paths
 from .catalog import MODELS, OCR_ONLY
 from .glossary import render
 from .live import TRANSLATE_TIMEOUT
-from .providers import Remote
+from .providers import REPLY_TIMEOUT, Remote
 from .runtime import LocalRuntime, prompt
 
 SUMMARY_LIMIT = 400
@@ -73,6 +73,7 @@ class Roles:
         self.language = language
         self.rules = rules
         self.runtime: LocalRuntime | None = None
+        self.warning = ""
         self._generation = 0
         self._summary = ""
         self._analysis: asyncio.Task[None] | None = None
@@ -118,6 +119,7 @@ class Roles:
         result = await render(text, self.rules, line)
         if (
             generation == self._generation
+            and not self.warning
             and self.analysis.model
             and (not self._analysis or self._analysis.done())
         ):
@@ -132,12 +134,13 @@ class Roles:
             + json.dumps({"summary": self._summary, "line": text}, ensure_ascii=False)
         )
         try:
-            async with asyncio.timeout(TRANSLATE_TIMEOUT):
+            async with asyncio.timeout(
+                REPLY_TIMEOUT if self.analysis.remote else TRANSLATE_TIMEOUT
+            ):
                 result = await self._generate(self.analysis, instruction)
             self._summary = " ".join(result.split())[:SUMMARY_LIMIT]
         except (RuntimeError, ValueError, OSError):
-            # A missing update must not stop subtitles or trigger a different provider.
-            return
+            self.warning = "Analisi sospesa. Verifica il modello e riavvia la sessione."
 
     def pause(self) -> None:
         self._generation += 1

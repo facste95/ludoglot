@@ -299,10 +299,21 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
     async def test_analysis_timeout_does_not_stop_translation(self) -> None:
         roles = await self.started(ai(CLAUDE, GEMINI))
         self.gemini.release.clear()
-        with mock.patch("translate_game.roles.TRANSLATE_TIMEOUT", 0):
+        with mock.patch("translate_game.roles.REPLY_TIMEOUT", 0):
             await roles.translate(KEYS)
             for _ in range(SETTLE_STEPS):
                 await asyncio.sleep(0)
         self.assertTrue(self.gemini.requests)
         self.assertEqual(self.gemini.running, 0)
         self.assertEqual(await roles.translate(DOOR), "da Claude")
+
+    async def test_analysis_failure_warns_and_does_not_repeat_requests(self) -> None:
+        self.gemini.error = RuntimeError("private")
+        roles = await self.started(ai(CLAUDE, GEMINI))
+        await roles.translate(KEYS)
+        await asyncio.sleep(0)
+        self.assertIn("Analisi", roles.warning)
+        self.assertNotIn("private", roles.warning)
+        await roles.translate(DOOR)
+        await asyncio.sleep(0)
+        self.assertEqual(len(self.gemini.requests), 1)
