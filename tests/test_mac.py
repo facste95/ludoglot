@@ -231,3 +231,74 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         )
         for private in PRIVATE:
             self.assertNotIn(private, written)
+
+    async def test_corrupt_local_file_repair_and_local_shutdown(self) -> None:
+        from hashlib import sha256
+
+        from translate_game.catalog import MODELS, Artifact
+
+        blob = b"test model"
+        model = Artifact(
+            "test.gguf", "https://example.invalid", len(blob), sha256(blob).hexdigest()
+        )
+        start = {"cmd": "start", "profile": "", "target": "it", "model": "hy-mt3", "offline": True}
+        folder = self.root / "models"
+        folder.mkdir(exist_ok=True)
+        (folder / model.name).write_bytes(b"x" * model.size)
+        with (
+            mock.patch.dict(MODELS, {"hy-mt3": model}),
+            mock.patch("translate_game.install.urlopen", return_value=io.BytesIO(blob)),
+            mock.patch("translate_game.roles.LocalRuntime", autospec=True) as runtime,
+        ):
+
+            async def ready() -> Message:
+                async with asyncio.timeout(TIMEOUT):
+                    while True:
+                        status = await self.bridge.handle({"cmd": "status"})
+                        if not status.get("loading"):
+                            return status
+                        await asyncio.sleep(0.01)
+
+            await self.bridge.handle(start)
+            self.assert_refused(await ready())
+            runtime.assert_not_called()
+            self.assertFalse((await self.ok("catalog"))["models"][0]["installed"])
+            await self.ok("install", model="hy-mt3")
+            async with asyncio.timeout(TIMEOUT):
+                while (await self.ok("catalog"))["busy"]:
+                    await asyncio.sleep(0.01)
+            await self.bridge.handle(start)
+            self.assertTrue((await ready())["active"])
+            self.assert_refused(await self.bridge.handle(start))
+            self.assertTrue((await ready())["active"])
+            await self.ok("stop")
+            runtime.return_value.close.assert_awaited_once()
+
+    async def test_real_pipe_correlates_replies_and_exits_on_eof_or_signal(self) -> None:
+        import json
+        import os
+        import sys
+
+        for send_signal in (False, True):
+            process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "macos/bridge.py",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                env={**os.environ, "HOME": str(self.folder), "PYTHONPATH": "py_modules"},
+            )
+            try:
+                assert process.stdin and process.stdout
+                process.stdin.write(b'bad json\n{"cmd":"status","id":43}\n')
+                async with asyncio.timeout(TIMEOUT):
+                    reply = json.loads(await process.stdout.readline())
+                    self.assertEqual((reply["id"], reply["active"]), (43, False))
+                    if send_signal:
+                        process.terminate()
+                    else:
+                        process.stdin.close()
+                    self.assertEqual(await process.wait(), 0)
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()

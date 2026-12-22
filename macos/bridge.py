@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import signal
 import sys
 from pathlib import Path
 from threading import Event
@@ -11,10 +12,9 @@ from typing import Any
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent / "py_modules"))
 
-from translate_game.assets import Paths
+from translate_game.assets import Assets, Paths
 from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
 from translate_game.glossary import Glossary
-from translate_game.install import Installer
 from translate_game.live import Live
 from translate_game.providers import REPLY_TIMEOUT
 from translate_game.roles import Roles, connection
@@ -25,50 +25,21 @@ Message = dict[str, Any]
 class Bridge:
     def __init__(self, root: Path, server: Path) -> None:
         self.root = root
-        self.server = server
-        self.folder = root / "models"
-        self.installer = Installer(self.folder)
+        self.assets = Assets(root / "models", bundled_server=server)
         self.roles: Roles | None = None
         self.live: Live | None = None
         self.load: asyncio.Task[None] | None = None
-        self.download: asyncio.Task[None] | None = None
         self.cancel = Event()
-        self.progress = 0.0
-        self.message = ""
 
     def _catalog(self) -> Message:
-        models = []
-        for key, item in MODELS.items():
-            path = self.folder / item.name
-            installed = (
-                not path.is_symlink() and path.is_file() and path.stat().st_size == item.size
-            )
-            models.append({"id": key, "name": item.name, "size": item.size, "installed": installed})
+        state = self.assets.catalog()
         return {
-            "models": models,
+            "models": [{"id": key, **item} for key, item in state["models"].items()],
             "targets": list(TARGETS),
-            "busy": self.downloading,
-            "progress": self.progress,
-            "message": self.message,
+            "busy": bool(state["busy"]),
+            "progress": state["progress"],
+            "message": state["message"],
         }
-
-    @property
-    def downloading(self) -> bool:
-        return bool(self.download and not self.download.done())
-
-    async def _install(self, key: str) -> None:
-        item = MODELS[key]
-
-        def progress(size: int) -> None:
-            self.progress = size / item.size
-
-        try:
-            await asyncio.to_thread(self.installer.install, item, self.cancel, progress)
-            self.message = "Modello pronto"
-        except InterruptedError:
-            self.message = "Download annullato"
-        except (ValueError, OSError):
-            self.message = "Download non riuscito. Verifica spazio e rete."
 
     def _profile(self, msg: Message, save: bool = False) -> dict[str, str]:
         name = msg["profile"]
@@ -87,13 +58,10 @@ class Bridge:
         return glossary.read(1, target)
 
     async def _prepare(self, roles: Roles) -> None:
-        model = MODELS[roles.managed]
-        if not await asyncio.to_thread(self.installer.verified, model, self.cancel):
-            raise ValueError
-        await roles.start(Paths(self.server, self.folder / model.name, Path(), Path()))
+        await roles.start(await self.assets.prepare(roles.managed, self.cancel))
 
     async def _start(self, msg: Message) -> None:
-        if self.roles or self.downloading or msg.get("offline") is not True:
+        if self.roles or self.assets.catalog()["busy"] or msg.get("offline") is not True:
             raise ValueError
         if "ai" in msg and not isinstance(msg["ai"], dict):
             raise ValueError
@@ -124,6 +92,8 @@ class Bridge:
         self.live = None
 
     async def handle(self, msg: Message) -> Message:
+        if self.roles and msg.get("cmd") == "start":
+            return {"ok": False, "message": "Sessione già attiva"}
         try:
             return {"ok": True, **await self._command(msg)}
         except (ValueError, TypeError, LookupError, RuntimeError, OSError):
@@ -138,16 +108,13 @@ class Bridge:
         op = msg["cmd"]
         if op == "catalog":
             return self._catalog()
-        if op == "install" and not self.downloading and not self.roles and msg["model"] in MODELS:
-            self.progress = 0
-            self.message = "Download e verifica…"
-            self.cancel.clear()
-            self.download = asyncio.create_task(self._install(msg["model"]))
+        if op == "install" and not self.roles and msg["model"] in MODELS:
+            self.assets.install(msg["model"])
             return self._catalog()
-        if op == "cancel" and self.downloading:
-            self.cancel.set()
+        if op == "cancel":
+            self.assets.cancel()
             return {}
-        if op == "models":
+        if op == "models" and not self.roles:
             async with asyncio.timeout(18):
                 return {"models": await connection(msg["choice"]).models()}
         if op == "profile" or (op == "save" and not self.roles):
@@ -190,22 +157,47 @@ class Bridge:
 
     async def close(self) -> None:
         await self._stop()
-        self.cancel.set()
-        if self.download:
-            await self.download
+        await self.assets.close()
 
 
 async def run() -> None:
     root = Path.home() / "Library/Application Support/TranslateGame"
     engine = Path(__file__).resolve().parent / "engine/llama-server"
     bridge = Bridge(root, engine)
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader(limit=1024 * 1024)
+    transport, _ = await loop.connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
+    )
+    loop.add_signal_handler(signal.SIGTERM, transport.close)
+
+    async def respond(msg: Message) -> None:
+        reply = await bridge.handle(msg)
+        print(json.dumps({"id": msg["id"], **reply}), flush=True)
+
+    listing: asyncio.Task[None] | None = None
     try:
-        while raw := await asyncio.to_thread(sys.stdin.buffer.readline):
-            msg = json.loads(raw)
-            reply = await bridge.handle(msg)
-            print(json.dumps({"id": msg["id"], **reply}), flush=True)
-            del msg, reply, raw
+        while raw := await reader.readline():
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict) or not isinstance(msg.get("id"), int):
+                continue
+            if msg.get("cmd") == "models" and not bridge.roles and (not listing or listing.done()):
+                listing = asyncio.create_task(respond(msg))
+            elif msg.get("cmd") == "models":
+                print(json.dumps({"id": msg["id"], "ok": False}), flush=True)
+            else:
+                if msg.get("cmd") == "stop" and listing:
+                    listing.cancel()
+                await respond(msg)
+            del msg, raw
     finally:
+        transport.close()
+        if listing:
+            listing.cancel()
+            await asyncio.gather(listing, return_exceptions=True)
         await bridge.close()
 
 
