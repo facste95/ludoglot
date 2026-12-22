@@ -9,7 +9,7 @@ import { overlayPosition } from "./display";
 import { type Controller, type Settings, START_DELAY } from "./session";
 import { currentGame, menuAvailable } from "./steam";
 
-type Profile = { settings: Settings; rules: Rules };
+type Profile = { id: number; settings: Settings; rules: Rules };
 const languageOptions = (languages: Record<string, string>) =>
   Object.entries(languages).map(([data, label]) => ({
     data,
@@ -23,49 +23,48 @@ const options = [
 ];
 
 function useProfile(controller: Controller, id: number | null, enabled: boolean) {
-  const [profile, setProfile] = useState<Profile>();
+  const [loaded, setLoaded] = useState<Profile>();
   const [error, setError] = useState("");
-  const [config, setConfig] = useState(controller.settings);
-  const [requested, setRequested] = useState<{ game: number; target: string }>();
-  const target =
-    requested?.game === id ? requested.target : (controller.drafts.get(id ?? 0)?.target ?? "");
+  const [revision, reload] = useState(0);
+  const retry = () => reload((n) => n + 1);
+  // A single snapshot owns the settings and rules. Never combine different games or languages.
+  const profile = enabled && loaded?.id === id ? loaded : undefined;
   useEffect(() => {
-    setProfile(undefined);
+    setLoaded(undefined);
     setError("");
     if (!enabled || !id) return;
+    const draft = controller.drafts.get(id);
     let stale = false;
-    void Promise.all([controller.available(), rpc("profile", id, target)])
+    void Promise.all([controller.available(), rpc("profile", id, draft?.target ?? "")])
       .then(([available, next]) => {
         if (stale) return;
-        if (!available) {
-          setError("Servizio locale non disponibile.");
+        if (!available || !next?.settings) {
+          setError(available ? "Profilo non disponibile." : "Servizio locale non disponibile.");
           return;
         }
-        if (!next?.settings) {
-          setError("Profilo non disponibile.");
-          return;
-        }
-        const settings = controller.drafts.get(id) ?? next.settings;
-        setConfig({ ...settings, position: overlayPosition(settings.band, settings.position) });
-        setProfile(next);
+        const settings = draft ?? next.settings;
+        const position = overlayPosition(settings.band, settings.position);
+        setLoaded({ id, settings: { ...settings, position }, rules: next.rules });
       })
       .catch(() => {
-        if (!stale) setError("Profilo non disponibile. Riprova o cambia lingua.");
+        if (!stale) setError("Profilo non disponibile.");
       });
     return () => {
       stale = true;
     };
-  }, [controller, id, enabled, target]);
+  }, [controller, id, enabled, revision]);
   function change(next: Partial<Settings>) {
-    const value = { ...config, ...next };
+    if (!id || !profile || currentGame().id !== id) return;
+    const value = { ...profile.settings, ...next };
     value.position = overlayPosition(value.band, value.position);
-    if (id) {
-      controller.drafts.set(id, value);
-      if (next.target) setRequested({ game: id, target: next.target });
+    controller.drafts.set(id, value);
+    if (value.target === profile.settings.target) setLoaded({ ...profile, settings: value });
+    else {
+      setLoaded(undefined);
+      retry();
     }
-    setConfig(value);
   }
-  return { config, profile, error, change };
+  return { config: profile?.settings ?? controller.settings, profile, error, change, retry };
 }
 
 export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
@@ -74,7 +73,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const [offline, setOffline] = useState(false);
   const { catalog, failure, refresh } = useCatalog(visible);
   const session = useSyncExternalStore(controller.subscribe, controller.snapshot);
-  const { config, profile, error, change } = useProfile(
+  const { config, profile, error, change, retry } = useProfile(
     controller,
     game.id,
     visible && !session.active && !issue,
@@ -130,62 +129,85 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
       </PanelSection>
       {!session.active && catalog && (
         <>
-          <PanelSection title="Lingue e modello">
-            <PanelSectionRow>
-              <DropdownItem
-                label="Lingua di partenza"
-                selectedOption={config.source}
-                rgOptions={languageOptions(catalog.sources)}
-                onChange={(choice) => change({ source: choice.data })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <DropdownItem
-                label="Traduci in"
-                selectedOption={config.target}
-                rgOptions={languageOptions(catalog.targets)}
-                onChange={(choice) => {
-                  setOffline(false);
-                  change({ target: choice.data });
-                }}
-              />
-            </PanelSectionRow>
+          {error && game.id ? (
+            <PanelSection>
+              <PanelSectionRow>
+                <ButtonItem
+                  layout="below"
+                  onClick={() => {
+                    controller.drafts.delete(game.id!);
+                    retry();
+                  }}
+                >
+                  Ricarica profilo salvato
+                </ButtonItem>
+              </PanelSectionRow>
+            </PanelSection>
+          ) : null}
+          <PanelSection title={profile ? "Lingue e modello" : "Modelli locali"}>
+            {profile && (
+              <>
+                <PanelSectionRow>
+                  <DropdownItem
+                    label="Lingua di partenza"
+                    selectedOption={config.source}
+                    rgOptions={languageOptions(catalog.sources)}
+                    onChange={(choice) => change({ source: choice.data })}
+                  />
+                </PanelSectionRow>
+                <PanelSectionRow>
+                  <DropdownItem
+                    label="Traduci in"
+                    selectedOption={config.target}
+                    rgOptions={languageOptions(catalog.targets)}
+                    onChange={(choice) => {
+                      setOffline(false);
+                      change({ target: choice.data });
+                    }}
+                  />
+                </PanelSectionRow>
+              </>
+            )}
             <Models
               catalog={catalog}
-              model={catalog.busy || config.model}
+              model={catalog.busy || (profile ? config.model : controller.downloadModel)}
               change={(model) => {
                 setOffline(false);
-                change({ model });
+                controller.downloadModel = model;
+                if (profile) change({ model });
+                else refresh();
               }}
               refresh={refresh}
             />
           </PanelSection>
-          <PanelSection title="Sottotitoli">
-            <PanelSectionRow>
-              <DropdownItem
-                label="Area da leggere"
-                selectedOption={config.band}
-                rgOptions={[options[0], { data: "middle", label: "Al centro" }, options[1]]}
-                onChange={(choice) => change({ band: choice.data })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <DropdownItem
-                label="Mostra traduzione"
-                disabled={config.band !== "middle"}
-                selectedOption={config.position}
-                rgOptions={options}
-                onChange={(choice) => change({ position: choice.data })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField
-                label="Attendi 5 secondi"
-                checked={config.delay === START_DELAY}
-                onChange={(on) => change({ delay: on ? START_DELAY : 0 })}
-              />
-            </PanelSectionRow>
-          </PanelSection>
+          {profile && (
+            <PanelSection title="Sottotitoli">
+              <PanelSectionRow>
+                <DropdownItem
+                  label="Area da leggere"
+                  selectedOption={config.band}
+                  rgOptions={[options[0], { data: "middle", label: "Al centro" }, options[1]]}
+                  onChange={(choice) => change({ band: choice.data })}
+                />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <DropdownItem
+                  label="Mostra traduzione"
+                  disabled={config.band !== "middle"}
+                  selectedOption={config.position}
+                  rgOptions={options}
+                  onChange={(choice) => change({ position: choice.data })}
+                />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <ToggleField
+                  label="Attendi 5 secondi"
+                  checked={config.delay === START_DELAY}
+                  onChange={(on) => change({ delay: on ? START_DELAY : 0 })}
+                />
+              </PanelSectionRow>
+            </PanelSection>
+          )}
           {game.id && profile ? (
             <Glossary
               key={game.id + "-" + config.target}

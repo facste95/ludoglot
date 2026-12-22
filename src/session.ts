@@ -56,6 +56,7 @@ export class Controller {
     delay: START_DELAY,
   };
 
+  downloadModel = "hy-mt3";
   readonly drafts = new Map<number, Settings>();
 
   constructor(backend: Backend) {

@@ -60,23 +60,24 @@ type Props = {
   refresh: () => void;
 };
 export function Models({ catalog, model, change, refresh }: Props) {
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"sending" | "refresh" | null>(null);
   const [error, setError] = useState("");
   const item = catalog.models[model];
   const busy = catalog.busy;
   useEffect(() => {
-    setPending(false);
+    setPending((state) => (state === "refresh" ? null : state));
     if (catalog.busy) setError("");
   }, [catalog]);
   async function action() {
     if (pending) return;
-    setPending(true);
+    setPending("sending");
     try {
       const ok = busy ? await rpc("cancel_install") : await rpc("install", model);
       setError(ok ? "" : "Comando non disponibile.");
     } catch {
       setError("Controlla la connessione a Decky.");
     } finally {
+      setPending("refresh");
       refresh();
     }
   }
@@ -85,7 +86,7 @@ export function Models({ catalog, model, change, refresh }: Props) {
       <Row>
         <DropdownItem
           label="Modello locale"
-          disabled={pending || !!busy}
+          disabled={!!pending || !!busy}
           selectedOption={model}
           rgOptions={Object.entries(catalog.models).map(([id, m]) => ({
             data: id,
@@ -118,7 +119,7 @@ export function Models({ catalog, model, change, refresh }: Props) {
         <ButtonItem
           layout="below"
           onClick={() => void action()}
-          disabled={pending || (!busy && (!item || item.needed > catalog.free))}
+          disabled={!!pending || (!busy && (!item || item.needed > catalog.free))}
           description={
             error ||
             catalog.message ||
