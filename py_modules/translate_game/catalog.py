@@ -11,6 +11,7 @@ class Artifact(NamedTuple):
 
 
 OCR_ONLY = "ocr-only"
+VISION_MODEL = "gemma-vision"
 SOURCES = {"en": "English"}
 TARGETS = {
     "it": "Italian",
@@ -45,6 +46,14 @@ MODELS = {
         "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
     ),
 }
+PROJECTOR = Artifact(
+    "gemma-4-E2B-it-mmproj.gguf",
+    "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B-it-mmproj.gguf",
+    986833664,
+    "021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14",
+)
+# The text model reads images only together with its projector.
+VISION = (MODELS["gemma4-e2b"], PROJECTOR)
 ENGINE = Artifact(
     "llama-b13604-bin-ubuntu-x64.tar.gz",
     "https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-ubuntu-x64.tar.gz",
