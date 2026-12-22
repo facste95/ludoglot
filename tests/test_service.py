@@ -1,0 +1,458 @@
+"""Drive the Decky backend through its RPC methods. Only the screen and the engine are simulated."""
+
+import asyncio
+import logging
+import os
+import tempfile
+import time
+import unittest
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from typing import Any
+from unittest import mock
+from urllib.error import URLError
+
+from main import Plugin
+
+GAME = 620
+OTHER_GAME = 400
+POE2 = 2694490
+DEFAULTS = {
+    "source": "en",
+    "target": "it",
+    "model": "hy-mt3",
+    "band": "bottom",
+    "position": "top",
+    "delay": 5,
+}
+CONFIG = {**DEFAULTS, "delay": 0}
+FIRST = "The Guild is closed"
+SECOND = "Come back at 12"
+SERVER, OCR, ENGLISH = Path("/engine/llama-server"), Path("/engine/ocr"), Path("/engine/eng")
+
+STEP = 0.001
+BEAT = 0.02
+PATIENCE = 250  # Beats before a missing result is a failure: 5 s.
+QUIET = 15  # Beats that would reveal unwanted activity: 0.3 s.
+
+Status = Mapping[str, Any]
+
+
+def model_file(model: str) -> Path:
+    return Path(f"/models/{model}.gguf")
+
+
+class Clock:
+    """Real monotonic time that a test can move forward. The event loop follows it too."""
+
+    def __init__(self) -> None:
+        self._real = time.monotonic
+        self._skipped = 0.0
+
+    def __call__(self) -> float:
+        return self._real() + self._skipped
+
+    def advance(self, seconds: float) -> None:
+        self._skipped += seconds
+
+
+class Deck:
+    """What is on screen, and every local resource the plugin opened to read it."""
+
+    def __init__(self) -> None:
+        self.screen = FIRST
+        self.captures: list[FakeCapture] = []
+        self.runtimes: list[FakeRuntime] = []
+        self.ocr_files: set[tuple[Path, Path]] = set()
+        self.translated: list[str] = []
+        self.reached: set[str] = set()
+        self.held: set[str] = set()
+        self.failing: dict[str, Exception] = {}
+
+    @property
+    def reads(self) -> int:
+        return sum(capture.reads for capture in self.captures)
+
+    @property
+    def open(self) -> list[object]:
+        runtimes = [item for item in self.runtimes if item.started and not item.closed]
+        return [*runtimes, *(item for item in self.captures if item.reads and not item.closed)]
+
+    async def step(self, name: str, interrupted: Callable[[], bool]) -> None:
+        self.reached.add(name)
+        if name in self.failing:
+            raise self.failing[name]
+        await asyncio.sleep(STEP)
+        while name in self.held and not interrupted():
+            await asyncio.sleep(STEP)
+        if interrupted():
+            raise InterruptedError if name == "prepare" else RuntimeError("Interrotto")
+
+    async def prepare(self, model: str, cancel: Event) -> SimpleNamespace:
+        await self.step("prepare", cancel.is_set)
+        return SimpleNamespace(server=SERVER, model=model_file(model), ocr=OCR, data=ENGLISH)
+
+    async def recognize(self, executable: Path, data: Path, frame: bytes) -> str:
+        self.ocr_files.add((executable, data))
+        return frame.decode()
+
+
+class FakeCapture:
+    def __init__(self, deck: Deck, band: str) -> None:
+        self._deck = deck
+        self.band = band
+        self.reads = 0
+        self.paused = False
+        self.closed = False
+
+    async def read(self) -> bytes:
+        self.paused = False
+        self.reads += 1
+        # Like the real one, a pause or a close interrupts the read in progress.
+        await self._deck.step("read", lambda: self.paused or self.closed)
+        return self._deck.screen.encode()
+
+    async def pause(self) -> None:
+        self.paused = True
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class FakeRuntime:
+    def __init__(self, deck: Deck, *selection: object) -> None:
+        self._deck = deck
+        self.selection = selection
+        self.started = False
+        self.closed = False
+
+    async def start(self) -> None:
+        self.started = True
+        await self._deck.step("load", lambda: self.closed)
+
+    async def translate(
+        self, text: str, language: str, glossary: dict[str, str] | None = None
+    ) -> str:
+        self._deck.translated.append(text)
+        await self._deck.step("translate", lambda: self.closed)
+        for term, value in (glossary or {}).items():
+            text = text.replace(term, value)
+        return f"{language}: {text}"
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class ServiceTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.settings = Path(directory.name)
+        self.clock = Clock()
+        self.deck = Deck()
+
+        def prepare(_: object, model: str, cancel: Event) -> Awaitable[SimpleNamespace]:
+            return self.deck.prepare(model, cancel)
+
+        def recognize(executable: Path, data: Path, frame: bytes) -> Awaitable[str]:
+            return self.deck.recognize(executable, data, frame)
+
+        for patch in (
+            mock.patch.dict(os.environ, DECKY_PLUGIN_SETTINGS_DIR=directory.name),
+            mock.patch("time.monotonic", self.clock),
+            mock.patch("translate_game.install.urlopen", side_effect=URLError("No network")),
+            mock.patch("main.Assets.prepare", prepare),
+            mock.patch("main.Capture", self.open_capture),
+            mock.patch("main.LocalRuntime", self.open_runtime),
+            mock.patch("main.recognize", recognize),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    async def asyncSetUp(self) -> None:
+        # The debug loop would report every skipped second as a slow callback.
+        asyncio.get_running_loop().slow_callback_duration = float("inf")
+
+    def open_capture(self, band: str) -> FakeCapture:
+        self.deck.captures.append(FakeCapture(self.deck, band))
+        return self.deck.captures[-1]
+
+    def open_runtime(self, server: Path, model: Path, model_id: str) -> FakeRuntime:
+        self.deck.runtimes.append(FakeRuntime(self.deck, server, model, model_id))
+        return self.deck.runtimes[-1]
+
+    async def plugin(self) -> Plugin:
+        """Load the plugin as Decky does after a restart, keeping the settings folder."""
+        self.deck = Deck()
+        plugin = Plugin()
+        await plugin._main()
+        self.addAsyncCleanup(plugin.stop)
+        return plugin
+
+    async def beat(self, plugin: Plugin, times: int = QUIET, hidden: bool = False) -> set[str]:
+        """Send heartbeats for a while and return every subtitle they carried."""
+        shown = set()
+        for _ in range(times):
+            shown.add((await plugin.heartbeat(GAME, hidden))["text"])
+            await asyncio.sleep(BEAT)
+        return shown
+
+    async def beat_until(self, plugin: Plugin, done: Callable[[Status], bool]) -> set[str]:
+        shown = set()
+        for _ in range(PATIENCE):
+            status = await plugin.heartbeat(GAME, False)
+            shown.add(status["text"])
+            if done(status):
+                return shown
+            self.assertTrue(status["active"], f"Session ended: {status}")
+            await asyncio.sleep(BEAT)
+        self.fail(f"Still {status} after {self.deck.reads} reads")
+
+    async def beat_until_shown(self, plugin: Plugin, text: str) -> set[str]:
+        return await self.beat_until(plugin, lambda status: status["text"] == text)
+
+    async def beat_until_reached(self, plugin: Plugin, stage: str) -> None:
+        await self.beat_until(plugin, lambda _: stage in self.deck.reached)
+
+    async def assert_released(self) -> None:
+        for _ in range(PATIENCE):
+            if not self.deck.open:
+                return
+            await asyncio.sleep(BEAT)
+        self.fail(f"Still open: {self.deck.open}")
+
+    async def test_each_new_line_is_translated_once_and_shown(self) -> None:
+        plugin = await self.plugin()
+        self.assertTrue(await plugin.available())
+        status = await plugin.start(GAME, True, CONFIG)
+        self.assertEqual(status.keys(), {"active", "message", "text"})
+        self.assertTrue(status["active"])
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        await self.beat(plugin)
+        self.deck.screen = SECOND
+        await self.beat_until_shown(plugin, f"Italian: {SECOND}")
+        await self.beat(plugin)
+        self.assertEqual(self.deck.translated, [FIRST, SECOND])
+
+    async def test_a_new_session_uses_the_new_choices(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        await plugin.stop()
+        choices = {**CONFIG, "target": "ja", "model": "qwen3", "band": "middle"}
+        await plugin.start(GAME, True, choices)
+        await self.beat_until_shown(plugin, f"Japanese: {FIRST}")
+        self.assertEqual(self.deck.runtimes[-1].selection, (SERVER, model_file("qwen3"), "qwen3"))
+        self.assertEqual(self.deck.captures[-1].band, "middle")
+        self.assertEqual(self.deck.ocr_files, {(OCR, ENGLISH)})
+
+    async def test_start_does_not_wait_for_the_model_and_reading_does(self) -> None:
+        for stage in ("prepare", "load"):
+            with self.subTest(stage=stage):
+                plugin = await self.plugin()
+                self.deck.held = {stage}
+                status = await asyncio.wait_for(plugin.start(GAME, True, CONFIG), 1)
+                self.assertTrue(status["active"])
+                await self.beat_until_reached(plugin, stage)
+                await self.beat(plugin)
+                status = await plugin.heartbeat(GAME, False)
+                self.assertTrue(status["active"])
+                self.assertTrue(status["message"])
+                self.assertEqual(self.deck.reads, 0)
+                self.deck.held.clear()
+                await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+
+    async def test_a_second_start_leaves_the_running_session_alone(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        await plugin.start(GAME, True, {**CONFIG, "target": "ja"})
+        self.deck.screen = SECOND
+        await self.beat_until_shown(plugin, f"Italian: {SECOND}")
+        self.assertEqual(len(self.deck.runtimes), 1)
+
+    async def test_every_way_to_end_a_session_releases_capture_and_model(self) -> None:
+        async def silence(_: Plugin) -> None:
+            self.clock.advance(2.1)
+
+        endings: dict[str, Callable[[Plugin], Awaitable[object]]] = {
+            "stop": lambda plugin: plugin.stop(),
+            "unload": lambda plugin: plugin._unload(),
+            "game closed": lambda plugin: plugin.heartbeat(None, False),
+            "game changed": lambda plugin: plugin.heartbeat(OTHER_GAME, False),
+            "no heartbeat": silence,
+        }
+        for ending, end in endings.items():
+            for stage in ("prepare", "load", "translate"):
+                with self.subTest(ending=ending, stage=stage):
+                    plugin = await self.plugin()
+                    self.deck.held = {stage}
+                    await plugin.start(GAME, True, CONFIG)
+                    await self.beat_until_reached(plugin, stage)
+                    await end(plugin)
+                    await self.assert_released()
+                    # What was in progress completes late and must not revive the session.
+                    self.deck.held.clear()
+                    reads = self.deck.reads
+                    await asyncio.sleep(QUIET * BEAT)
+                    self.assertEqual((self.deck.open, self.deck.reads), ([], reads))
+                    if ending != "unload":
+                        status = await plugin.heartbeat(GAME, False)
+                        self.assertEqual((status["active"], status["text"]), (False, ""))
+
+    async def test_a_failure_ends_the_session_with_a_reason_and_allows_a_restart(self) -> None:
+        failures = {
+            "prepare": ValueError("Installa o ripara il modello"),
+            "load": RuntimeError("Avvio del modello non riuscito"),
+            "read": RuntimeError("Cattura interrotta"),
+            "translate": RuntimeError("Modello non raggiungibile"),
+        }
+        for stage, error in failures.items():
+            with self.subTest(stage=stage):
+                plugin = await self.plugin()
+                self.deck.failing = {stage: error}
+                await plugin.start(GAME, True, CONFIG)
+                await self.beat_until(plugin, lambda status: not status["active"])
+                self.assertTrue((await plugin.heartbeat(GAME, False))["message"])
+                await self.assert_released()
+                self.deck.failing.clear()
+                await plugin.start(GAME, True, CONFIG)
+                await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+
+    async def test_an_open_menu_suspends_reading_and_clears_the_subtitle(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat(plugin, hidden=True)
+        self.assertEqual(self.deck.reads, 0)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        self.assertEqual((await plugin.heartbeat(GAME, True))["text"], "")
+        reads = self.deck.reads
+        self.assertEqual(await self.beat(plugin, hidden=True), {""})
+        self.assertEqual(self.deck.reads, reads)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        # Gamescope can crash when a client reconnects, so a pause keeps the connection.
+        self.assertEqual(len(self.deck.captures), 1)
+
+    async def test_a_reply_requested_before_the_menu_opened_is_never_shown(self) -> None:
+        plugin = await self.plugin()
+        self.deck.held = {"translate"}
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_reached(plugin, "translate")
+        shown = await self.beat(plugin, times=1, hidden=True)
+        self.deck.screen = SECOND
+        self.deck.held.clear()
+        shown |= await self.beat(plugin, hidden=True)
+        shown |= await self.beat_until_shown(plugin, f"Italian: {SECOND}")
+        self.assertEqual(shown, {"", f"Italian: {SECOND}"})
+
+    async def test_reading_waits_for_the_chosen_delay(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, {**CONFIG, "delay": 5})
+        for _ in range(4):
+            self.clock.advance(1)
+            await self.beat(plugin, times=1)
+        await self.beat(plugin)
+        self.assertEqual(self.deck.reads, 0)
+        self.clock.advance(1)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+
+    async def test_start_refuses_an_unsafe_game_or_an_unknown_choice(self) -> None:
+        without_target = {key: value for key, value in CONFIG.items() if key != "target"}
+        refused: list[tuple[int, bool, Any]] = [
+            (POE2, True, CONFIG),
+            (GAME, False, CONFIG),
+            (GAME, True, None),
+            (GAME, True, without_target),
+            (GAME, True, {**CONFIG, "source": "xx"}),
+            (GAME, True, {**CONFIG, "target": "xx"}),
+            (GAME, True, {**CONFIG, "model": "../model"}),
+            (GAME, True, {**CONFIG, "band": "left"}),
+            (GAME, True, {**CONFIG, "position": "middle"}),
+            (GAME, True, {**CONFIG, "delay": 3}),
+        ]
+        for app_id, offline, config in refused:
+            with self.subTest(app_id=app_id, offline=offline, config=config):
+                plugin = await self.plugin()
+                status = await plugin.start(app_id, offline, config)
+                self.assertFalse(status["active"])
+                self.assertTrue(status["message"])
+                await asyncio.sleep(BEAT)
+                self.assertEqual(self.deck.reached, set())
+                self.assertEqual((await plugin.profile(GAME, ""))["settings"], DEFAULTS)
+
+    async def test_choices_are_remembered_for_each_game(self) -> None:
+        plugin = await self.plugin()
+        choices = {**CONFIG, "target": "fr", "model": "qwen3", "band": "top", "position": "bottom"}
+        rules = {"Guild": "Guilde"}
+        self.assertTrue(await plugin.save_rules(GAME, "fr", rules))
+        await plugin.start(GAME, True, choices)
+        await plugin._unload()
+        plugin = await self.plugin()
+        remembered = {"settings": choices, "rules": rules}
+        self.assertEqual(await plugin.profile(GAME, ""), remembered)
+        unknown = {"settings": DEFAULTS, "rules": {}}
+        self.assertEqual(await plugin.profile(OTHER_GAME, ""), unknown)
+
+    async def test_rules_are_kept_only_for_their_game_and_language(self) -> None:
+        plugin = await self.plugin()
+        rules = {"Guild": "Guild", "Guild Master": "Capogilda"}
+        self.assertTrue(await plugin.save_rules(GAME, "it", rules))
+        await plugin._unload()
+        plugin = await self.plugin()
+        self.assertEqual((await plugin.profile(GAME, "it"))["rules"], rules)
+        self.assertEqual((await plugin.profile(GAME, "fr"))["rules"], {})
+        self.assertEqual((await plugin.profile(OTHER_GAME, "it"))["rules"], {})
+
+    async def test_a_changed_rule_applies_to_a_line_already_translated(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        await plugin.stop()
+        self.assertTrue(await plugin.save_rules(GAME, "it", {"Guild": "Gilda"}))
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_shown(plugin, "Italian: The Gilda is closed")
+
+    async def test_invalid_rules_and_changes_during_a_session_are_refused(self) -> None:
+        plugin = await self.plugin()
+        rules = {"Guild": "Gilda"}
+        self.assertTrue(await plugin.save_rules(GAME, "it", rules))
+        self.assertFalse(await plugin.save_rules(GAME, "it", {"Guild": " "}))
+        self.assertFalse(await plugin.save_rules(GAME, "../it", {}))
+        await plugin.start(GAME, True, CONFIG)
+        self.assertFalse(await plugin.save_rules(GAME, "it", {}))
+        await plugin.stop()
+        self.assertEqual((await plugin.profile(GAME, "it"))["rules"], rules)
+
+    async def test_install_refuses_an_unknown_model_or_a_running_session(self) -> None:
+        plugin = await self.plugin()
+        self.assertFalse(await plugin.install("../model"))
+        await plugin.start(GAME, True, CONFIG)
+        self.assertFalse(await plugin.install("qwen3"))
+        self.assertEqual((await plugin.catalog())["busy"], "")
+
+    async def test_game_text_reaches_neither_the_disk_nor_the_logs(self) -> None:
+        output = StringIO()
+        handler = logging.StreamHandler(output)
+        logger = logging.getLogger()
+        level = logger.level
+        logger.addHandler(handler)
+        logger.setLevel(logging.DEBUG)
+        self.addCleanup(logger.setLevel, level)
+        self.addCleanup(logger.removeHandler, handler)
+        with redirect_stdout(output), redirect_stderr(output):
+            plugin = await self.plugin()
+            await plugin.start(GAME, True, CONFIG)
+            await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+            self.deck.failing = {"translate": RuntimeError("Modello non raggiungibile")}
+            self.deck.screen = SECOND
+            await self.beat_until(plugin, lambda status: not status["active"])
+            await plugin._unload()
+        stored = [path.read_text("utf-8") for path in self.settings.rglob("*") if path.is_file()]
+        self.assertTrue(stored)  # The choices are saved, so there is something to inspect.
+        for text in (FIRST, SECOND):
+            self.assertNotIn(text, output.getvalue())
+            self.assertNotIn(text, "".join(stored))
