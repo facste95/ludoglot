@@ -186,6 +186,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         await self.installed()
         self.go_offline()
         paths = await self.assets().prepare("hy-mt3", Event())
+        assert paths.server is not None and paths.model is not None
         self.assertEqual(paths.server.read_bytes(), b"server")
         self.assertEqual((paths.server.parent / "libllama.so").read_bytes(), b"library")
         for path, item in ((paths.model, HY), (paths.ocr, OCR), (paths.data, ENGLISH)):
@@ -215,6 +216,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
     async def test_new_session_replaces_the_runtime_left_by_a_crash(self) -> None:
         crashed = await (await self.installed()).prepare("hy-mt3", Event())
         current = await self.assets().prepare("hy-mt3", Event())
+        assert current.server is not None and crashed.server is not None
         self.assertNotEqual(current.server, crashed.server)
         self.assertTrue(current.server.exists())
         self.assertFalse(crashed.server.exists())
@@ -235,6 +237,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(assets.catalog()["message"])
                 self.assertFalse(self.model(assets, "qwen3")["installed"])
                 paths = await assets.prepare("hy-mt3", Event())
+                assert paths.model is not None
                 self.assertEqual(paths.model.read_bytes(), CONTENT[HY.name])
 
     async def test_missing_space_is_reported_before_downloading(self) -> None:

@@ -45,7 +45,15 @@ PRIVATE: Networks = tuple(
 )
 # Link-local addresses host cloud metadata. IPv4-mapped ones could disguise them.
 FORBIDDEN: Networks = tuple(
-    ip_network(block) for block in ("169.254.0.0/16", "fe80::/10", "::ffff:0:0/96")
+    ip_network(block)
+    for block in (
+        "169.254.0.0/16",
+        "fe80::/10",
+        "::ffff:0:0/96",
+        "::a9fe:0/112",
+        "64:ff9b::a9fe:0/112",
+        "fd00:ec2::254/128",
+    )
 )
 
 Request = Callable[[str, dict[str, str], dict[str, Any] | None], Awaitable[dict[str, Any]]]
@@ -88,6 +96,10 @@ class _Exchange:
             self._socket = connection.sock
             # An abort from here on finds the socket. An earlier one is caught by the check.
             self._check()
+            # Check the connected address before sending even the HTTP headers.
+            peer = connection.sock.getpeername()[0]
+            if _inside(peer, FORBIDDEN) or (parts.scheme == "http" and not _inside(peer, PRIVATE)):
+                raise ValueError("Indirizzo del provider non consentito")
             connection.sock.settimeout(REPLY_TIMEOUT)
             target = f"{parts.path}?{parts.query}" if parts.query else parts.path
             connection.request("GET" if payload is None else "POST", target, payload, headers)
@@ -130,7 +142,7 @@ def _inside(host: str, networks: Networks) -> bool:
 
 
 def _compatible_root(base: str, token: str) -> str:
-    if not VISIBLE_ASCII.fullmatch(base) or set("?#@") & set(base):
+    if not VISIBLE_ASCII.fullmatch(base) or set("?#@\\%") & set(base):
         raise ValueError("Indirizzo del provider non valido")
     try:
         parts = urlsplit(base)
@@ -140,6 +152,9 @@ def _compatible_root(base: str, token: str) -> str:
         raise ValueError("Indirizzo del provider non valido") from None
     if not host or not BASE_PATH.fullmatch(parts.path) or _inside(host, FORBIDDEN):
         raise ValueError("Indirizzo del provider non valido")
+    # Reject alternate numeric IP spellings that the OS could reinterpret.
+    if re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*\.?", host):
+        ip_address(host)
     if parts.scheme == "https":
         return base
     if parts.scheme != "http" or not (host == "localhost" or _inside(host, PRIVATE)):
@@ -211,10 +226,10 @@ class Remote:
                 names = [item["id"] for item in reply["data"] or ()]
         except (LookupError, TypeError, AttributeError):
             raise RuntimeError("Elenco dei modelli illeggibile") from None
-        return [name for name in names if self._accepts(name)]
+        return [name for name in names if self.accepts(name)]
 
     async def generate(self, model: str, prompt: str) -> str:
-        if not self._accepts(model):
+        if not self.accepts(model):
             raise ValueError("Modello non valido")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Testo mancante")
@@ -229,7 +244,7 @@ class Remote:
             raise RuntimeError("Risposta del provider vuota")
         return text.strip()
 
-    def _accepts(self, model: object) -> bool:
+    def accepts(self, model: object) -> bool:
         pattern = MODEL_PATH if self._provider == COMPATIBLE else MODEL_NAME
         return isinstance(model, str) and pattern.fullmatch(model) is not None
 

@@ -80,6 +80,9 @@ class ProviderTest(unittest.IsolatedAsyncioTestCase):
             ("openai", KEY, "https://wrong.invalid/v1"),
             ("compatible", KEY, "http://127.0.0.1:8080/v1"),
             ("compatible", "", "http://169.254.169.254/v1"),
+            ("compatible", "", "https://2852039166/v1"),
+            ("compatible", "", "https://[fd00:ec2::254]/v1"),
+            ("compatible", "", "https://[64:ff9b::a9fe:a9fe]/v1"),
             ("compatible", "", "https://user:pass@bad.invalid/v1"),
             ("claude", "bad\nheader", ""),
         ]:

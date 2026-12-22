@@ -19,7 +19,7 @@ HTTP_OK = (b"HTTP/1.0 200", b"HTTP/1.1 200")
 DIE_WITH_PARENT = ["/usr/bin/setpriv", "--pdeathsig", "KILL"]
 
 
-def _prompt(text: str, language: str, glossary: dict[str, str] | None) -> str:
+def prompt(text: str, language: str, glossary: dict[str, str] | None) -> str:
     hints = ""
     if glossary:
         terms = "".join(f"{term} translates to {value}\n" for term, value in glossary.items())
@@ -70,9 +70,12 @@ class LocalRuntime:
     async def translate(
         self, text: str, language: str, glossary: dict[str, str] | None = None
     ) -> str:
+        return await self.generate(prompt(text, language, glossary))
+
+    async def generate(self, instruction: str) -> str:
         if not self._running():
             raise RuntimeError("Modello non avviato")
-        message = {"role": "user", "content": _prompt(text, language, glossary)}
+        message = {"role": "user", "content": instruction}
         payload = json.dumps({"messages": [message]}).encode()
         try:
             body = await self._request("POST", "/v1/chat/completions", payload)
