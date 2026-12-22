@@ -1,6 +1,7 @@
 """Private JSON-lines channel between the native window and the shared engine."""
 
 import asyncio
+import base64
 import hashlib
 import json
 import signal
@@ -16,8 +17,9 @@ from translate_game.assets import Assets, Paths
 from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
 from translate_game.glossary import Glossary
 from translate_game.live import Live
-from translate_game.providers import REPLY_TIMEOUT
+from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
+from translate_game.scene import Scene
 
 Message = dict[str, Any]
 
@@ -27,6 +29,7 @@ class Bridge:
         self.root = root
         self.assets = Assets(root / "models", bundled_server=server)
         self.roles: Roles | None = None
+        self.scene: Scene | None = None
         self.live: Live | None = None
         self.load: asyncio.Task[None] | None = None
         self.cancel = Event()
@@ -35,11 +38,22 @@ class Bridge:
         state = self.assets.catalog()
         return {
             "models": [{"id": key, **item} for key, item in state["models"].items()],
+            "vision": state.get("vision"),
             "targets": list(TARGETS),
             "busy": bool(state["busy"]),
             "progress": state["progress"],
             "message": state["message"],
         }
+
+    def _folder(self, msg: Message) -> Path | None:
+        name = msg["profile"]
+        if not isinstance(name, str) or len(name) > 500:
+            raise ValueError("Profilo non valido")
+        return (
+            self.root / "profiles" / hashlib.sha256(name.encode()).hexdigest()
+            if name.strip()
+            else None
+        )
 
     def _profile(self, msg: Message, save: bool = False) -> dict[str, str]:
         name = msg["profile"]
@@ -51,14 +65,17 @@ class Bridge:
                 raise ValueError
             return {}
         # A profile is a label, never a path. Keep each namespace separate.
-        folder = self.root / "profiles" / hashlib.sha256(name.encode()).hexdigest()
+        folder = self._folder(msg)
+        if folder is None:
+            return {}
         glossary = Glossary(folder)
         if save:
             glossary.replace(1, target, msg["rules"])
         return glossary.read(1, target)
 
     async def _prepare(self, roles: Roles) -> None:
-        await roles.start(await self.assets.prepare(roles.managed, self.cancel))
+        if self.scene:
+            await roles.start(await self.scene.prepare(self.assets, self.cancel))
 
     async def _start(self, msg: Message) -> None:
         if self.roles or self.assets.catalog()["busy"] or msg.get("offline") is not True:
@@ -67,11 +84,22 @@ class Bridge:
             raise ValueError
         rules = self._profile(msg)
         roles = Roles(msg.get("ai"), msg["model"], TARGETS[msg["target"]], rules)
+        folder = self._folder(msg)
+        ai = msg.get("ai", {})
+        if "graphics" in ai and folder:
+            remember(folder / "options.json", ai)
+        target = msg["target"]
+
+        def save(terms: dict[str, str]) -> None:
+            if folder:
+                Glossary(folder).replace(1, target, terms)
+
+        self.scene = Scene(
+            roles, folder / "styles.json" if folder else None, save if folder else None
+        )
         self.cancel.clear()
         self.roles = roles
-        self.live = Live(
-            roles.translate, timeout=REPLY_TIMEOUT if roles.translation.remote else None
-        )
+        self.live = self.scene.live
         if roles.managed != OCR_ONLY:
             self.load = asyncio.create_task(self._prepare(roles))
         else:
@@ -81,8 +109,9 @@ class Bridge:
         if self.roles:
             self.cancel.set()
             self.roles.pause()
-            if self.live:
-                await self.live.close()
+            if self.scene:
+                await self.scene.close()
+                self.scene = None
             if self.load:
                 self.load.cancel()
                 await asyncio.gather(self.load, return_exceptions=True)
@@ -108,7 +137,11 @@ class Bridge:
         op = msg["cmd"]
         if op == "catalog":
             return self._catalog()
-        if op == "install" and not self.roles and msg["model"] in MODELS:
+        if (
+            op == "install"
+            and not self.roles
+            and (msg["model"] in MODELS or msg["model"] == "gemma-vision")
+        ):
             self.assets.install(msg["model"])
             return self._catalog()
         if op == "cancel":
@@ -118,18 +151,33 @@ class Bridge:
             async with asyncio.timeout(18):
                 return {"models": await connection(msg["choice"]).models()}
         if op == "profile" or (op == "save" and not self.roles):
-            return {"rules": self._profile(msg, op == "save")}
+            rules = self._profile(msg, op == "save")
+            folder = self._folder(msg)
+            return {"rules": rules, "options": recall(folder / "options.json" if folder else None)}
         if op == "stop":
+            changes = {"rules": self.roles.rules} if self.roles and self.roles.story.added else {}
             await self._stop()
+            return changes
+        if op == "analyze" and self.scene:
+            self.scene.styles.request()
+            return {}
+        if op == "correct" and self.scene and self.scene.styles.layout == msg.get("layout"):
+            self.scene.styles.replace(msg["regions"])
             return {}
         if op == "start":
             await self._start(msg)
         elif op == "pause" and self.roles and self.live:
-            self.roles.pause()
-            self.live.pause()
+            if self.scene:
+                self.scene.pause()
         elif op == "feed" and self.live and isinstance(msg.get("text"), str):
             if not self.load or self.load.done():
                 try:
+                    if self.scene:
+                        self.scene.frame(
+                            msg.get("band", "whole"),
+                            msg.get("box", []),
+                            lambda: base64.b64decode(msg.get("image", ""), validate=True),
+                        )
                     self.live.feed(msg["text"])
                 except ValueError:
                     return {
@@ -153,6 +201,7 @@ class Bridge:
             "active": bool(self.live),
             "text": self.live.text if self.live else "",
             "message": self.roles.warning if self.roles else "",
+            **(self.scene.info() if self.scene else {}),
         }
 
     async def close(self) -> None:
@@ -165,7 +214,7 @@ async def run() -> None:
     engine = Path(__file__).resolve().parent / "engine/llama-server"
     bridge = Bridge(root, engine)
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=1024 * 1024)
+    reader = asyncio.StreamReader(limit=6 * 1024 * 1024)
     transport, _ = await loop.connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
     )

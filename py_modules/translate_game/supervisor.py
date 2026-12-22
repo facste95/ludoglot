@@ -7,11 +7,12 @@ from threading import Event
 from typing import Any
 
 from .assets import Assets, Paths
-from .capture import TOP, Capture
+from .capture import HEADER, TOP, Capture
 from .catalog import validate
-from .live import Live, recognize
-from .providers import REPLY_TIMEOUT
+from .live import recognize
+from .region import geometry, picture
 from .roles import Roles
+from .scene import Scene
 from .session import Session
 
 HEARTBEAT_LIMIT = 2.0
@@ -43,15 +44,20 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
 
 
 class Running:
-    def __init__(self, assets: Assets, session: Session, config: Status, roles: Roles) -> None:
+    def __init__(
+        self, assets: Assets, session: Session, config: Status, roles: Roles, scene: Scene
+    ) -> None:
         self.session = session
         self.assets = assets
         self.roles = roles
-        self.capture = Capture(config["band"])
-        # A compatible server may be loading its model on the first request.
-        self.live = Live(
-            roles.translate, timeout=REPLY_TIMEOUT if roles.translation.remote else None
+        self.band = config["band"]
+        self.scene = scene
+        self.capture = (
+            Capture(self.band, color=True)
+            if roles.graphics.model and roles.display != "classic"
+            else Capture(self.band)
         )
+        self.live = scene.live
         self.ready = False
         self.enabled = asyncio.Event()
         self.cancel = Event()
@@ -65,7 +71,7 @@ class Running:
     async def run(self) -> None:
         failure = "Installa o ripara i file locali"
         try:
-            paths = await self.assets.prepare(self.roles.managed, self.cancel)
+            paths = await self.scene.prepare(self.assets, self.cancel)
             self.message = "Caricamento del modello…"
             failure = "Caricamento non riuscito. Controlla il modello."
             await self.roles.start(paths)
@@ -78,8 +84,13 @@ class Running:
             self.finish(f"{failure} ({type(error).__name__})")
 
     async def loop(self, paths: Paths) -> None:
+        timing = self.roles.timing.get("ocr")
+        next_read = 0.0
         while self.session.active:
             await self.enabled.wait()
+            if timing:
+                await asyncio.sleep(max(0, next_read - time.monotonic()))
+                next_read = time.monotonic() + timing[0] / 1000
             # A second heartbeat may have opened a menu before this task resumed.
             if not self.enabled.is_set():
                 continue
@@ -89,13 +100,22 @@ class Running:
                     frame = await self.capture.read()
                 if generation != self.session.generation:
                     continue
-                line = await recognize(paths.ocr, paths.data, frame)
+                if timing:
+                    line = await recognize(paths.ocr, paths.data, frame, timeout=timing[1])
+                else:
+                    line = await recognize(paths.ocr, paths.data, frame)
             except RuntimeError:
                 if generation != self.session.generation:
                     continue
                 raise
             if generation == self.session.generation:
                 try:
+                    box = (
+                        geometry(frame[len(HEADER) :])
+                        if self.roles.display != "classic" and line
+                        else []
+                    )
+                    self.scene.frame(self.band, box, lambda: picture(self.capture.rgb))
                     self.live.feed(line)
                     self.warning = ""
                 except ValueError:
@@ -131,8 +151,7 @@ class Running:
             if self.enabled.is_set():
                 self.enabled.clear()
                 # Stop the in-flight translator as well as the optional summary.
-                self.roles.pause()
-                self.live.pause()
+                self.scene.pause()
                 try:
                     await self.capture.pause()
                 except (RuntimeError, OSError):
@@ -142,9 +161,8 @@ class Running:
     def finish(self, message: str) -> asyncio.Task[None]:
         if not self.closing:
             self.session.stop()
-            self.roles.pause()
+            self.scene.pause()
             self.enabled.clear()
-            self.live.pause()
             self.cancel.set()
             self.message = message
             self.closing = asyncio.create_task(self.release())
@@ -155,7 +173,7 @@ class Running:
         self.worker.cancel()
         await asyncio.gather(self.watchdog, self.worker, return_exceptions=True)
         try:
-            await self.live.close()
+            await self.scene.close()
             await self.capture.close()
         finally:
             await self.roles.close()
