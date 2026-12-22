@@ -167,9 +167,9 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             mock.patch("time.monotonic", self.clock),
             mock.patch("translate_game.install.urlopen", side_effect=URLError("No network")),
             mock.patch("main.Assets.prepare", prepare),
-            mock.patch("main.Capture", self.open_capture),
-            mock.patch("main.LocalRuntime", self.open_runtime),
-            mock.patch("main.recognize", recognize),
+            mock.patch("translate_game.supervisor.Capture", self.open_capture),
+            mock.patch("translate_game.roles.LocalRuntime", self.open_runtime),
+            mock.patch("translate_game.supervisor.recognize", recognize),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -474,10 +474,24 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.deck.screen = "A" * 513
         await plugin.start(GAME, True, CONFIG)
         await self.beat_until(plugin, lambda status: "Troppo testo" in status["message"])
+        self.deck.screen = "B" * 523
+        await self.beat(plugin)
         self.assertIn("Troppo testo", (await plugin.heartbeat(GAME, True))["message"])
         self.assertEqual(self.deck.translated, [])
         self.deck.screen = FIRST
         await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+
+        self.assertNotIn("Troppo testo", (await plugin.heartbeat(GAME, False))["message"])
+
+    async def test_unload_closes_assets_even_on_shutdown_failure(self) -> None:
+        plugin = await self.plugin()
+        with (
+            mock.patch.object(plugin, "stop", side_effect=OSError),
+            mock.patch.object(plugin.assets, "close") as close,
+        ):
+            with self.assertRaises(OSError):
+                await plugin._unload()
+            close.assert_awaited_once()
 
     async def test_invalid_preferences_fall_back_without_resetting_glossary(self) -> None:
         plugin = await self.plugin()
@@ -511,3 +525,32 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["active"])
         self.assertIn("Arresto", result["message"])
         await plugin.stop()
+
+    async def test_no_remote_session_without_consent_or_with_bad_config(self) -> None:
+        plugin = await self.plugin()
+        remote = {"provider": "gemini", "model": "test", "token": "fake-key", "base": ""}
+        ai = {"translation": remote, "analysis": {"provider": "off", "model": ""}, "consent": False}
+        for invalid in (None, {}, ai, {**ai, "consent": 1}):
+            status = await plugin.start(GAME, True, {**CONFIG, "ai": invalid})
+            self.assertFalse(status["active"])
+        self.assertEqual(self.deck.reads, 0)
+        self.assertFalse((self.settings / f"{GAME}.json").exists())
+
+    async def test_cloud_keys_only_reach_the_selected_role_and_are_not_saved(self) -> None:
+        plugin = await self.plugin()
+        remote = {"provider": "gemini", "model": "test", "token": "fake-key", "base": ""}
+        ai = {"translation": remote, "analysis": {"provider": "off", "model": ""}, "consent": True}
+        with (
+            mock.patch("translate_game.providers.Remote.models", return_value=["test"]),
+            mock.patch(
+                "translate_game.providers.Remote.generate", return_value="Risposta"
+            ) as generate,
+        ):
+            self.assertEqual(await plugin.list_models(remote), ["test"])
+            await plugin.start(GAME, True, {**CONFIG, "ai": ai})
+            await self.beat_until_shown(plugin, "Risposta")
+            generate.assert_awaited_once()
+            self.assertEqual(self.deck.runtimes, [])
+            await plugin.stop()
+        self.assertNotIn("ai", (await plugin.profile(GAME, ""))["settings"])
+        self.assertNotIn("fake-key", (self.settings / f"{GAME}.json").read_text())

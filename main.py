@@ -6,174 +6,14 @@ import json
 import os
 import time
 from pathlib import Path
-from threading import Event
-from typing import Any
 
-from translate_game.assets import Assets, Paths
-from translate_game.capture import TOP, Capture
-from translate_game.catalog import TARGETS, validate
-from translate_game.glossary import Glossary, render
-from translate_game.live import Live, recognize
-from translate_game.runtime import LocalRuntime
+from translate_game.assets import Assets
+from translate_game.catalog import TARGETS
+from translate_game.glossary import Glossary
+from translate_game.roles import Roles, connection
 from translate_game.session import Session, valid_game
 from translate_game.storage import save_private
-
-HEARTBEAT_LIMIT = 2.0
-FRAME_TIMEOUT = 8.0
-DEFAULTS: dict[str, Any] = {
-    "source": "en",
-    "target": "it",
-    "model": "hy-mt3",
-    "band": "bottom",
-    "position": "top",
-    "delay": 5,
-}
-Status = dict[str, Any]
-
-
-def settings(config: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(config, dict):
-        raise TypeError
-    values = {key: config[key] for key in DEFAULTS}
-    validate(values["source"], values["target"], values["model"])
-    band = values["band"]
-    if band not in TOP or values["position"] not in ("top", "bottom"):
-        raise ValueError
-    if values["position"] == band:
-        values["position"] = "bottom" if band == "top" else "top"
-    if type(values["delay"]) is not int or values["delay"] not in (0, 5):
-        raise ValueError
-    return values
-
-
-class Running:
-    def __init__(
-        self, assets: Assets, session: Session, config: Status, rules: dict[str, str]
-    ) -> None:
-        self.session = session
-        self.assets = assets
-        self.config = config
-        self.rules = rules
-        self.capture = Capture(config["band"])
-        self.runtime: LocalRuntime | None = None
-        self.live = Live(self.translate)
-        self.ready = False
-        self.enabled = asyncio.Event()
-        self.cancel = Event()
-        self.last = time.monotonic()
-        self.warning = ""
-        self.message = "Verifica dei file…"
-        self.worker = asyncio.create_task(self.run())
-        self.watchdog = asyncio.create_task(self.watch())
-        self.closing: asyncio.Task[None] | None = None
-
-    async def translate(self, text: str) -> str:
-        runtime = self.runtime
-        if not runtime:
-            raise RuntimeError("Modello non disponibile")
-        return await render(
-            text,
-            self.rules,
-            lambda line, hints: runtime.translate(line, TARGETS[self.config["target"]], hints),
-        )
-
-    async def run(self) -> None:
-        failure = "Installa o ripara i file locali"
-        try:
-            model = self.config["model"]
-            paths = await self.assets.prepare(model, self.cancel)
-            self.message = "Caricamento del modello…"
-            failure = "Caricamento non riuscito. Controlla il modello."
-            self.runtime = LocalRuntime(paths.server, paths.model, model)
-            await self.runtime.start()
-            self.ready = True
-            failure = "Lettura interrotta. Verifica Gamescope, GStreamer e OCR."
-            await self.loop(paths)
-        except (RuntimeError, OSError, ValueError) as error:
-            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
-                failure = "Spazio su disco insufficiente"
-            self.finish(f"{failure} ({type(error).__name__})")
-
-    async def loop(self, paths: Paths) -> None:
-        while self.session.active:
-            await self.enabled.wait()
-            # A second heartbeat may have opened a menu before this task resumed.
-            if not self.enabled.is_set():
-                continue
-            generation = self.session.generation
-            try:
-                async with asyncio.timeout(FRAME_TIMEOUT):
-                    frame = await self.capture.read()
-                if generation != self.session.generation:
-                    continue
-                line = await recognize(paths.ocr, paths.data, frame)
-            except RuntimeError:
-                if generation != self.session.generation:
-                    continue
-                raise
-            if generation == self.session.generation:
-                try:
-                    self.live.feed(line)
-                    self.warning = ""
-                except ValueError:
-                    self.warning = "Troppo testo nella fascia selezionata"
-
-    async def watch(self) -> None:
-        while self.session.active:
-            remaining = HEARTBEAT_LIMIT - (time.monotonic() - self.last)
-            if remaining <= 0:
-                self.finish("Connessione a Decky interrotta")
-                return
-            await asyncio.sleep(remaining)
-
-    async def beat(self, app: int | None, hidden: bool) -> str:
-        now = time.monotonic()
-        if now - self.last >= HEARTBEAT_LIMIT:
-            self.finish("Connessione a Decky interrotta")
-            return ""
-        self.last = now
-        if self.session.update(app, hidden, self.ready, now):
-            self.enabled.set()
-            self.message = "Traduzione attiva"
-            try:
-                return self.live.text
-            except RuntimeError:
-                self.finish("Traduzione interrotta. Riavvia il modello.")
-        elif not self.session.active:
-            self.finish("Gioco cambiato")
-        elif self.ready:
-            self.message = (
-                "Chiudi i menu Steam" if hidden is not False else "Attesa prima di leggere…"
-            )
-            if self.enabled.is_set():
-                self.enabled.clear()
-                self.live.reset()
-                try:
-                    await self.capture.pause()
-                except (RuntimeError, OSError):
-                    self.finish("Cattura interrotta")
-        return ""
-
-    def finish(self, message: str) -> asyncio.Task[None]:
-        if not self.closing:
-            self.session.stop()
-            self.enabled.clear()
-            self.live.reset()
-            self.cancel.set()
-            self.message = message
-            self.closing = asyncio.create_task(self.release())
-        return self.closing
-
-    async def release(self) -> None:
-        self.watchdog.cancel()
-        self.worker.cancel()
-        await asyncio.gather(self.watchdog, self.worker, return_exceptions=True)
-        try:
-            await self.live.close()
-            await self.capture.close()
-        finally:
-            if self.runtime:
-                await self.runtime.close()
+from translate_game.supervisor import DEFAULTS, Running, Status, settings
 
 
 class Plugin:
@@ -201,6 +41,15 @@ class Plugin:
 
     def _occupied(self) -> bool:
         return bool(self.running and (not self.running.closing or not self.running.closing.done()))
+
+    async def list_models(self, choice: dict[str, str]) -> list[str]:
+        if not self.ready:
+            return []
+        try:
+            async with asyncio.timeout(18):
+                return await connection(choice).models()
+        except (RuntimeError, ValueError, TypeError, OSError):
+            raise RuntimeError("Elenco dei modelli non disponibile") from None
 
     async def install(self, model: str) -> bool:
         if not self.ready or self._occupied():
@@ -244,10 +93,12 @@ class Plugin:
 
     def _status(self, text: str = "") -> Status:
         run = self.running
-        active = bool(run and run.session.active)
+        if not run:
+            return {"active": False, "message": "", "text": ""}
+        active = run.session.active
         return {
             "active": active,
-            "message": (run.warning if active and run.warning else run.message) if run else "",
+            "message": run.warning if active and run.warning else run.message,
             "text": text if active else "",
         }
 
@@ -267,10 +118,13 @@ class Plugin:
             session = Session()
             session.start(app, offline, values["delay"], time.monotonic())
             rules = self.glossary.read(app, values["target"])
+            if "ai" in config and not isinstance(config["ai"], dict):
+                raise ValueError
+            roles = Roles(config.get("ai"), values["model"], TARGETS[values["target"]], rules)
             # No await between profile validation, glossary snapshot and starting.
             path = self.root / f"{app}.json"
             save_private(path, json.dumps(values))
-            self.running = Running(self.assets, session, values, rules)
+            self.running = Running(self.assets, session, values, roles)
             return self._status()
         except (OSError, ValueError, KeyError, TypeError) as error:
             message = "Verifica gioco offline, installazione e impostazioni"
@@ -293,5 +147,7 @@ class Plugin:
         if not self.ready:
             return
         self.ready = False
-        await self.stop()
-        await self.assets.close()
+        try:
+            await self.stop()
+        finally:
+            await self.assets.close()

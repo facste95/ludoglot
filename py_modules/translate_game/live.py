@@ -64,6 +64,10 @@ class Live:
         self._pending = ""
 
     @property
+    def confirmed(self) -> bool:
+        return self._confirmed is not None
+
+    @property
     def text(self) -> str:
         if self._failed:
             raise RuntimeError(f"Traduzione interrotta ({self._failed})")
@@ -73,6 +77,9 @@ class Live:
         if self._closed or self._failed:
             return
         line = " ".join(text.split())
+        if len(line) > MAX_LINE:
+            self.reset()
+            raise ValueError("Troppo testo nella fascia selezionata")
         if line != self._candidate:
             # One reading invalidates a future reply. Keep the last visible line
             # until a second reading confirms that the image actually changed.
@@ -86,9 +93,6 @@ class Live:
         if line == self._confirmed:
             return
         self._unstable = 0
-        if len(line) > MAX_LINE:
-            self._text = ""
-            raise ValueError("Troppo testo nella fascia selezionata")
         self._confirmed = line
         self._text = self._cache.get(line, "")
         if line and not self._text:
