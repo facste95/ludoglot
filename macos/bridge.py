@@ -56,17 +56,13 @@ class Bridge:
         )
 
     def _profile(self, msg: Message, save: bool = False) -> dict[str, str]:
-        name = msg["profile"]
+        folder = self._folder(msg)
         target = msg["target"]
-        if not isinstance(name, str) or len(name) > 500 or target not in TARGETS:
+        if target not in TARGETS:
             raise ValueError
-        if not name.strip():
+        if folder is None:
             if save:
                 raise ValueError
-            return {}
-        # A profile is a label, never a path. Keep each namespace separate.
-        folder = self._folder(msg)
-        if folder is None:
             return {}
         glossary = Glossary(folder)
         if save:
@@ -158,7 +154,13 @@ class Bridge:
             changes = {"rules": self.roles.rules} if self.roles and self.roles.story.added else {}
             await self._stop()
             return changes
-        if op == "analyze" and self.scene:
+        if (
+            op == "analyze"
+            and self.scene
+            and self.roles
+            and self.roles.graphics.model
+            and self.roles.display != "classic"
+        ):
             self.scene.styles.request()
             return {}
         if op == "correct" and self.scene and self.scene.styles.layout == msg.get("layout"):
