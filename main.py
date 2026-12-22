@@ -1,6 +1,7 @@
 """Decky RPC adapter and lifetime of a single offline game session."""
 
 import asyncio
+import errno
 import json
 import os
 import time
@@ -86,12 +87,17 @@ class Running:
             self.ready = True
             failure = "Lettura interrotta. Verifica Gamescope, GStreamer e OCR."
             await self.loop(paths)
-        except (RuntimeError, OSError, ValueError):
-            self.finish(failure)
+        except (RuntimeError, OSError, ValueError) as error:
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                failure = "Spazio su disco insufficiente"
+            self.finish(f"{failure} ({type(error).__name__})")
 
     async def loop(self, paths: Paths) -> None:
         while self.session.active:
             await self.enabled.wait()
+            # A second heartbeat may have opened a menu before this task resumed.
+            if not self.enabled.is_set():
+                continue
             generation = self.session.generation
             try:
                 async with asyncio.timeout(FRAME_TIMEOUT):
@@ -107,8 +113,7 @@ class Running:
                 try:
                     self.live.feed(line)
                 except ValueError:
-                    self.finish("Troppo testo nella fascia selezionata")
-                    return
+                    self.message = "Troppo testo nella fascia selezionata"
 
     async def watch(self) -> None:
         while self.session.active:
@@ -187,6 +192,8 @@ class Plugin:
         return self.ready
 
     async def catalog(self) -> Status:
+        if not self.ready:
+            raise RuntimeError("Servizio non disponibile")
         return self.assets.catalog()
 
     def _occupied(self) -> bool:
@@ -202,6 +209,8 @@ class Plugin:
             return False
 
     async def cancel_install(self) -> bool:
+        if not self.ready:
+            return False
         self.assets.cancel()
         return True
 
@@ -211,6 +220,11 @@ class Plugin:
         try:
             path = self.root / f"{app}.json"
             config = settings(json.loads(path.read_text())) if path.exists() else DEFAULTS.copy()
+        except (ValueError, TypeError, KeyError):
+            config = DEFAULTS.copy()
+        except OSError:
+            return {}
+        try:
             language = config["target"] if target == "" else target
             return {"settings": config, "rules": self.glossary.read(app, language)}
         except (OSError, ValueError, TypeError, KeyError):
@@ -236,6 +250,12 @@ class Plugin:
 
     async def start(self, app: int, offline: bool, config: Status) -> Status:
         if self._occupied():
+            if self.running and self.running.closing:
+                return {
+                    "active": False,
+                    "message": "Arresto in corso. Riprova tra poco.",
+                    "text": "",
+                }
             return self._status()
         try:
             if not self.ready or self.assets.catalog()["busy"]:
@@ -276,6 +296,8 @@ class Plugin:
             await asyncio.shield(self.running.finish("Traduzione fermata"))
 
     async def _unload(self) -> None:
+        if not self.ready:
+            return
         self.ready = False
         await self.stop()
         await self.assets.close()
