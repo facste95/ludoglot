@@ -57,10 +57,11 @@ export function useCatalog(visible: boolean) {
 type Props = {
   catalog: Catalog;
   model: string;
+  allowOcr: boolean;
   change?: (model: string) => void;
   refresh: () => void;
 };
-export function Models({ catalog, model, change, refresh }: Props) {
+export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
   const [pending, setPending] = useState<"sending" | "refresh" | null>(null);
   const [error, setError] = useState("");
   const ocrOnly = model === "ocr-only";
@@ -91,10 +92,13 @@ export function Models({ catalog, model, change, refresh }: Props) {
             label="Modello locale"
             disabled={!!pending || !!busy}
             selectedOption={model}
-            rgOptions={Object.entries(catalog.models).map(([id, m]) => ({
-              data: id,
-              label: (names[id] || m.name) + (m.installed ? " ✓" : ""),
-            }))}
+            rgOptions={[
+              ...(allowOcr ? [{ data: "ocr-only", label: "Solo OCR" }] : []),
+              ...Object.entries(catalog.models).map(([id, m]) => ({
+                data: id,
+                label: (names[id] || m.name) + (m.installed ? " ✓" : ""),
+              })),
+            ]}
             onChange={(choice) => change(choice.data)}
           />
         </Row>

@@ -58,6 +58,7 @@ export class Controller {
     delay: START_DELAY,
   };
 
+  connections?: Omit<AI, "consent">;
   readonly drafts = new Map<number, Settings>();
 
   constructor(backend: Backend) {

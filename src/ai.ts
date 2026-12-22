@@ -26,6 +26,7 @@ export function connectionOk(c: Choice) {
   if (c.provider !== "compatible")
     return ["gemini", "claude", "openai"].includes(c.provider) && !!c.token.trim() && !c.base;
   try {
+    if (/[?#@\\]/u.test(c.base)) return false;
     const url = new URL(c.base);
     const host = url.hostname;
     if (
@@ -34,13 +35,14 @@ export function connectionOk(c: Choice) {
       url.search ||
       url.hash ||
       !url.pathname.endsWith("/v1") ||
-      host.startsWith("169.254.")
+      host.startsWith("169.254.") ||
+      /^\[(?:fe[89ab]|::ffff:)/iu.test(host)
     )
       return false;
     const lan = /^(?:127|10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+$/u.test(host);
     return (
       url.protocol === "https:" ||
-      (url.protocol === "http:" && !c.token && (host === "localhost" || lan))
+      (url.protocol === "http:" && !c.token && (host === "localhost" || host === "[::1]" || lan))
     );
   } catch {
     return false;

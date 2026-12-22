@@ -11,8 +11,8 @@ import { useState } from "react";
 import { editRule, type Rules } from "./preferences";
 import { currentGame } from "./steam";
 
-type Props = { id: number; target: string; initial: Rules };
-export function Glossary({ id, target, initial }: Props) {
+type Props = { id: number; target: string; initial: Rules; onSave: () => void };
+export function Glossary({ id, target, initial, onSave }: Props) {
   const [rules, setRules] = useState(initial);
   const [previous, setPrevious] = useState("");
   const [term, setTerm] = useState("");
@@ -39,6 +39,7 @@ export function Glossary({ id, target, initial }: Props) {
         return;
       }
     }
+    onSave();
     setBusy(true);
     try {
       if (!(await rpc("save_rules", id, target, next))) throw Error();

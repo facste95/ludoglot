@@ -91,17 +91,18 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => {
     setOffline(false);
   }, [game.id, visible]);
-  const [translation, setTranslation] = useState(() => choice("local"));
-  const [analysis, setAnalysis] = useState(() => choice("off"));
+  const [translation, setTranslation] = useState(
+    () => controller.connections?.translation ?? choice("local"),
+  );
+  const [analysis, setAnalysis] = useState(() => controller.connections?.analysis ?? choice("off"));
   const [consent, setConsent] = useState(false);
   useEffect(() => {
-    setTranslation(choice("local"));
-    setAnalysis(choice("off"));
     setConsent(false);
-  }, [game.id]);
-  useEffect(() => {
+  }, [game.id, visible]);
+  function revoke() {
     setConsent(false);
-  }, [visible]);
+    setOffline(false);
+  }
   const ai: AI = {
     translation: translation.provider === "local" ? choice("local", config.model) : translation,
     analysis,
@@ -110,6 +111,8 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   function updateRole(set: (v: Choice) => void, value: Choice) {
     setOffline(false);
     setConsent(false);
+    controller.connections =
+      set === setTranslation ? { translation: value, analysis } : { translation, analysis: value };
     set(value);
   }
   let managed = config.model;
@@ -127,6 +130,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const supported = ready && canSend(ai);
   function status() {
     if (session.active) return session.message || "Traduzione in corso";
+    if (session.message) return session.message;
     if (unavailable || error || failure) return unavailable || error || failure;
     if (catalog?.busy) return "Installazione in corso";
     if (!game.id) return "Apri un gioco offline.";
@@ -136,7 +140,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
       return managed === "ocr-only" ? "Installa l’OCR." : "Installa il modello selezionato.";
     if (!canSend({ ...ai, consent: true })) return "Verifica provider, modello e chiave.";
     if (needsConsent(ai) && !consent) return "Conferma l’invio del testo.";
-    return session.message;
+    return "";
   }
   function start() {
     if (!game.id || currentGame().id !== game.id || !offline || !supported) return;
@@ -210,7 +214,10 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                     label="Lingua di partenza"
                     selectedOption={config.source}
                     rgOptions={languageOptions(catalog.sources)}
-                    onChange={(choice) => change({ source: choice.data })}
+                    onChange={(choice) => {
+                      revoke();
+                      change({ source: choice.data });
+                    }}
                   />
                 </PanelSectionRow>
                 <PanelSectionRow>
@@ -248,6 +255,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
           <PanelSection title="Installazione sul Deck">
             <Models
               catalog={catalog}
+              allowOcr={!profile}
               model={catalog.busy || (profile ? managed : downloadModel)}
               change={
                 !profile || translation.provider === "local"
@@ -262,13 +270,22 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               refresh={refresh}
             />
           </PanelSection>
-          {profile && <SubtitleSettings config={config} change={change} />}
+          {profile && (
+            <SubtitleSettings
+              config={config}
+              change={(next) => {
+                revoke();
+                change(next);
+              }}
+            />
+          )}
           {game.id && profile ? (
             <Glossary
               key={game.id + "-" + config.target}
               id={game.id}
               target={config.target}
               initial={profile.rules}
+              onSave={revoke}
             />
           ) : null}
         </>
