@@ -152,7 +152,10 @@ struct Extras {
 @MainActor struct StyleEditor: View {
   @ObservedObject var state: MacState
   @State var index = 0
-  @State var draft = ""
+  @State var draft: Message = [:]
+  private func option(_ key: String) -> Binding<String> {
+    Binding(get: { draft[key] as? String ?? "" }, set: { draft[key] = $0 })
+  }
   var body: some View {
     Section("Correggi stili") {
       Picker("Regione", selection: $index) {
@@ -160,32 +163,61 @@ struct Extras {
           Text("\(i+1) · \(state.regions[i]["kind"] as? String ?? "")").tag(i)
         }
       }
-      TextEditor(text: $draft).font(.system(.body, design: .monospaced)).frame(height: 142)
-      HStack {
-        Button("Applica correzione") {
-          guard state.regions.indices.contains(index),
-            let row = try? JSONSerialization.jsonObject(with: Data(draft.utf8)) as? Message
-          else {
-            state.status = "Formato non valido."
-            return
-          }
-          var items = state.regions
-          items[index] = row
-          state.correct(items)
+      if !draft.isEmpty {
+        Picker("Carattere", selection: option("font")) {
+          Text("Lineare").tag("sans")
+          Text("Con grazie").tag("serif")
+          Text("Monospazio").tag("mono")
         }
-        Button("Ripristina layout") { state.correct([]) }
+        Picker("Allineamento", selection: option("align")) {
+          Text("Sinistra").tag("left")
+          Text("Centro").tag("center")
+          Text("Destra").tag("right")
+        }.pickerStyle(.segmented)
+        let size = Binding<Double>(
+          get: { draft["size"] as? Double ?? 24 }, set: { draft["size"] = $0 })
+        Slider(value: size, in: 8...160, step: 1) { Text("Dimensione · \(Int(size.wrappedValue))") }
+        TextField("Testo · #RRGGBB", text: option("color"))
+        TextField("Sfondo · #RRGGBB", text: option("background"))
+        DisclosureGroup("Area della regione") {
+          ForEach(0..<4, id: \.self) { n in
+            let coord = Binding<Double>(
+              get: { (draft["box"] as? [Double])?[n] ?? 0 },
+              set: { v in
+                if var box = draft["box"] as? [Double], box.count == 4 {
+                  box[n] = v
+                  draft["box"] = box
+                }
+              })
+            Slider(value: coord, in: 0...1, step: 0.01) {
+              Text(
+                ["X", "Y", "Larghezza", "Altezza"][n] + " · "
+                  + String(Int(coord.wrappedValue * 100)) + "%")
+            }
+          }
+        }
+        HStack {
+          Button("Applica correzione") {
+            guard state.regions.indices.contains(index) else { return }
+            var items = state.regions
+            items[index] = draft
+            state.correct(items)
+          }
+          Button("Ripristina layout") { state.correct([]) }
+        }
       }
-    }.onChange(of: index, initial: true) { _, _ in read() }.onChange(of: state.layout) { _, _ in
-      index = 0
-      read()
-    }
+    }.onChange(of: index, initial: true) { _, _ in read() }
+      .onChange(of: state.layout) { _, _ in
+        index = 0
+        read()
+      }
+      .onChange(of: signature) { _, _ in read() }
+  }
+  private var signature: Data? {
+    guard state.regions.indices.contains(index) else { return nil }
+    return try? JSONSerialization.data(withJSONObject: state.regions[index], options: .sortedKeys)
   }
   private func read() {
-    if state.regions.indices.contains(index),
-      let data = try? JSONSerialization.data(
-        withJSONObject: state.regions[index], options: [.prettyPrinted, .sortedKeys])
-    {
-      draft = String(decoding: data, as: UTF8.self)
-    }
+    if state.regions.indices.contains(index) { draft = state.regions[index] } else { index = 0 }
   }
 }

@@ -224,7 +224,7 @@ enum WindowOCR {
     guard y >= 0, y + height <= window.height else { return false }
     func color(_ key: String, _ fallback: NSColor) -> NSColor {
       guard let hex = style[key] as? String, let v = UInt32(hex.dropFirst(), radix: 16) else {
-        return fallback
+        return fallback.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
       }
       return NSColor(
         srgbRed: CGFloat(v >> 16) / 255, green: CGFloat((v >> 8) & 255) / 255,
