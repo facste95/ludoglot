@@ -9,8 +9,8 @@ from pathlib import Path
 from translate_game.runtime import LocalRuntime
 
 SERVER = r"""#!/usr/bin/env python3
-import json, os, sys, time
-from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, os, sys, time, socketserver
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 def option(name):
@@ -20,13 +20,17 @@ model = Path(option("-m"))
 model.with_suffix(".pid").write_text(str(os.getpid()))
 if model.name == "broken.gguf":
     sys.exit(1)
-assert option("--host") == "127.0.0.1"
+sock = Path(option("--host"))
+assert sock.suffix == ".sock" and sock.parent.stat().st_mode & 0o077 == 0
 assert "--offline" in sys.argv and "--no-ui" in sys.argv
 assert option("--cache-ram") == "0"
 key = Path(option("--api-key-file")).read_text().strip()
 assert key and key not in sys.argv
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
     def respond(self, obj):
         data = json.dumps(obj).encode()
         self.send_response(200)
@@ -50,7 +54,7 @@ class Handler(BaseHTTPRequestHandler):
         answer = " Buonasera! " if "Good evening" in prompt["content"] else ""
         self.respond({"choices":[{"message":{"content":answer}}]})
 
-HTTPServer(("127.0.0.1", int(option("--port"))), Handler).serve_forever()
+socketserver.UnixStreamServer(str(sock), Handler).serve_forever()
 """
 
 
