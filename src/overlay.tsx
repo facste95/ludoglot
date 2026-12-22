@@ -2,12 +2,19 @@ import { useEffect, useState } from "react";
 import type { Position } from "./display";
 import { subtitlePages } from "./display";
 
+const CJK_LIMIT = 54;
+const DEFAULT_LIMIT = 86;
+const PAGE_MS = 3600;
+
 export function Subtitle({ text, position }: { text: string; position: Position }) {
-  const pages = subtitlePages(text, /[\u3000-\u9fff\uac00-\ud7af]/u.test(text) ? 54 : 86);
+  const pages = subtitlePages(
+    text,
+    /[\u3000-\u9fff\uac00-\ud7af]/u.test(text) ? CJK_LIMIT : DEFAULT_LIMIT,
+  );
   const [page, setPage] = useState(0);
   useEffect(() => {
     if (pages.length < 2) return;
-    const timer = setInterval(() => setPage((n) => (n + 1) % pages.length), 3600);
+    const timer = setInterval(() => setPage((n) => (n + 1) % pages.length), PAGE_MS);
     return () => clearInterval(timer);
   }, [pages.length]);
   return (
