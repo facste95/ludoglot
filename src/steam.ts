@@ -1,8 +1,14 @@
+import { report } from "./session";
 import { findModuleExport, Router } from "@decky/ui";
 
 export function currentGame() {
   const app = Router.MainRunningApp;
   return { id: app?.appid ?? null, name: app?.display_name || "Nessun gioco" };
+}
+
+export function menuAvailable(): boolean {
+  const menu = Router.WindowStore?.GamepadUIMainWindowInstance?.MenuStore;
+  return typeof menu?.IsAnySideMenuVisible === "function";
 }
 
 export function menuVisible(): boolean {
@@ -24,10 +30,7 @@ export function compositionHook(): ((level: number) => void) | undefined {
       );
     });
   } catch (error) {
-    console.warn(
-      "TranslateGame: composizione Steam",
-      error instanceof Error ? error.name : typeof error,
-    );
+    report("composizione Steam", error);
     return undefined;
   }
 }

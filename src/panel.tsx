@@ -1,10 +1,11 @@
-import { call, useQuickAccessVisible } from "@decky/api";
+import { useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { overlayPosition } from "./display";
-import { type Controller, type Settings, report } from "./session";
-import { currentGame } from "./steam";
+import { type Controller, type Settings, START_DELAY } from "./session";
+import { currentGame, menuAvailable } from "./steam";
 
+const GAME_POLL_MS = 500;
 const options = [
   { data: "top", label: "In alto" },
   { data: "bottom", label: "In basso" },
@@ -21,7 +22,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (!visible) return;
     const update = () => setGame(currentGame());
     update();
-    const poll = setInterval(update, 500);
+    const poll = setInterval(update, GAME_POLL_MS);
     return () => clearInterval(poll);
   }, [visible]);
   useEffect(() => {
@@ -29,22 +30,21 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (!visible || !game.id || issue) return;
     let stale = false;
     setReady(false);
-    void call<[], boolean>("available")
-      .then((value) => {
-        if (!stale) setReady(value === true);
-      })
-      .catch((error) => report("available", error));
+    void controller.available().then((value) => {
+      if (!stale) setReady(value === true);
+    });
     return () => {
       stale = true;
     };
-  }, [game.id, visible, issue]);
+  }, [controller, game.id, visible, issue]);
   function change(next: Partial<Settings>) {
     const value = { ...config, ...next };
     value.position = overlayPosition(value.band, value.position);
 
     setConfig(value);
   }
-  const supported = !issue && ready;
+  const unavailable = issue || (!menuAvailable() ? "Menu Steam non rilevabile" : "");
+  const supported = !unavailable && ready;
   function start() {
     if (!game.id || currentGame().id !== game.id || !offline || !supported) return;
     setOffline(false);
@@ -74,8 +74,8 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
         <ToggleField
           label="Attendi 5 secondi"
           disabled={session.active}
-          checked={config.delay === 5}
-          onChange={(on) => change({ delay: on ? 5 : 0 })}
+          checked={config.delay === START_DELAY}
+          onChange={(on) => change({ delay: on ? START_DELAY : 0 })}
         />
       </PanelSectionRow>
       {!session.active && (
@@ -92,7 +92,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
         <ButtonItem
           layout="below"
           description={
-            issue || session.message || (!ready && game.id ? "Servizio locale non disponibile" : "")
+            unavailable || session.message || (!ready && game.id ? "Servizio locale non disponibile" : "")
           }
           disabled={!session.active && (!game.id || !offline || !supported)}
           onClick={() => (session.active ? controller.stop() : void start())}

@@ -10,6 +10,7 @@ const NOTIFICATION = 1;
 
 export default definePlugin(() => {
   const controller = new Controller({
+    available: () => call<[], boolean>("available"),
     start: (id, offline, settings) =>
       call<[number, boolean, Settings], Status>("start", id, offline, settings),
     stop: () => call("stop"),

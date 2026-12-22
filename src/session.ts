@@ -3,12 +3,14 @@ import type { Band, Position } from "./display";
 export type Status = { active: boolean; message: string; text: string };
 export type Settings = { band: Band; position: Position; delay: number };
 type Backend = {
+  available(): Promise<boolean>;
   start(id: number, offline: boolean, config: Settings): Promise<Status>;
   stop(): Promise<void>;
   heartbeat(id: number | null, hidden: boolean): Promise<Status>;
 };
 
 const idle = { active: false, text: "", message: "" };
+export const START_DELAY = 5;
 const RPC_TIMEOUT_MS = 1500;
 
 async function timed<T>(request: Promise<T>): Promise<T> {
@@ -38,10 +40,18 @@ export class Controller {
   private pending = false;
   private hidden = true;
   private app: number | null = null;
-  settings: Settings = { band: "bottom", position: "top", delay: 5 };
+  settings: Settings = { band: "bottom", position: "top", delay: START_DELAY };
 
   constructor(backend: Backend) {
     this.backend = backend;
+  }
+  async available() {
+    try {
+      return await timed(this.backend.available());
+    } catch (error) {
+      report("available", error);
+      return false;
+    }
   }
   snapshot = () => this.state;
   subscribe = (fn: () => void) => {
@@ -67,6 +77,7 @@ export class Controller {
     if (this.state.active || !offline) return;
     this.settings = config;
     this.app = id;
+    this.hidden = true;
     const token = ++this.revision;
     this.pending = true;
     this.publish({ active: true, message: "Avvio…", text: "" });
@@ -83,6 +94,12 @@ export class Controller {
   async tick(id: number | null, hidden: boolean) {
     if (!this.state.active) return;
     if (id !== this.app) return this.stop("Gioco cambiato");
+    // A menu opening supersedes even an in-flight reply. Tell the backend
+    // immediately and do not let an older response undo the pause.
+    if (hidden && !this.hidden && this.pending) {
+      ++this.revision;
+      this.pending = false;
+    }
     this.hidden = hidden;
     if (hidden && this.state.text) this.publish({ ...this.state, text: "" });
     if (this.pending) return;
