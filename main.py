@@ -96,9 +96,12 @@ class Plugin:
         if not run:
             return {"active": False, "message": "", "text": ""}
         active = run.session.active
+        message = run.message
+        if active and run.warning:
+            message = f"{run.warning} · {message}"
         return {
             "active": active,
-            "message": run.warning if active and run.warning else run.message,
+            "message": message,
             "text": text if active else "",
         }
 

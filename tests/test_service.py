@@ -565,8 +565,8 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_analysis_after_stop_while_ocr_cleans_up(self) -> None:
         plugin = await self.plugin()
-        remote = dict(provider="gemini", model="translator", token="synthetic", base="")
-        ai = dict(translation=remote, analysis={**remote, "model": "analysis"}, consent=True)
+        remote = {"provider": "gemini", "model": "translator", "token": "synthetic", "base": ""}
+        ai = {"translation": remote, "analysis": {**remote, "model": "analysis"}, "consent": True}
         sent: list[str] = []
         started = asyncio.Event()
         stopped = asyncio.Event()

@@ -281,3 +281,28 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
         await roles.translate(DOOR)
         self.assertIn("x" * 400, self.claude.requests[-1])
         self.assertNotIn("x" * 401, self.claude.requests[-1])
+
+    async def test_shared_local_analysis_yields_to_the_next_subtitle(self) -> None:
+        roles = await self.started(ai(QWEN, QWEN))
+        await roles.translate(KEYS)
+        self.local.release.clear()
+        await asyncio.sleep(0)
+        self.assertEqual(self.local.running, 1)
+        next_line = asyncio.create_task(roles.translate(DOOR))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        self.assertEqual(len(self.local.requests), 3)
+        self.assertEqual(self.local.running, 1)
+        self.local.release.set()
+        self.assertEqual(await next_line, "locale")
+
+    async def test_analysis_timeout_does_not_stop_translation(self) -> None:
+        roles = await self.started(ai(CLAUDE, GEMINI))
+        self.gemini.release.clear()
+        with mock.patch("translate_game.roles.TRANSLATE_TIMEOUT", 0):
+            await roles.translate(KEYS)
+            for _ in range(SETTLE_STEPS):
+                await asyncio.sleep(0)
+        self.assertTrue(self.gemini.requests)
+        self.assertEqual(self.gemini.running, 0)
+        self.assertEqual(await roles.translate(DOOR), "da Claude")

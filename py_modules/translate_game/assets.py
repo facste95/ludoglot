@@ -28,7 +28,7 @@ def _info(item: Artifact) -> dict[str, str | int]:
 
 
 def _items(model: str) -> tuple[Artifact, ...]:
-    if model == "ocr-only":
+    if model == catalog.OCR_ONLY:
         return catalog.OCR, catalog.ENGLISH
     if not isinstance(model, str) or model not in catalog.MODELS:
         raise ValueError("Modello sconosciuto")
@@ -71,7 +71,7 @@ class Assets:
                 "installed": not missing,
                 "needed": missing + EXTRACT_SPACE,
             }
-        ocr = _items("ocr-only")
+        ocr = _items(catalog.OCR_ONLY)
         needed = sum(i.size for i in ocr if not self._present(i))
         return {
             "ocr": {"installed": not needed, "needed": needed, "size": sum(i.size for i in ocr)},

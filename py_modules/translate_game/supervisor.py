@@ -10,6 +10,7 @@ from .assets import Assets, Paths
 from .capture import TOP, Capture
 from .catalog import validate
 from .live import Live, recognize
+from .providers import REPLY_TIMEOUT
 from .roles import Roles
 from .session import Session
 
@@ -47,7 +48,10 @@ class Running:
         self.assets = assets
         self.roles = roles
         self.capture = Capture(config["band"])
-        self.live = Live(roles.translate)
+        # A compatible server may be loading its model on the first request.
+        self.live = Live(
+            roles.translate, timeout=REPLY_TIMEOUT if roles.translation.remote else None
+        )
         self.ready = False
         self.enabled = asyncio.Event()
         self.cancel = Event()
@@ -93,8 +97,7 @@ class Running:
             if generation == self.session.generation:
                 try:
                     self.live.feed(line)
-                    if self.live.confirmed:
-                        self.warning = ""
+                    self.warning = ""
                 except ValueError:
                     self.warning = "Troppo testo nella fascia selezionata"
 
@@ -129,8 +132,7 @@ class Running:
                 self.enabled.clear()
                 # Stop the in-flight translator as well as the optional summary.
                 self.roles.pause()
-                old, self.live = self.live, Live(self.roles.translate)
-                await old.close()
+                self.live.pause()
                 try:
                     await self.capture.pause()
                 except (RuntimeError, OSError):
@@ -142,7 +144,7 @@ class Running:
             self.session.stop()
             self.roles.pause()
             self.enabled.clear()
-            self.live.reset()
+            self.live.pause()
             self.cancel.set()
             self.message = message
             self.closing = asyncio.create_task(self.release())

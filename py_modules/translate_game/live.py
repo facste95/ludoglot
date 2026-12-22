@@ -48,7 +48,10 @@ async def recognize(executable: Path, data: Path, frame: bytes) -> str:
 
 
 class Live:
-    def __init__(self, translate: Callable[[str], Awaitable[str]]) -> None:
+    def __init__(
+        self, translate: Callable[[str], Awaitable[str]], *, timeout: float | None = None
+    ) -> None:
+        self._timeout = timeout
         self._translate = translate
         self._cache: dict[str, str] = {}
         self._task: asyncio.Task[None] | None = None
@@ -63,9 +66,11 @@ class Live:
         self._text = ""
         self._pending = ""
 
-    @property
-    def confirmed(self) -> bool:
-        return self._confirmed is not None
+    def pause(self) -> None:
+        """Cancel immediately, without discarding completed translations."""
+        self.reset()
+        if self._task and not self._task.done() and not self._task.cancelling():
+            self._task.cancel()
 
     @property
     def text(self) -> str:
@@ -104,9 +109,11 @@ class Live:
         while self._pending:
             line, self._pending = self._pending, ""
             try:
-                async with asyncio.timeout(TRANSLATE_TIMEOUT):
+                async with asyncio.timeout(self._timeout or TRANSLATE_TIMEOUT):
                     result = await self._translate(line)
-            except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001 - prevent background task leaks
+            except asyncio.CancelledError:
+                return
+            except Exception as error:  # noqa: BLE001 - prevent background task leaks
                 # Do not let a background task print an exception containing game text.
                 if not self._closed:
                     self._failed = type(error).__name__
@@ -120,8 +127,7 @@ class Live:
 
     async def close(self) -> None:
         self._closed = True
-        self.reset()
-        if self._task and not self._task.done():
-            self._task.cancel()
+        self.pause()
+        if self._task:
             await asyncio.gather(self._task, return_exceptions=True)
         self._cache.clear()

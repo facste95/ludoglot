@@ -5,14 +5,13 @@ import json
 from typing import Any, NamedTuple
 
 from .assets import Paths
-from .catalog import MODELS
+from .catalog import MODELS, OCR_ONLY
 from .glossary import render
 from .live import TRANSLATE_TIMEOUT
 from .providers import Remote
 from .runtime import LocalRuntime, prompt
 
 SUMMARY_LIMIT = 400
-OCR_ONLY = "ocr-only"
 
 
 class Role(NamedTuple):
@@ -74,6 +73,7 @@ class Roles:
         self.language = language
         self.rules = rules
         self.runtime: LocalRuntime | None = None
+        self._generation = 0
         self._summary = ""
         self._analysis: asyncio.Task[None] | None = None
         self._ready = False
@@ -99,9 +99,12 @@ class Roles:
         # A shared llama-server has just one slot. Give the next subtitle priority.
         if self.runtime and not self.translation.remote and not self.analysis.remote:
             self.pause()
+        generation = self._generation
         summary = self._summary
 
         async def line(source: str, hints: dict[str, str]) -> str:
+            if generation != self._generation:
+                raise asyncio.CancelledError
             if self.runtime and not self.translation.remote and not summary:
                 return await self.runtime.translate(source, self.language, hints)
             instruction = prompt(source, self.language, hints)
@@ -113,7 +116,11 @@ class Roles:
             return await self._generate(self.translation, instruction)
 
         result = await render(text, self.rules, line)
-        if self.analysis.model and (not self._analysis or self._analysis.done()):
+        if (
+            generation == self._generation
+            and self.analysis.model
+            and (not self._analysis or self._analysis.done())
+        ):
             self._analysis = asyncio.create_task(self._update(text))
         return result
 
@@ -133,6 +140,7 @@ class Roles:
             return
 
     def pause(self) -> None:
+        self._generation += 1
         if self._analysis and not self._analysis.done():
             self._analysis.cancel()
 
