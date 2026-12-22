@@ -1,7 +1,14 @@
 import type { Band, Position } from "./display";
 
 export type Status = { active: boolean; message: string; text: string };
-export type Settings = { band: Band; position: Position; delay: number };
+export type Settings = {
+  source: string;
+  target: string;
+  model: string;
+  band: Band;
+  position: Position;
+  delay: number;
+};
 type Backend = {
   available(): Promise<boolean>;
   start(id: number, offline: boolean, config: Settings): Promise<Status>;
@@ -40,7 +47,14 @@ export class Controller {
   private pending: "start" | "heartbeat" | null = null;
   private hidden = true;
   private app: number | null = null;
-  settings: Settings = { band: "bottom", position: "top", delay: START_DELAY };
+  settings: Settings = {
+    source: "en",
+    target: "it",
+    model: "hy-mt3",
+    band: "bottom",
+    position: "top",
+    delay: START_DELAY,
+  };
 
   constructor(backend: Backend) {
     this.backend = backend;
@@ -108,7 +122,10 @@ export class Controller {
     try {
       const next = await timed(this.backend.heartbeat(id, hidden));
       if (token === this.revision)
-        this.publish({ ...next, text: hidden || this.hidden || !next.active ? "" : next.text });
+        this.publish({
+          ...next,
+          text: hidden || this.hidden || !next.active ? "" : next.text,
+        });
     } catch (error) {
       report("heartbeat", error);
       if (token === this.revision) this.stop("Connessione al gioco interrotta");
