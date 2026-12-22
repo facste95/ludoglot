@@ -19,7 +19,7 @@ RESUME_DISCARD_FRAMES = 2
 
 def gamescope_serial(nodes: list[dict[str, Any]]) -> str:
     if not isinstance(nodes, list):
-        nodes = []
+        raise RuntimeError("Risposta PipeWire illeggibile")  # noqa: TRY004 - external command failure
     sources = []
     for node in nodes:
         if not isinstance(node, dict):
