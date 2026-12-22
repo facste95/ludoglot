@@ -20,7 +20,7 @@ from .catalog import Artifact
 
 CHUNK = 512 * 1024
 SERVER = "llama-server"
-NETWORK_TIMEOUT = 6
+NETWORK_TIMEOUT = 6  # Seconds without data before a stalled read releases the installer.
 NETWORK_CHUNK = 32 * 1024
 # The pinned release takes 88 MB when alias libraries are copied.
 EXTRACT_SPACE = 128 * 1024 * 1024
@@ -81,7 +81,9 @@ class Installer:
         digest = sha256()
         size = 0
         with self._opener(item.url) as source, path.open("wb") as target:
-            while chunk := source.read(NETWORK_CHUNK):
+            # HTTPResponse.read waits for a full block even on a trickling connection.
+            read = getattr(source, "read1", source.read)
+            while chunk := read(NETWORK_CHUNK):
                 _check(cancel)
                 size += len(chunk)
                 if size > item.size:
@@ -133,7 +135,7 @@ def _resolve(entries: dict[str, tarfile.TarInfo], name: str) -> tarfile.TarInfo:
 
 
 def unpack_runtime(archive: Path, destination: Path) -> None:
-    """At a fresh destination stage only the server and its libraries, resolving aliases without filesystem links."""
+    """Stage the server and libraries without links. The destination must be new."""
     with TemporaryDirectory(dir=destination.parent) as folder:
         stage = Path(folder)
         try:
