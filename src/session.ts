@@ -20,7 +20,7 @@ const idle = { active: false, text: "", message: "" };
 export const START_DELAY = 5;
 const RPC_TIMEOUT_MS = 1500;
 
-async function timed<T>(request: Promise<T>): Promise<T> {
+export async function timed<T>(request: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -55,6 +55,8 @@ export class Controller {
     position: "top",
     delay: START_DELAY,
   };
+
+  readonly drafts = new Map<number, Settings>();
 
   constructor(backend: Backend) {
     this.backend = backend;

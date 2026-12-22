@@ -1,4 +1,4 @@
-import { call } from "@decky/api";
+import { rpc } from "./rpc";
 import { ButtonItem, DropdownItem, PanelSectionRow as Row } from "@decky/ui";
 import { useEffect, useState } from "react";
 
@@ -21,25 +21,26 @@ const names: Record<string, string> = {
 };
 const size = (n: number) => Math.ceil(n / 1e6) + " MB";
 
+const POLL_MS = 500;
 export function useCatalog(visible: boolean) {
-  const [catalog, set] = useState<Catalog>();
-  const [failure, error] = useState("");
-  const [revision, update] = useState(0);
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [failure, setFailure] = useState("");
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!visible) return;
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        const next = await call<[], Catalog>("catalog");
+        const next = await rpc("catalog");
         if (stale) return;
-        set(next);
-        error("");
-        if (next.busy) timer = setTimeout(read, 500);
+        setCatalog(next);
+        setFailure("");
+        if (next.busy) timer = setTimeout(read, POLL_MS);
       } catch {
         if (!stale) {
-          set(undefined);
-          error("Catalogo non disponibile. Riapri il menu.");
+          timer = setTimeout(read, POLL_MS);
+          setFailure("Riconnessione al catalogo…");
         }
       }
     }
@@ -49,7 +50,7 @@ export function useCatalog(visible: boolean) {
       clearTimeout(timer);
     };
   }, [visible, revision]);
-  return { catalog, failure, refresh: () => update((n) => n + 1) };
+  return { catalog, failure, refresh: () => setRevision((n) => n + 1) };
 }
 
 type Props = {
@@ -63,18 +64,20 @@ export function Models({ catalog, model, change, refresh }: Props) {
   const [error, setError] = useState("");
   const item = catalog.models[model];
   const busy = catalog.busy;
+  useEffect(() => {
+    setPending(false);
+    if (catalog.busy) setError("");
+  }, [catalog]);
   async function action() {
+    if (pending) return;
     setPending(true);
     try {
-      const ok = busy
-        ? await call<[], boolean>("cancel_install")
-        : await call<[string], boolean>("install", model);
+      const ok = busy ? await rpc("cancel_install") : await rpc("install", model);
       setError(ok ? "" : "Comando non disponibile.");
     } catch {
       setError("Controlla la connessione a Decky.");
     } finally {
       refresh();
-      setPending(false);
     }
   }
   return (
@@ -103,7 +106,8 @@ export function Models({ catalog, model, change, refresh }: Props) {
             {item.installed ? "Installato" : "Pesi"} · {size(item.size)} · Hugging Face /{" "}
             {new URL(item.url).pathname.split("/")[1]}
             <br />
-            Motore e OCR · GitHub / ggml-org, DanielMYT, tesseract-ocr ·{" "}
+            Motore e OCR · GitHub /{" "}
+            {catalog.common.map((a) => new URL(a.url).pathname.split("/")[1]).join(", ")} ·{" "}
             {size(catalog.common.reduce((n, a) => n + a.size, 0))}
             <br />
             Spazio richiesto {size(item.needed)} · libero {size(catalog.free)}

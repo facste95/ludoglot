@@ -8,9 +8,11 @@ export function canStart(catalog: Installed, model: string) {
   return !catalog.busy && catalog.models[model]?.installed === true;
 }
 
+const FIELD_LIMIT = 160;
 function clean(input: string) {
   const value = input.trim().replace(/\s+/gu, " ");
-  if (!value || Array.from(value).length > 160) throw Error("Usa da 1 a 160 caratteri per campo.");
+  if (!value || Array.from(value).length > FIELD_LIMIT)
+    throw Error("Usa da 1 a 160 caratteri per campo.");
   return value;
 }
 

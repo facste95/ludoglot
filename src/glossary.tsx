@@ -1,4 +1,4 @@
-import { call } from "@decky/api";
+import { rpc } from "./rpc";
 import {
   ButtonItem,
   DropdownItem,
@@ -41,7 +41,7 @@ export function Glossary({ id, target, initial }: Props) {
     }
     setBusy(true);
     try {
-      if (!(await call<[number, string, Rules], boolean>("save_rules", id, target, next))) throw Error();
+      if (!(await rpc("save_rules", id, target, next))) throw Error();
       setRules(next);
       choose("");
       setMessage(remove ? "Regola eliminata" : "Regola salvata");

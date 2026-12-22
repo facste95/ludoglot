@@ -1,4 +1,5 @@
-import { call, useQuickAccessVisible } from "@decky/api";
+import { rpc } from "./rpc";
+import { useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Glossary } from "./glossary";
@@ -21,17 +22,63 @@ const options = [
   { data: "bottom", label: "In basso" },
 ];
 
+function useProfile(controller: Controller, id: number | null, enabled: boolean) {
+  const [profile, setProfile] = useState<Profile>();
+  const [error, setError] = useState("");
+  const [config, setConfig] = useState(controller.settings);
+  const [requested, setRequested] = useState<{ game: number; target: string }>();
+  const target =
+    requested?.game === id ? requested.target : (controller.drafts.get(id ?? 0)?.target ?? "");
+  useEffect(() => {
+    setProfile(undefined);
+    setError("");
+    if (!enabled || !id) return;
+    let stale = false;
+    void Promise.all([controller.available(), rpc("profile", id, target)])
+      .then(([available, next]) => {
+        if (stale) return;
+        if (!available) {
+          setError("Servizio locale non disponibile.");
+          return;
+        }
+        if (!next?.settings) {
+          setError("Profilo non disponibile.");
+          return;
+        }
+        const settings = controller.drafts.get(id) ?? next.settings;
+        setConfig({ ...settings, position: overlayPosition(settings.band, settings.position) });
+        setProfile(next);
+      })
+      .catch(() => {
+        if (!stale) setError("Profilo non disponibile. Riprova o cambia lingua.");
+      });
+    return () => {
+      stale = true;
+    };
+  }, [controller, id, enabled, target]);
+  function change(next: Partial<Settings>) {
+    const value = { ...config, ...next };
+    value.position = overlayPosition(value.band, value.position);
+    if (id) {
+      controller.drafts.set(id, value);
+      if (next.target) setRequested({ game: id, target: next.target });
+    }
+    setConfig(value);
+  }
+  return { config, profile, error, change };
+}
+
 export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
-  const [ready, setReady] = useState(false);
   const visible = useQuickAccessVisible();
   const [game, setGame] = useState(currentGame);
   const [offline, setOffline] = useState(false);
   const { catalog, failure, refresh } = useCatalog(visible);
-  const [profile, setProfile] = useState<Profile>();
-  const [error, setError] = useState("");
-  const [target, setTarget] = useState("");
-  const [config, setConfig] = useState(controller.settings);
   const session = useSyncExternalStore(controller.subscribe, controller.snapshot);
+  const { config, profile, error, change } = useProfile(
+    controller,
+    game.id,
+    visible && !session.active && !issue,
+  );
   useEffect(() => {
     if (!visible) return;
     const update = () => setGame(currentGame());
@@ -41,38 +88,17 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   }, [visible]);
   useEffect(() => {
     setOffline(false);
-    setTarget("");
   }, [game.id, visible]);
-  useEffect(() => {
-    setReady(false);
-    setProfile(undefined);
-    setError("");
-    if (!visible || !game.id || issue || session.active) return;
-    let stale = false;
-    const id = game.id;
-    void Promise.all([controller.available(), call<[number, string], Profile>("profile", id, target)])
-      .then(([available, next]) => {
-        if (stale) return;
-        if (!available || !next?.settings) throw Error();
-        setProfile(next);
-        setConfig((old) => (target ? { ...old, target } : next.settings));
-        setReady(true);
-      })
-      .catch(() => {
-        if (!stale) setError("Profilo non disponibile per questo gioco.");
-      });
-    return () => {
-      stale = true;
-    };
-  }, [controller, game.id, visible, issue, target, session.active]);
-  function change(next: Partial<Settings>) {
-    const value = { ...config, ...next };
-    value.position = overlayPosition(value.band, value.position);
-
-    setConfig(value);
-  }
   const unavailable = issue || (!menuAvailable() ? "Menu Steam non rilevabile" : "");
-  const supported = !unavailable && ready && catalog && canStart(catalog, config.model);
+  const supported = !unavailable && !failure && profile && catalog && canStart(catalog, config.model);
+  function status() {
+    if (session.active) return session.message || "Traduzione in corso";
+    if (unavailable || error || failure) return unavailable || error || failure;
+    if (catalog?.busy) return "Installazione in corso";
+    if (!game.id) return "Apri un gioco offline.";
+    if (!profile || !catalog) return "Caricamento…";
+    return session.message || (supported ? "" : "Installa il modello selezionato.");
+  }
   function start() {
     if (!game.id || currentGame().id !== game.id || !offline || !supported) return;
     setOffline(false);
@@ -94,20 +120,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            description={
-              unavailable ||
-              error ||
-              failure ||
-              session.message ||
-              (session.active ? "Traduzione in corso" : "") ||
-              (!game.id
-                ? "Apri un gioco offline."
-                : !ready
-                  ? "Caricamento…"
-                  : !supported
-                    ? "Installa il modello selezionato."
-                    : "")
-            }
+            description={status()}
             disabled={!session.active && (!game.id || !offline || !supported)}
             onClick={() => (session.active ? controller.stop() : start())}
           >
@@ -115,7 +128,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
           </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
-      {!session.active && !!game.id && catalog && profile && (
+      {!session.active && catalog && (
         <>
           <PanelSection title="Lingue e modello">
             <PanelSectionRow>
@@ -133,7 +146,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 rgOptions={languageOptions(catalog.targets)}
                 onChange={(choice) => {
                   setOffline(false);
-                  setTarget(choice.data);
+                  change({ target: choice.data });
                 }}
               />
             </PanelSectionRow>
@@ -151,7 +164,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <PanelSectionRow>
               <DropdownItem
                 label="Area da leggere"
-                disabled={session.active}
                 selectedOption={config.band}
                 rgOptions={[options[0], { data: "middle", label: "Al centro" }, options[1]]}
                 onChange={(choice) => change({ band: choice.data })}
@@ -160,7 +172,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <PanelSectionRow>
               <DropdownItem
                 label="Mostra traduzione"
-                disabled={session.active || config.band !== "middle"}
+                disabled={config.band !== "middle"}
                 selectedOption={config.position}
                 rgOptions={options}
                 onChange={(choice) => change({ position: choice.data })}
@@ -169,18 +181,19 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <PanelSectionRow>
               <ToggleField
                 label="Attendi 5 secondi"
-                disabled={session.active}
                 checked={config.delay === START_DELAY}
                 onChange={(on) => change({ delay: on ? START_DELAY : 0 })}
               />
             </PanelSectionRow>
           </PanelSection>
-          <Glossary
-            key={game.id + "-" + config.target}
-            id={game.id}
-            target={config.target}
-            initial={profile.rules}
-          />
+          {game.id && profile ? (
+            <Glossary
+              key={game.id + "-" + config.target}
+              id={game.id}
+              target={config.target}
+              initial={profile.rules}
+            />
+          ) : null}
         </>
       )}
     </>
