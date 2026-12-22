@@ -1,0 +1,250 @@
+"""Text generation on a provider chosen by the user. Nothing here retries or falls back."""
+
+import asyncio
+import json
+import re
+import socket
+import ssl
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from http import HTTPStatus
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
+from threading import Event
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+ROOTS = {
+    "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    "claude": "https://api.anthropic.com/v1",
+    "openai": "https://api.openai.com/v1",
+}
+COMPATIBLE = "compatible"
+CLAUDE_VERSION = "2026-10-21"
+# Required by Claude. It also covers the reasoning that precedes a short answer.
+CLAUDE_MAX_TOKENS = 8192
+# Both listings are paginated, with small default pages.
+MODELS_QUERY = {"gemini": "?pageSize=1000", "claude": "?limit=1000"}
+# Any other reason means a refused or truncated answer. Some compatible servers send none.
+COMPLETE = (None, "STOP", "end_turn", "stop")
+
+CONNECT_TIMEOUT = 10
+REPLY_TIMEOUT = 60  # A server on the local network may have to load the model first.
+MAX_REPLY = 4 * 1024 * 1024
+
+VISIBLE_ASCII = re.compile(r"[!-~]+")
+# Every segment starts with a letter, a digit or @, which rules out dot segments.
+MODEL_NAME = re.compile(r"[A-Za-z0-9@][\w.:@+-]{0,199}", re.ASCII)
+MODEL_PATH = re.compile(rf"{MODEL_NAME.pattern}(/{MODEL_NAME.pattern}){{0,4}}", re.ASCII)
+BASE_PATH = re.compile(r"(/[A-Za-z0-9_-][\w.-]*)*/v1", re.ASCII)
+
+Networks = tuple[IPv4Network | IPv6Network, ...]
+PRIVATE: Networks = tuple(
+    ip_network(block)
+    for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "fc00::/7", "::1")
+)
+# Link-local addresses host cloud metadata. IPv4-mapped ones could disguise them.
+FORBIDDEN: Networks = tuple(
+    ip_network(block) for block in ("169.254.0.0/16", "fe80::/10", "::ffff:0:0/96")
+)
+
+Request = Callable[[str, dict[str, str], dict[str, Any] | None], Awaitable[dict[str, Any]]]
+
+
+class _Exchange:
+    """One blocking HTTP exchange that another thread can abort.
+
+    http.client follows no redirects and ignores proxy settings.
+    """
+
+    def __init__(self) -> None:
+        self._aborted = Event()
+        self._socket: socket.socket | None = None
+
+    def abort(self) -> None:
+        self._aborted.set()
+        if self._socket is not None:
+            # SSLSocket.shutdown would drop encryption before closing the channel, so a
+            # concurrent write could leave in clear text. The base method does not.
+            with suppress(OSError):
+                socket.socket.shutdown(self._socket, socket.SHUT_RDWR)
+
+    def send(self, url: str, headers: dict[str, str], payload: bytes | None) -> bytes:
+        self._check()
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        connection = (
+            HTTPSConnection(
+                host,
+                parts.port or 443,
+                timeout=CONNECT_TIMEOUT,
+                context=ssl.create_default_context(),
+            )
+            if parts.scheme == "https"
+            else HTTPConnection(host, parts.port or 80, timeout=CONNECT_TIMEOUT)
+        )
+        try:
+            connection.connect()
+            self._socket = connection.sock
+            # An abort from here on finds the socket. An earlier one is caught by the check.
+            self._check()
+            connection.sock.settimeout(REPLY_TIMEOUT)
+            target = f"{parts.path}?{parts.query}" if parts.query else parts.path
+            connection.request("GET" if payload is None else "POST", target, payload, headers)
+            response = connection.getresponse()
+            if response.status != HTTPStatus.OK:
+                raise RuntimeError(f"Richiesta rifiutata dal provider (HTTP {response.status})")
+            reply = response.read(MAX_REPLY + 1)
+        finally:
+            connection.close()
+        if len(reply) > MAX_REPLY:
+            raise RuntimeError("Risposta del provider troppo grande")
+        return reply
+
+    def _check(self) -> None:
+        if self._aborted.is_set():
+            raise InterruptedError("Richiesta annullata")
+
+
+async def _request(url: str, headers: dict[str, str], body: dict[str, Any] | None) -> Any:
+    payload = None
+    if body is not None:
+        payload = json.dumps(body).encode()
+        headers = {**headers, "Content-Type": "application/json"}
+    exchange = _Exchange()
+    try:
+        # Socket timeouts restart at every read. This one bounds the whole exchange.
+        async with asyncio.timeout(REPLY_TIMEOUT):
+            reply = await asyncio.to_thread(exchange.send, url, headers, payload)
+    finally:
+        exchange.abort()
+    return json.loads(reply)
+
+
+def _inside(host: str, networks: Networks) -> bool:
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return any(address in network for network in networks)
+
+
+def _compatible_root(base: str, token: str) -> str:
+    if not VISIBLE_ASCII.fullmatch(base) or set("?#@") & set(base):
+        raise ValueError("Indirizzo del provider non valido")
+    try:
+        parts = urlsplit(base)
+        host = parts.hostname
+        _ = parts.port  # Reading it validates the range.
+    except ValueError:
+        raise ValueError("Indirizzo del provider non valido") from None
+    if not host or not BASE_PATH.fullmatch(parts.path) or _inside(host, FORBIDDEN):
+        raise ValueError("Indirizzo del provider non valido")
+    if parts.scheme == "https":
+        return base
+    if parts.scheme != "http" or not (host == "localhost" or _inside(host, PRIVATE)):
+        raise ValueError("Usa HTTPS fuori dalla rete locale")
+    if token:
+        raise ValueError("La chiave richiede HTTPS")
+    return base
+
+
+def _root(provider: str, token: str, base: str) -> str:
+    if not all(isinstance(value, str) for value in (provider, token, base)):
+        raise ValueError("Configurazione del provider non valida")
+    if token and not VISIBLE_ASCII.fullmatch(token):
+        raise ValueError("Chiave non valida")
+    if provider == COMPATIBLE:
+        return _compatible_root(base, token)
+    if provider not in ROOTS:
+        raise ValueError("Provider sconosciuto")
+    if base:
+        raise ValueError("Indirizzo non modificabile per questo provider")
+    if not token:
+        raise ValueError("Chiave mancante")
+    return ROOTS[provider]
+
+
+def _headers(provider: str, token: str) -> dict[str, str]:
+    if provider == "gemini":
+        return {"x-goog-api-key": token}
+    if provider == "claude":
+        return {"x-api-key": token, "anthropic-version": CLAUDE_VERSION}
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _answer(provider: str, reply: dict[str, Any]) -> tuple[Any, Any]:
+    """Return the visible text and the reason why the generation ended."""
+    if provider == "gemini":
+        candidate = reply["candidates"][0]
+        parts = [part for part in candidate["content"]["parts"] if not part.get("thought")]
+        return "".join(part.get("text", "") for part in parts), candidate.get("finishReason")
+    if provider == "claude":
+        blocks = [block["text"] for block in reply["content"] if block["type"] == "text"]
+        return "".join(blocks), reply.get("stop_reason")
+    choice = reply["choices"][0]
+    return choice["message"]["content"], choice.get("finish_reason")
+
+
+class Remote:
+    """Errors never carry the key, the prompt or the provider's own message."""
+
+    def __init__(
+        self, provider: str, token: str, base: str = "", *, request: Request = _request
+    ) -> None:
+        self._root = _root(provider, token, base)
+        self._provider = provider
+        self._headers = _headers(provider, token)
+        self._request = request
+
+    async def models(self) -> list[str]:
+        reply = await self._send("/models" + MODELS_QUERY.get(self._provider, ""))
+        try:
+            if self._provider == "gemini":
+                names = [
+                    item["name"].removeprefix("models/")
+                    for item in reply["models"]
+                    if "generateContent" in item.get("supportedGenerationMethods", ())
+                ]
+            else:
+                # Ollama sends null when no model is installed.
+                names = [item["id"] for item in reply["data"] or ()]
+        except (LookupError, TypeError, AttributeError):
+            raise RuntimeError("Elenco dei modelli illeggibile") from None
+        return [name for name in names if self._accepts(name)]
+
+    async def generate(self, model: str, prompt: str) -> str:
+        if not self._accepts(model):
+            raise ValueError("Modello non valido")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("Testo mancante")
+        reply = await self._send(*self._generation(model, prompt))
+        try:
+            text, reason = _answer(self._provider, reply)
+        except (LookupError, TypeError, AttributeError):
+            raise RuntimeError("Risposta del provider illeggibile") from None
+        if reason not in COMPLETE:
+            raise RuntimeError("Risposta del provider incompleta")
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError("Risposta del provider vuota")
+        return text.strip()
+
+    def _accepts(self, model: object) -> bool:
+        pattern = MODEL_PATH if self._provider == COMPATIBLE else MODEL_NAME
+        return isinstance(model, str) and pattern.fullmatch(model) is not None
+
+    def _generation(self, model: str, prompt: str) -> tuple[str, dict[str, Any]]:
+        if self._provider == "gemini":
+            contents = [{"role": "user", "parts": [{"text": prompt}]}]
+            return f"/models/{quote(model, safe='')}:generateContent", {"contents": contents}
+        body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+        if self._provider == "claude":
+            return "/messages", {**body, "max_tokens": CLAUDE_MAX_TOKENS}
+        return "/chat/completions", body
+
+    async def _send(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        try:
+            return await self._request(self._root + path, self._headers, body)
+        except (OSError, HTTPException, ValueError):
+            # The original error can quote the address or the reply.
+            raise RuntimeError("Provider non raggiungibile o risposta illeggibile") from None
