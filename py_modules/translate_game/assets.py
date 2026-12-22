@@ -21,18 +21,28 @@ class Paths(NamedTuple):
     model: Path | None
     ocr: Path
     data: Path
+    extra: dict[str, Path] | None = None
+    projector: Path | None = None
 
 
 def _info(item: Artifact) -> dict[str, str | int]:
     return {"name": item.name, "url": item.url, "size": item.size}
 
 
-def _items(model: str) -> tuple[Artifact, ...]:
-    if model == catalog.OCR_ONLY:
-        return catalog.OCR, catalog.ENGLISH
+def _weights(model: str) -> tuple[Artifact, ...]:
+    """The text model always comes first."""
+    if model == catalog.VISION_MODEL:
+        return catalog.VISION
     if not isinstance(model, str) or model not in catalog.MODELS:
         raise ValueError("Modello sconosciuto")
-    return (*catalog.COMMON, catalog.MODELS[model])
+    return (catalog.MODELS[model],)
+
+
+def _items(model: str, extra: tuple[str, ...] = ()) -> tuple[Artifact, ...]:
+    models = extra if model == catalog.OCR_ONLY else (model, *extra)
+    weights = [item for name in models for item in _weights(name)]
+    common = catalog.COMMON if weights else (catalog.OCR, catalog.ENGLISH)
+    return tuple(dict.fromkeys((*common, *weights)))  # Models can share a file.
 
 
 class Assets:
@@ -50,12 +60,12 @@ class Assets:
         self._preparing = False
         self._clean_partial()
 
-    def _items(self, model: str) -> tuple[Artifact, ...]:
-        items = _items(model)
+    def _items(self, model: str, extra: tuple[str, ...] = ()) -> tuple[Artifact, ...]:
+        items = _items(model, extra)
         if self._bundled_server is not None:
             if model == catalog.OCR_ONLY:
                 raise ValueError("OCR nativo")
-            return (items[-1],)
+            return tuple(item for item in items if item not in catalog.COMMON)
         return items
 
     def _present(self, item: Artifact) -> bool:
@@ -70,23 +80,29 @@ class Assets:
         except FileNotFoundError:
             return False
 
-    def catalog(self) -> dict[str, Any]:
+    def _status(self, model: str) -> dict[str, Any]:
         # File size is only a UI hint. Never start a binary without verifying the hash.
-        models = {}
-        for key, item in catalog.MODELS.items():
-            missing = sum(i.size for i in self._items(key) if not self._present(i))
-            models[key] = {
-                **_info(item),
-                "installed": not missing,
-                "needed": missing + (0 if self._bundled_server else EXTRACT_SPACE),
-            }
+        missing = sum(i.size for i in self._items(model) if not self._present(i))
+        return {
+            "installed": not missing,
+            "needed": missing + (0 if self._bundled_server else EXTRACT_SPACE),
+        }
+
+    def catalog(self) -> dict[str, Any]:
         ocr = () if self._bundled_server else _items(catalog.OCR_ONLY)
         needed = sum(i.size for i in ocr if not self._present(i))
         return {
             "ocr": {"installed": not needed, "needed": needed, "size": sum(i.size for i in ocr)},
             "sources": catalog.SOURCES,
             "targets": catalog.TARGETS,
-            "models": models,
+            "models": {
+                key: {**_info(item), **self._status(key)} for key, item in catalog.MODELS.items()
+            },
+            "vision": {
+                **_info(catalog.PROJECTOR),
+                "size": sum(i.size for i in catalog.VISION),
+                **self._status(catalog.VISION_MODEL),
+            },
             "free": shutil.disk_usage(self.root).free,
             "busy": self._busy,
             "message": self._message,
@@ -111,7 +127,7 @@ class Assets:
                 shutil.rmtree(folder)
 
     def _clean_partial(self) -> None:
-        for item in (*catalog.COMMON, *catalog.MODELS.values()):
+        for item in (*catalog.COMMON, *catalog.MODELS.values(), catalog.PROJECTOR):
             (self.root / f".{item.name}.part").unlink(missing_ok=True)
 
     def _install(self, items: tuple[Artifact, ...]) -> None:
@@ -159,12 +175,12 @@ class Assets:
         if self._job:
             await asyncio.shield(self._job)
 
-    async def prepare(self, model: str, cancel: Event) -> Paths:
-        items = self._items(model)
+    async def prepare(self, model: str, cancel: Event, extra: tuple[str, ...] = ()) -> Paths:
+        items = self._items(model, extra)
         if self._busy or self._preparing:
             raise RuntimeError("Attendi la fine dell’installazione")
         self._preparing = True
-        worker = asyncio.create_task(asyncio.to_thread(self._prepare, items, cancel))
+        worker = asyncio.create_task(asyncio.to_thread(self._prepare, model, extra, items, cancel))
         try:
             return await asyncio.shield(worker)
         except asyncio.CancelledError:
@@ -178,23 +194,30 @@ class Assets:
         finally:
             self._preparing = False
 
-    def _prepare(self, items: tuple[Artifact, ...], cancel: Event) -> Paths:
+    def _text_model(self, model: str) -> Path:
+        return self.root / _weights(model)[0].name
+
+    def _prepare(
+        self, model: str, extra: tuple[str, ...], items: tuple[Artifact, ...], cancel: Event
+    ) -> Paths:
         for item in items:
             if not self._installer.verified(item, cancel):
                 self._invalid.add(item)
                 raise ValueError("Installa o ripara il modello")
             self._invalid.discard(item)
         self._clear_runtime()
+        first = None if model == catalog.OCR_ONLY else self._text_model(model)
+        others = {name: self._text_model(name) for name in extra} or None
+        projector = self.root / catalog.PROJECTOR.name if catalog.PROJECTOR in items else None
         if self._bundled_server:
-            return Paths(self._bundled_server, self.root / items[-1].name, Path(), Path())
+            return Paths(self._bundled_server, first, Path(), Path(), others, projector)
         ocr = self.root / catalog.OCR.name
         ocr.chmod(0o700)
+        data = self.root / catalog.ENGLISH.name
         if catalog.ENGINE not in items:
-            return Paths(None, None, ocr, self.root / catalog.ENGLISH.name)
+            return Paths(None, None, ocr, data)
         folder = Path(mkdtemp(prefix="engine-session-", dir=self.root)) / "bin"
         unpack_runtime(self.root / catalog.ENGINE.name, folder)
         if cancel.is_set():
             raise InterruptedError
-        return Paths(
-            folder / SERVER, self.root / items[-1].name, ocr, self.root / catalog.ENGLISH.name
-        )
+        return Paths(folder / SERVER, first, ocr, data, others, projector)
