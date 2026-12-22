@@ -284,9 +284,11 @@ struct Term: Identifiable {
       guard self.generation == version else { return }
       self.handle(reply)
       guard self.active else { return }
-      self.timer = Timer.scheduledTimer(withTimeInterval: 0.23, repeats: true) { [weak self] _ in
+      let timer = Timer(withTimeInterval: 0.23, repeats: true) { [weak self] _ in
         Task { @MainActor in self?.tick() }
       }
+      self.timer = timer
+      RunLoop.main.add(timer, forMode: .common)
     }
   }
 
@@ -317,7 +319,7 @@ struct Term: Identifiable {
     else { return nil }
     let focused =
       NSWorkspace.shared.frontmostApplication?.processIdentifier == row.pid
-      && row.onScreen && rows.first(where: { $0.onScreen })?.id == row.id
+      && row.onScreen && GameWindow.front(pid: row.pid) == row.id
     return (row, focused)
   }
 
@@ -349,16 +351,16 @@ struct Term: Identifiable {
 
   private func tick() {
     guard active else { return }
+    guard let (window, focused) = current() else {
+      stop("Finestra chiusa o non visibile.")
+      return
+    }
     if !ready {
       if !pending { request("status") }
       return
     }
     if deadline > Date() {
       status = "Attesa prima di leggere la finestra…"
-      return
-    }
-    guard let (window, focused) = current() else {
-      stop("Finestra chiusa o non visibile.")
       return
     }
     guard focused else {

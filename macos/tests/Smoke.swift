@@ -27,13 +27,20 @@ import SwiftUI
     window.orderFrontRegardless()
     try await Task.sleep(nanoseconds: 400_000_000)
     let id = CGWindowID(window.windowNumber)
-    let second = NSWindow(contentRect:rect,styleMask:[.titled],backing:.buffered,defer:false)
+    let second = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
     second.orderFrontRegardless()
-    precondition(GameWindow.front(pid:getpid()) == CGWindowID(second.windowNumber))
+    precondition(GameWindow.front(pid: getpid()) == CGWindowID(second.windowNumber))
     second.orderOut(nil)
-    precondition(GameWindow.front(pid:getpid()) == id)
-    precondition(GameWindow(id:id,pid:getpid(),owner:"PathOfExileSteam.exe",title:"",frame:rect,bundle:"").blocked)
-    precondition(!GameWindow(id:id,pid:getpid(),owner:"Safari",title:"Edgar Allan Poe (2004)",frame:rect,bundle:"").blocked)
+    precondition(GameWindow.front(pid: getpid()) == id)
+    precondition(
+      GameWindow(
+        id: id, pid: getpid(), owner: "PathOfExileSteam.exe", title: "", frame: rect, bundle: ""
+      ).blocked)
+    precondition(
+      !GameWindow(
+        id: id, pid: getpid(), owner: "Safari", title: "Edgar Allan Poe (2004)", frame: rect,
+        bundle: ""
+      ).blocked)
     let label = NSTextField(labelWithString: "")
     label.alignment = .center
     label.font = NSFont.systemFont(ofSize: 38, weight: .medium)

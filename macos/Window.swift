@@ -13,7 +13,10 @@ struct GameWindow: Identifiable {
   var label: String { title.isEmpty ? owner : "\(owner) · \(title)" }
   var blocked: Bool {
     let name = (label + bundle).lowercased().filter { $0.isLetter || $0.isNumber }
-    return name.contains("pathofexile2") || name.contains("poe2") || name.contains("2694490")
+    let unknown = title.isEmpty && (name.contains("pathofexile") || name.contains("wine"))
+    return unknown || name.contains("pathofexile2") || name.contains("2694490")
+      || (label + " " + bundle).range(of: #"(?i)\bpoe\s*2(?!\d)"#, options: .regularExpression)
+        != nil
   }
   var automatic: String {
     if bundle.hasPrefix("com.valvesoftware.steam.")
@@ -28,6 +31,15 @@ struct GameWindow: Identifiable {
     }
     if owner == "Godot" && title.hasPrefix("Vespro") { return "game:Vespro" }
     return ""
+  }
+  static func front(pid: pid_t) -> CGWindowID? {
+    guard
+      let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+        as? [[String: Any]]
+    else { return nil }
+    return rows.first {
+      $0["kCGWindowOwnerPID"] as? pid_t == pid && $0["kCGWindowLayer"] as? Int == 0
+    }?["kCGWindowNumber"] as? UInt32
   }
   static func visible() -> [GameWindow] {
     let rows =

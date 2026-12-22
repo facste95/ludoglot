@@ -23,6 +23,7 @@ typealias Message = [String: Any]
     process.environment = [
       "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(),
     ]
+    _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
     try process.run()
     let stream = output.fileHandleForReading
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
