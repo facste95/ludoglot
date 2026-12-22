@@ -192,7 +192,12 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
                 path.write_bytes(b"x" * item.size)
                 with self.assertRaises(ValueError):
                     await assets.prepare("hy-mt3", Event())
-                path.write_bytes(CONTENT[item.name])
+                self.assertFalse(self.model(assets)["installed"])
+                with mock.patch.dict(self.online, {item.url: partial(BytesIO, CONTENT[item.name])}):
+                    await self.install(assets)
+                self.assertEqual(self.requests, [item.url])
+                self.assertTrue(self.model(assets)["installed"])
+                self.go_offline()
         self.assertEqual(self.requests, [])
 
     async def test_new_session_replaces_the_runtime_left_by_a_crash(self) -> None:
@@ -234,6 +239,8 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(0 < assets.catalog()["progress"] < 1)
         with self.assertRaises(RuntimeError):
             assets.install("qwen3")
+        with self.assertRaises(RuntimeError):
+            await assets.prepare("hy-mt3", Event())
         stream.release.set()
         await self.idle(assets)
         self.assertTrue(self.model(assets)["installed"])
@@ -265,3 +272,11 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await assets.prepare("other", Event())
         self.assertEqual(self.requests, [])
+
+    async def test_switch_after_interruption_frees_previous_partial(self) -> None:
+        assets = self.assets()
+        leftover = self.root / f".{HY.name}.part"
+        leftover.write_bytes(b"partial")
+        await self.install(assets, "qwen3")
+        self.assertFalse(leftover.exists())
+        self.assertTrue(self.model(assets, "qwen3")["installed"])
