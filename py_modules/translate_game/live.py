@@ -9,6 +9,7 @@ from pathlib import Path
 from .capture import child_env, terminate
 from .runtime import DIE_WITH_PARENT
 
+MAX_UNSTABLE = 4  # About one second at the capture rate.
 CACHE_SIZE = 64
 MAX_LINE = 512
 OCR_TIMEOUT = 4
@@ -52,10 +53,11 @@ class Live:
         self._cache: dict[str, str] = {}
         self._task: asyncio.Task[None] | None = None
         self._closed = False
-        self._failed = False
+        self._failed = ""
         self.reset()
 
     def reset(self) -> None:
+        self._unstable = 0
         self._candidate: str | None = None
         self._confirmed: str | None = None
         self._text = ""
@@ -64,7 +66,7 @@ class Live:
     @property
     def text(self) -> str:
         if self._failed:
-            raise RuntimeError("Traduzione interrotta. Riavvia il modello.")
+            raise RuntimeError(f"Traduzione interrotta ({self._failed})")
         return self._text
 
     def feed(self, text: str) -> None:
@@ -74,13 +76,18 @@ class Live:
         if line != self._candidate:
             # One reading invalidates a future reply. Keep the last visible line
             # until a second reading confirms that the image actually changed.
+            self._unstable += 1
+            if self._unstable >= MAX_UNSTABLE:
+                self._text = ""
             self._candidate = line
             self._confirmed = None
             self._pending = ""
             return
         if line == self._confirmed:
             return
+        self._unstable = 0
         if len(line) > MAX_LINE:
+            self._text = ""
             raise ValueError("Troppo testo nella fascia selezionata")
         self._confirmed = line
         self._text = self._cache.get(line, "")
@@ -95,9 +102,10 @@ class Live:
             try:
                 async with asyncio.timeout(TRANSLATE_TIMEOUT):
                     result = await self._translate(line)
-            except Exception:  # noqa: BLE001 - prevent background task leaks
+            except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001 - prevent background task leaks
                 # Do not let a background task print an exception containing game text.
-                self._failed = True
+                if not self._closed:
+                    self._failed = type(error).__name__
                 return
             if len(self._cache) >= CACHE_SIZE:
                 del self._cache[next(iter(self._cache))]
