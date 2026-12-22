@@ -1,0 +1,24 @@
+{
+  "name": "translate-game",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "npm run lint && npm run typecheck && npm run package && npm test",
+    "lint": "biome lint src rollup.config.js && npm run py -- ruff check && npm run py -- ruff format --check",
+    "typecheck": "tsc --noEmit && npm run py -- mypy",
+    "package": "rollup -c && npm run py -- python scripts/build_zip.py",
+    "test": "PYTHONPATH=py_modules npm run py -- python -m unittest discover -s tests",
+    "py": "uv run --isolated --no-project --python 3.12 --with ruff==0.17.8 --with mypy==2.5.0"
+  },
+  "dependencies": {
+    "@decky/api": "1.2.0",
+    "@decky/ui": "5.0.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@decky/rollup": "1.0.2",
+    "@types/react": "19.1.1",
+    "typescript": "5.9.3"
+  }
+}

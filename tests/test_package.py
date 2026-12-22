@@ -1,0 +1,67 @@
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parent.parent
+ARCHIVE = ROOT / "out" / "TranslateGame.zip"
+
+# Mirrors how Decky Loader starts a plugin: py_modules is appended to sys.path,
+# main.py is executed by path and Plugin is instantiated.
+LOAD_PLUGIN = """
+import runpy, sys
+sys.path.append("py_modules")
+runpy.run_path("main.py")["Plugin"]()
+import translate_game
+"""
+
+
+class PackageTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        with ZipFile(ARCHIVE) as archive:
+            self.names = archive.namelist()
+            archive.extractall(directory.name)
+        self.plugin = Path(directory.name) / "TranslateGame"
+
+    def test_contains_only_the_files_the_loader_needs(self) -> None:
+        modules = (ROOT / "py_modules" / "translate_game").glob("*.py")
+        expected = [
+            "TranslateGame/dist/index.js",
+            "TranslateGame/main.py",
+            "TranslateGame/package.json",
+            "TranslateGame/plugin.json",
+            *(f"TranslateGame/{path.relative_to(ROOT).as_posix()}" for path in modules),
+        ]
+        self.assertCountEqual(self.names, expected)
+
+    def test_does_not_request_root(self) -> None:
+        manifest = json.loads((self.plugin / "plugin.json").read_text("utf-8"))
+        self.assertEqual(manifest["flags"], [])
+
+    def test_backend_loads_from_the_extracted_package(self) -> None:
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", LOAD_PLUGIN],
+            check=False,
+            cwd=self.plugin,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_does_not_contain_paths_of_the_build_machine(self) -> None:
+        for path in self.plugin.rglob("*"):
+            if path.is_file():
+                with self.subTest(path=path.name):
+                    self.assertNotIn(str(Path.home()).encode(), path.read_bytes())
+
+    def test_rebuild_from_a_fresh_copy_is_identical(self) -> None:
+        shutil.copytree(ROOT / "scripts", self.plugin / "scripts")
+        subprocess.run([sys.executable, self.plugin / "scripts" / "build_zip.py"], check=True)
+        rebuilt = self.plugin / "out" / "TranslateGame.zip"
+        self.assertEqual(rebuilt.read_bytes(), ARCHIVE.read_bytes())
