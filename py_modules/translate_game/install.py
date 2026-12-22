@@ -1,44 +1,39 @@
 """Install immutable artifacts in a private directory. Called off the event loop."""
 
+import gzip
+import os
 import re
 import shutil
 import tarfile
+import zlib
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from hashlib import sha256
+from http.client import HTTPException
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from threading import Event
 from typing import BinaryIO, cast
 from urllib.request import urlopen
 
-from .catalog import OCR, Artifact
+from .catalog import Artifact
 
 CHUNK = 512 * 1024
 SERVER = "llama-server"
+NETWORK_TIMEOUT = 6
+NETWORK_CHUNK = 32 * 1024
+# The pinned release takes 88 MB when alias libraries are copied.
 EXTRACT_SPACE = 128 * 1024 * 1024
 Opener = Callable[[str], AbstractContextManager[BinaryIO]]
 
 
 def _open(url: str) -> AbstractContextManager[BinaryIO]:
-    return cast(AbstractContextManager[BinaryIO], urlopen(url, timeout=12))
+    return cast(AbstractContextManager[BinaryIO], urlopen(url, timeout=NETWORK_TIMEOUT))
 
 
 def _check(cancel: Event) -> None:
     if cancel.is_set():
         raise InterruptedError("Installazione annullata")
-
-
-def _verified(path: Path, item: Artifact, cancel: Event) -> bool:
-    _check(cancel)
-    if path.is_symlink() or not path.is_file() or path.stat().st_size != item.size:
-        return False
-    digest = sha256()
-    with path.open("rb") as source:
-        while chunk := source.read(CHUNK):
-            _check(cancel)
-            digest.update(chunk)
-    return digest.hexdigest() == item.sha256
 
 
 class Installer:
@@ -47,24 +42,36 @@ class Installer:
         self._opener = opener
 
     def verified(self, item: Artifact, cancel: Event) -> bool:
-        return _verified(self.root / item.name, item, cancel)
+        path = self.root / item.name
+        _check(cancel)
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != item.size:
+            return False
+        digest = sha256()
+        with path.open("rb") as source:
+            while chunk := source.read(CHUNK):
+                _check(cancel)
+                digest.update(chunk)
+        return digest.hexdigest() == item.sha256
 
     def install(self, item: Artifact, cancel: Event, progress: Callable[[int], None]) -> Path:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.root / item.name
+        # The supervisor serializes installs. Reclaim a previous interrupted download.
+        partial = self.root / f".{item.name}.part"
+        partial.unlink(missing_ok=True)
         if not self.verified(item, cancel):
             if shutil.disk_usage(self.root).free < item.size:
                 raise OSError("Spazio insufficiente")
-            with NamedTemporaryFile(dir=self.root, delete=False) as target:
-                partial = Path(target.name)
+            partial.touch(mode=0o600, exist_ok=False)
             try:
                 self._download(item, partial, cancel, progress)
                 _check(cancel)
                 partial.replace(path)
+            except (OSError, HTTPException) as exc:
+                _check(cancel)
+                raise OSError("Download interrotto") from exc
             finally:
                 partial.unlink(missing_ok=True)
-        if item == OCR:
-            path.chmod(0o700)
         progress(item.size)
         return path
 
@@ -74,7 +81,7 @@ class Installer:
         digest = sha256()
         size = 0
         with self._opener(item.url) as source, path.open("wb") as target:
-            while chunk := source.read(CHUNK):
+            while chunk := source.read(NETWORK_CHUNK):
                 _check(cancel)
                 size += len(chunk)
                 if size > item.size:
@@ -126,11 +133,14 @@ def _resolve(entries: dict[str, tarfile.TarInfo], name: str) -> tarfile.TarInfo:
 
 
 def unpack_runtime(archive: Path, destination: Path) -> None:
-    """Stage only the server and its libraries, resolving aliases without filesystem links."""
+    """At a fresh destination stage only the server and its libraries, resolving aliases without filesystem links."""
     with TemporaryDirectory(dir=destination.parent) as folder:
         stage = Path(folder)
         try:
-            with tarfile.open(archive, "r:gz") as bundle:
+            with (
+                gzip.open(archive, "rb") as stream,
+                tarfile.open(fileobj=stream, mode="r:") as bundle,
+            ):
                 entries = _members(bundle)
                 remaining = EXTRACT_SPACE
                 for name in entries:
@@ -143,7 +153,8 @@ def unpack_runtime(archive: Path, destination: Path) -> None:
                         raise ValueError("Dimensione archivio non valida")
                     with source, (stage / name).open("xb") as target:
                         shutil.copyfileobj(source, target)
-        except (tarfile.TarError, EOFError) as error:
+                stream.seek(0, os.SEEK_END)  # Check the gzip trailer, beyond the last tar entry.
+        except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as error:
             raise ValueError("Archivio danneggiato") from error
         (stage / SERVER).chmod(0o700)
         stage.rename(destination)

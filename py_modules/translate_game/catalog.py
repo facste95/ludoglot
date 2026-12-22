@@ -67,5 +67,7 @@ COMMON = (ENGINE, OCR, ENGLISH)
 
 
 def validate(source: str, target: str, model: str) -> None:
+    if not all(isinstance(value, str) for value in (source, target, model)):
+        raise ValueError("Selezione non valida")
     if source not in SOURCES or target not in TARGETS or model not in MODELS:
         raise ValueError("Lingua o modello non disponibile")
