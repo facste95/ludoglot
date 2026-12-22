@@ -5,6 +5,7 @@ import unittest
 from collections.abc import Callable
 from functools import partial
 from hashlib import sha256
+from http.client import IncompleteRead
 from io import BytesIO
 from pathlib import Path
 from threading import Event
@@ -43,6 +44,8 @@ class SlowStream(BytesIO):
         self.hook()
         return super().read(1)
 
+    read1 = read
+
 
 class CatalogTest(unittest.TestCase):
     def test_offers_english_to_ten_languages_with_every_model(self) -> None:
@@ -57,6 +60,10 @@ class CatalogTest(unittest.TestCase):
         for choice in (("xx", "it", "qwen3"), ("en", "xx", "qwen3"), ("en", "it", "other")):
             with self.subTest(choice=choice), self.assertRaises(ValueError):
                 validate(*choice)
+
+    def test_rejects_an_array_from_rpc(self) -> None:
+        with self.assertRaises(ValueError):
+            validate(["en"], "it", "qwen3")  # type: ignore[arg-type]
 
     def test_models_are_the_approved_files_and_do_not_overwrite_each_other(self) -> None:
         pinned = {key: f"{item.url} {item.size} {item.sha256}" for key, item in MODELS.items()}
@@ -102,11 +109,22 @@ class InstallTest(unittest.TestCase):
             self.check_failure(ValueError, artifact(NEW), partial(BytesIO, data))
 
     def test_lost_connection_keeps_the_previous_file(self) -> None:
-        lost = (None, ConnectionResetError())
-        self.check_failure(OSError, artifact(NEW), lambda: SlowStream(mock.Mock(side_effect=lost)))
+        def drop(exc: Exception) -> BytesIO:
+            return SlowStream(mock.Mock(side_effect=(None, exc)))
+
+        for error in (ConnectionResetError(), IncompleteRead(b"")):
+            self.check_failure(
+                OSError,
+                artifact(NEW),
+                partial(drop, error),
+            )
 
     def test_cancelled_download_can_be_retried_over_an_old_file(self) -> None:
-        self.check_failure(InterruptedError, artifact(NEW), lambda: SlowStream(self.cancel.set))
+        def cancel_once() -> None:
+            self.assertFalse(self.cancel.is_set(), "continued to read after cancellation")
+            self.cancel.set()
+
+        self.check_failure(InterruptedError, artifact(NEW), lambda: SlowStream(cancel_once))
         self.assertEqual(self.install(artifact(NEW), BytesIO(NEW)).read_bytes(), NEW)
 
     def test_insufficient_space_keeps_the_previous_file(self) -> None:
@@ -150,14 +168,14 @@ class InstallTest(unittest.TestCase):
                 self.assertEqual(left, {"release.tar.gz", "plugin"})
 
     def test_retry_reclaims_partial_and_reports_progress(self) -> None:
-        partial = self.root / ".model.gguf.part"
-        partial.write_bytes(OLD)
+        leftover = self.root / ".model.gguf.part"
+        leftover.write_bytes(OLD)
         progress: list[int] = []
         stream = SlowStream(lambda: None)
         Installer(self.root, opener=lambda _: stream).install(
             artifact(NEW), self.cancel, progress.append
         )
-        self.assertFalse(partial.exists())
+        self.assertFalse(leftover.exists())
         self.assertTrue(0 < progress[0] < progress[-1])
         self.assertEqual(progress[-1], len(NEW))
 
@@ -172,6 +190,8 @@ class InstallTest(unittest.TestCase):
         archive = self.root / "broken.tar.gz"
         with tarfile.open(archive, "w:gz") as bundle:
             bundle.addfile(tarfile.TarInfo(SERVER[0]))
-        archive.write_bytes(archive.read_bytes()[:-6])
-        with self.assertRaises(ValueError):
-            unpack_runtime(archive, self.root / "runtime")
+        data = archive.read_bytes()
+        for damaged in (data[:-6], data[:-8] + bytes([data[-8] ^ 1]) + data[-7:]):
+            archive.write_bytes(damaged)
+            with self.assertRaises(ValueError):
+                unpack_runtime(archive, self.root / "runtime")
