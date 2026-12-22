@@ -97,7 +97,8 @@ enum WindowOCR {
       DispatchQueue.global().asyncAfter(deadline: .now() + Double(timeout), execute: timer)
       defer { timer.cancel() }
       do { try VNImageRequestHandler(cgImage: area).perform([request]) } catch {
-        return Result(timedOut: true)
+        return ProcessInfo.processInfo.systemUptime - started >= Double(timeout) - 0.02
+          ? Result(timedOut: true) : nil
       }
       if ProcessInfo.processInfo.systemUptime - started > Double(timeout) {
         return Result(timedOut: true)
@@ -172,6 +173,7 @@ enum WindowOCR {
     field.alignment = .center
     panel.contentView?.layer?.backgroundColor = NSColor(calibratedWhite: 0.065, alpha: 0.94).cgColor
     if mode != "classic", let style, apply(text, style, frame, band, main, mode) { return }
+    if mode == "replace", let style, apply(text, style, frame, band, main, "adaptive") { return }
     let width = min(970, frame.width * 0.84)
     field.font = NSFont.systemFont(ofSize: max(16, min(25, frame.width / 49)), weight: .semibold)
     field.stringValue = text
@@ -205,7 +207,7 @@ enum WindowOCR {
     let h = zone * box[3]
     let replace = mode == "replace" && (style["confidence"] as? Double ?? 0) >= 0.9
     let width = replace ? w : min(window.width * 0.9, max(340, w))
-    let inner = width - 24
+    let inner = width - (replace ? 6 : 24)
     guard inner > 100 else { return false }
     let bounds = (text as NSString).boundingRect(
       with: NSSize(width: inner, height: 10000),
@@ -242,7 +244,7 @@ enum WindowOCR {
     panel.setFrame(
       NSRect(x: x, y: screen.frame.maxY - window.minY - y - height, width: width, height: height),
       display: true)
-    field.frame = NSRect(x: 12, y: 4, width: inner, height: height - 8)
+    field.frame = NSRect(x: replace ? 3 : 12, y: 4, width: inner, height: height - 8)
     panel.orderFrontRegardless()
     return true
   }

@@ -167,6 +167,7 @@ struct Term: Identifiable {
   private var sendPicture = false
   private var lastSource = ""
   private var page = 0
+  private var readings = 0
   private var pageShown: Date?
   private var nextRead = Date.distantPast
   func analyze() {
@@ -189,6 +190,8 @@ struct Term: Identifiable {
       }
       var v = MacChoice(provider: provider)
       v.changed(from: MacChoice(provider: ""), local: "")
+      let old = ["translation": translator, "analysis": analyst, "graphics": visualModel][name]
+      if let old, old.provider == provider { v = old }
       v.model = c["model"] ?? ""
       v.effort = c["effort"] ?? ""
       return v
@@ -250,7 +253,11 @@ struct Term: Identifiable {
 
   private func catalog() {
     engine.send("catalog") { [weak self] reply in
-      guard let self, let items = reply["models"] as? [Message] else { return }
+      guard let self, var items = reply["models"] as? [Message] else { return }
+      if var vision = reply["vision"] as? Message {
+        vision["id"] = "gemma-vision"
+        items.append(vision)
+      }
       let names = [
         "hy-mt3": "Hy-MT3 1.8B", "qwen3": "Qwen3 0.6B", "gemma4-e2b": "Gemma 4 E2B",
         "gemma-vision": "Gemma 4 E2B + visione",
@@ -313,7 +320,7 @@ struct Term: Identifiable {
     suggestions = [:]
     if lastProfile != profile {
       lastProfile = profile
-      restore([:])
+      if profile.isEmpty { extras.visual.removeAll { $0 == "save" } }
     }
     loadingProfile = !profile.isEmpty
     guard loadingProfile else { return }
@@ -361,6 +368,7 @@ struct Term: Identifiable {
     ai.merge(extras.json) { _, v in v }
     ai["graphics"] = visualEnabled ? graphics.json : MacChoice(provider: "off").json
     ai["imageConsent"] = imageConsent
+    nextRead = Date.distantPast
     sendPicture = false
     lastSource = ""
     page = 0
@@ -382,6 +390,13 @@ struct Term: Identifiable {
       guard self.generation == version else { return }
       self.handle(reply)
       guard self.active else { return }
+      if mode == "manual" {
+        let name = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !savedProfiles.contains(name) {
+          savedProfiles.append(name)
+          UserDefaults.standard.set(savedProfiles, forKey: "namedProfiles")
+        }
+      }
       let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
         Task { @MainActor in self?.tick() }
       }
@@ -450,7 +465,7 @@ struct Term: Identifiable {
       return
     }
     let output = reply["text"] as? String ?? ""
-    if !output.isEmpty && pageShown == nil { pageShown = Date() }
+    if readings >= 2 && !output.isEmpty && pageShown == nil { pageShown = Date() }
     overlay.show(
       output, on: window.frame, position: position, style: reply["style"] as? Message, band: band,
       mode: extras.display)
@@ -488,7 +503,11 @@ struct Term: Identifiable {
         pending = false
         engine.send("pause")
       }
-      status = "In pausa. Porta in primo piano la finestra scelta."
+      if !status.hasPrefix("Analisi richiesta") && !status.hasPrefix("Stili")
+        && !status.hasPrefix("Verifica i valori") && !status.hasPrefix("Formato")
+      {
+        status = "In pausa. Porta in primo piano la finestra scelta."
+      }
       return
     }
     paused = false
@@ -522,13 +541,16 @@ struct Term: Identifiable {
       if result.text != lastSource {
         lastSource = result.text
         page = 0
+        readings = 0
         pageShown = nil
       } else if pages.count > 1, let since = pageShown, Date().timeIntervalSince(since) > 10 {
         page = (page + 1) % pages.count
+        readings = 0
         pageShown = nil
       }
+      readings += 1
       var payload: Message = ["text": pages[page], "band": region, "box": result.box]
-      if let png = result.png { payload["image"] = png }
+      if let png = result.png, png.utf8.count <= 5 * 1024 * 1024 { payload["image"] = png }
       request("feed", payload)
     }
   }

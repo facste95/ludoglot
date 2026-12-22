@@ -11,7 +11,8 @@ import SwiftUI
     print(
       "model count", state.models.count, "destinations", state.languages.count, "permission",
       state.permission, "windows", state.windows.count)
-    precondition(state.models.count == 3 && state.languages.count == 10)
+    precondition(
+      state.models.filter { $0.id != "gemma-vision" }.count == 3 && state.languages.count == 10)
     state.translation.provider = "gemini"
     state.translation.token = "fake"
     state.consent = true
