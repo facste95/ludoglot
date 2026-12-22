@@ -45,6 +45,7 @@ class Assets:
         self._cancel = Event()
         self._invalid: set[Artifact] = set()
         self._preparing = False
+        self._clean_partial()
 
     def _present(self, item: Artifact) -> bool:
         path = self.root / item.name
@@ -95,10 +96,13 @@ class Assets:
             if folder.is_dir() and not folder.is_symlink():
                 shutil.rmtree(folder)
 
+    def _clean_partial(self) -> None:
+        for item in (*catalog.COMMON, *catalog.MODELS.values()):
+            (self.root / f".{item.name}.part").unlink(missing_ok=True)
+
     def _install(self, items: tuple[Artifact, ...]) -> None:
         self._clear_runtime()
-        for item in items:
-            (self.root / f".{item.name}.part").unlink(missing_ok=True)
+        self._clean_partial()
         missing = [item for item in items if not self._installer.verified(item, self._cancel)]
         self._invalid.update(missing)
         total = sum(i.size for i in missing)
@@ -115,7 +119,6 @@ class Assets:
             done += item.size
         for item in items:
             self._invalid.discard(item)
-        (self.root / catalog.OCR.name).chmod(0o700)
 
     async def _run(self, items: tuple[Artifact, ...]) -> None:
         try:
@@ -139,7 +142,7 @@ class Assets:
     async def close(self) -> None:
         self.cancel()
         if self._job:
-            await self._job
+            await asyncio.shield(self._job)
 
     async def prepare(self, model: str, cancel: Event) -> Paths:
         items = _items(model)
@@ -151,7 +154,11 @@ class Assets:
             return await asyncio.shield(worker)
         except asyncio.CancelledError:
             cancel.set()
-            await asyncio.gather(worker, return_exceptions=True)
+            while not worker.done():
+                try:
+                    await asyncio.shield(asyncio.gather(worker, return_exceptions=True))
+                except asyncio.CancelledError:
+                    continue
             raise
         finally:
             self._preparing = False
