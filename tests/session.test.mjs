@@ -33,10 +33,12 @@ async function withPendingHeartbeat(overrides) {
 }
 
 test("opening a menu hides the subtitle while a heartbeat is still pending", async () => {
-  const { controller } = await withPendingHeartbeat();
-  void controller.tick(GAME, true);
+  const { controller, answer, pendingTick } = await withPendingHeartbeat();
+  const menuTick = controller.tick(GAME, true);
   await settle();
   assert.equal(controller.snapshot().text, "");
+  answer(LISTENING);
+  await Promise.all([pendingTick, menuTick]);
 });
 
 test("a heartbeat answered after the menu opened does not show its subtitle", async () => {
@@ -59,10 +61,12 @@ test("a menu opened and closed during a pending heartbeat never brings its subti
 });
 
 test("opening a menu tells the backend at once while a heartbeat is still pending", async () => {
-  const { controller, hiddenSent } = await withPendingHeartbeat();
-  void controller.tick(GAME, true);
+  const { controller, hiddenSent, answer, pendingTick } = await withPendingHeartbeat();
+  const menuTick = controller.tick(GAME, true);
   await settle();
   assert.equal(hiddenSent.at(-1), true);
+  answer(LISTENING);
+  await Promise.all([pendingTick, menuTick]);
 });
 
 test("a heartbeat unanswered for 1.5 s stops the session", async (t) => {
@@ -96,4 +100,18 @@ test("a failed start keeps its reason when the cleanup stop fails too", async ()
   await controller.start(GAME, true, CONFIG);
   await settle();
   assert.deepEqual(controller.snapshot(), { active: false, text: "", message: "Avvio non riuscito" });
+});
+
+test("a start that fails after a menu closed and reopened still stops the session", async (t) => {
+  const starting = Promise.withResolvers();
+  const stop = t.mock.fn(async () => {});
+  const controller = new Controller(backend({ start: () => starting.promise, stop }));
+  const started = controller.start(GAME, true, CONFIG);
+  const ticks = [controller.tick(GAME, false), controller.tick(GAME, true)];
+  await settle();
+  starting.reject(new Error("backend unavailable"));
+  await Promise.all([started, ...ticks]);
+  await settle();
+  assert.deepEqual(controller.snapshot(), { active: false, text: "", message: "Avvio non riuscito" });
+  assert.equal(stop.mock.callCount(), 1);
 });
