@@ -1,0 +1,77 @@
+export type Choice = { provider: string; model: string; token: string; base: string };
+export type AI = { translation: Choice; analysis: Choice; consent: boolean };
+export const providers: Record<string, string> = {
+  local: "Sul Deck",
+  gemini: "Google Gemini",
+  claude: "Anthropic Claude",
+  openai: "OpenAI",
+  compatible: "Compatibile OpenAI",
+  off: "Disattivata",
+};
+export function choice(provider: string, model = ""): Choice {
+  return { provider, model, token: "", base: "" };
+}
+export function localModel(ai: AI) {
+  const local = ai.translation.provider === "local" ? ai.translation.model : "";
+  if (ai.analysis.provider !== "local") return local || "ocr-only";
+  if (ai.analysis.model === "hy-mt3" || (local && local !== ai.analysis.model))
+    throw Error("Per due ruoli locali scegli lo stesso Qwen3 o Gemma.");
+  return ai.analysis.model;
+}
+
+export function needsConsent(ai: AI) {
+  return ai.translation.provider !== "local" || !["local", "off"].includes(ai.analysis.provider);
+}
+export function connectionOk(c: Choice) {
+  if (c.provider !== "compatible")
+    return ["gemini", "claude", "openai"].includes(c.provider) && !!c.token.trim() && !c.base;
+  try {
+    if (/[?#@\\]/u.test(c.base)) return false;
+    if (!/^https?:\/\/[^/]+(?:\/[a-zA-Z0-9_-][\w.-]*)*\/v1$/u.test(c.base)) return false;
+    if (!/^[!-~]+$/u.test(c.base)) return false;
+    const url = new URL(c.base);
+    if (/^\d+\./u.test(url.hostname) && c.base.split("/")[2].split(":")[0] !== url.hostname)
+      return false;
+    const host = url.hostname;
+    if (
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !url.pathname.endsWith("/v1") ||
+      host.startsWith("169.254.") ||
+      /^\[(?:fe[89ab]|::ffff:|::a9fe:|64:ff9b::a9fe:|fd00:ec2::254\])/iu.test(host)
+    )
+      return false;
+    const lan = /^(?:127|10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+$/u.test(host);
+    return (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" &&
+        !c.token &&
+        (host === "localhost" || host === "[::1]" || /^\[f[cd][0-9a-f]{2}:/iu.test(host) || lan))
+    );
+  } catch {
+    return false;
+  }
+}
+function valid(c: Choice) {
+  return (
+    !!c.model.trim() &&
+    (c.provider === "local" ? ["hy-mt3", "qwen3", "gemma4-e2b"].includes(c.model) : connectionOk(c))
+  );
+}
+export function canSend(ai: AI) {
+  try {
+    localModel(ai);
+  } catch {
+    return false;
+  }
+  return (
+    valid(ai.translation) &&
+    (ai.analysis.provider === "off" || valid(ai.analysis)) &&
+    (!needsConsent(ai) || ai.consent === true)
+  );
+}
+export function recipient(c: Choice): string {
+  return c.provider === "compatible" ? c.base : providers[c.provider];
+}

@@ -33,6 +33,7 @@ test("a delayed profile cannot inherit a different game's language or settings",
         },
       ]),
     ),
+    ocr: { installed: true, size: 12, needed: 0 },
     common: [],
     free: 123000,
   };
@@ -59,8 +60,8 @@ test("a delayed profile cannot inherit a different game's language or settings",
     __DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit: { connect: () => api },
   };
   globalThis.SP_JSX = {
-    jsx: (type, props,key) => ({ type, props,key }),
-    jsxs: (type, props,key) => ({ type, props,key }),
+    jsx: (type, props, key) => ({ type, props, key }),
+    jsxs: (type, props, key) => ({ type, props, key }),
   };
   globalThis.SP_REACT = { useSyncExternalStore: (s, get) => get() };
   const listen = () => ({ unregister() {} });
@@ -153,8 +154,26 @@ test("a delayed profile cannot inherit a different game's language or settings",
     assert.equal(field("Traduci in").selectedOption, "fr");
     assert.equal(field("Area da leggere").selectedOption, "bottom");
     assert.ok(field("Regola").rgOptions.some((r) => r.data === "Guild"));
+    field("Provider").onChange({ data: "gemini" });
+    await render();
+    field("Chiave API").onChange({ target: { value: "synthetic" } });
+    await render();
+    const consent = "Autorizzo l’invio per questa sessione";
+    field(consent).onChange(true);
+    await render();
+    field("Area da leggere").onChange({ data: "middle" });
+    await render();
+    assert.equal(field(consent).checked, false);
+    for (const [key, list] of Object.entries(contexts)) {
+      for (const hook of list) hook?.cleanup?.();
+      delete contexts[key];
+    }
+    await render();
+    assert.equal(field("Chiave API").value, "synthetic");
+    assert.equal(field(consent).checked, false);
   } finally {
     for (const list of Object.values(contexts)) for (const hook of list) hook?.cleanup?.();
     plugin.onDismount();
+    assert.equal(plugin.content.props.controller.connections, undefined);
   }
 });

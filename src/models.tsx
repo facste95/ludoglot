@@ -11,10 +11,11 @@ export type Catalog = {
   message: string;
   progress: number;
   common: Artifact[];
+  ocr: { size: number; needed: number; installed: boolean };
   free: number;
 };
 
-const names: Record<string, string> = {
+export const names: Record<string, string> = {
   "hy-mt3": "Hy-MT3 1.8B",
   qwen3: "Qwen3 0.6B",
   "gemma4-e2b": "Gemma 4 E2B · sperimentale",
@@ -56,13 +57,15 @@ export function useCatalog(visible: boolean) {
 type Props = {
   catalog: Catalog;
   model: string;
-  change: (model: string) => void;
+  allowOcr: boolean;
+  change?: (model: string) => void;
   refresh: () => void;
 };
-export function Models({ catalog, model, change, refresh }: Props) {
+export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
   const [pending, setPending] = useState<"sending" | "refresh" | null>(null);
   const [error, setError] = useState("");
-  const item = catalog.models[model];
+  const ocrOnly = model === "ocr-only";
+  const item = ocrOnly ? catalog.ocr : catalog.models[model];
   const busy = catalog.busy;
   useEffect(() => {
     setPending((state) => (state === "refresh" ? null : state));
@@ -83,18 +86,23 @@ export function Models({ catalog, model, change, refresh }: Props) {
   }
   return (
     <>
-      <Row>
-        <DropdownItem
-          label="Modello locale"
-          disabled={!!pending || !!busy}
-          selectedOption={model}
-          rgOptions={Object.entries(catalog.models).map(([id, m]) => ({
-            data: id,
-            label: (names[id] || m.name) + (m.installed ? " ✓" : ""),
-          }))}
-          onChange={(choice) => change(choice.data)}
-        />
-      </Row>
+      {change && (
+        <Row>
+          <DropdownItem
+            label="Modello locale"
+            disabled={!!pending || !!busy}
+            selectedOption={model}
+            rgOptions={[
+              ...(allowOcr ? [{ data: "ocr-only", label: "Solo OCR" }] : []),
+              ...Object.entries(catalog.models).map(([id, m]) => ({
+                data: id,
+                label: (names[id] || m.name) + (m.installed ? " ✓" : ""),
+              })),
+            ]}
+            onChange={(choice) => change(choice.data)}
+          />
+        </Row>
+      )}
       {item && (
         <Row>
           <div
@@ -104,12 +112,21 @@ export function Models({ catalog, model, change, refresh }: Props) {
               overflowWrap: "anywhere",
             }}
           >
-            {item.installed ? "Installato" : "Pesi"} · {size(item.size)} · Hugging Face /{" "}
-            {new URL(item.url).pathname.split("/")[1]}
-            <br />
-            Motore e OCR · GitHub /{" "}
-            {catalog.common.map((a) => new URL(a.url).pathname.split("/")[1]).join(", ")} ·{" "}
-            {size(catalog.common.reduce((n, a) => n + a.size, 0))}
+            {ocrOnly ? (
+              <>
+                Solo OCR inglese · GitHub / DanielMYT, tesseract-ocr · {size(item.size)}
+                {item.installed ? " · installato" : ""}
+              </>
+            ) : (
+              <>
+                {item.installed ? "Installato" : "Pesi"} · {size(item.size)} · Hugging Face /{" "}
+                {new URL(catalog.models[model].url).pathname.split("/")[1]}
+                <br />
+                Motore e OCR · GitHub /{" "}
+                {catalog.common.map((a) => new URL(a.url).pathname.split("/")[1]).join(", ")} ·{" "}
+                {size(catalog.common.reduce((n, a) => n + a.size, 0))}
+              </>
+            )}
             <br />
             Spazio richiesto {size(item.needed)} · libero {size(catalog.free)}
           </div>
