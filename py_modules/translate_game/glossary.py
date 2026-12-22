@@ -96,7 +96,9 @@ async def _translate_free(text: str, translate: Translate) -> str:
     return before + await translate(words, {}) + after
 
 
-async def render(text: str, rules: dict[str, str], translate: Translate) -> str:
+async def render(
+    text: str, rules: dict[str, str], translate: Translate, *, single: bool = False
+) -> str:
     """Translate text with every matched term rendered exactly as its rule says."""
     terms = _find(text, rules, re.IGNORECASE)
     starts = [0, *(term.end for term in terms)]
@@ -110,6 +112,21 @@ async def render(text: str, rules: dict[str, str], translate: Translate) -> str:
         if required <= Counter(span.phrase for span in _find(result, required)):
             return result
 
+        if single:
+            # Joint mode cannot issue a repair request. Correct casing and obvious
+            # name substitutions. For ambiguous alignment, show only the locked terms.
+            for word in required:
+                result = re.sub(
+                    _pattern(word), lambda _, word=word: word, result, flags=re.IGNORECASE
+                )
+            missing = required - Counter(span.phrase for span in _find(result, required))
+            if not missing:
+                return result
+            names = list(re.finditer(r"(?<!^)(?<!\w)[A-ZÀ-Þ]\w*", result))
+            if len(names) == 1 and sum(missing.values()) == 1 and len(terms) == 1:
+                name = names[0]
+                return result[: name.start()] + next(iter(missing)) + result[name.end() :]
+            return " · ".join(rules[t.phrase] for t in terms)
     # The model is not needed, or it changed a term: join the fixed terms and the free parts.
     parts = [await _translate_free(free[0], translate)]
     for term, following in zip(terms, free[1:], strict=True):
