@@ -1,0 +1,86 @@
+# Componenti di terze parti e licenze
+
+Questo documento elenca le dipendenze verificate nel lockfile, gli artefatti scaricati su richiesta dall'utente e i componenti inclusi nella build locale di test per macOS.
+
+**Licenza di TranslateGame:** non ancora scelta. Le build attuali sono solo per prove locali e non sono destinate a distribuzione pubblica o store.
+
+---
+
+## 1. Pacchetti runtime del plugin Decky (`package-lock.json`)
+
+| Pacchetto | Versione | Licenza | Uso | Origine ufficiale |
+|---|---|---|---|---|
+| `@decky/api` | `1.2.0` | `LGPL-2.1` | Incluso nel bundle `dist/index.js` | [GitHub](https://github.com/SteamDeckHomebrew/loader-api) · [npm tarball](https://registry.npmjs.org/@decky/api/-/api-1.2.0.tgz) |
+| `@decky/ui` | `5.0.4` | `LGPL-2.1` | Fornito a runtime da Decky Loader | [GitHub](https://github.com/SteamDeckHomebrew/decky-frontend-lib) · [npm tarball](https://registry.npmjs.org/@decky/ui/-/ui-5.0.4.tgz) |
+
+- **React** è fornito a runtime dall'ambiente Steam / Decky Loader e non è incluso nel bundle.
+- Il layout del plugin prende a riferimento [decky-plugin-template](https://github.com/SteamDeckHomebrew/decky-plugin-template) (`BSD-3-Clause`).
+
+### Avviso LGPL-2.1 per `@decky/api` e `@decky/ui`
+
+TranslateGame utilizza le librerie `@decky/api` (`1.2.0`) e `@decky/ui` (`5.0.4`), rilasciate sotto licenza **GNU Lesser General Public License v2.1** (`LGPL-2.1`). Il testo integrale della licenza è riportato in [docs/LGPL-2.1.txt](docs/LGPL-2.1.txt).
+
+Poiché `dist/index.js` incorpora `@decky/api`, chi riceve il pacchetto può ottenere il sorgente della libreria dai collegamenti ufficiali sopra (npm / GitHub), modificare o sostituire `@decky/api` nel repository e ricompilare `dist/index.js` e lo ZIP del plugin con:
+
+```bash
+npm ci
+npm run package
+```
+
+---
+
+## 2. Dipendenze di sviluppo e build (`package-lock.json` e `package.json`)
+
+Nessuna di queste dipendenze viene distribuita nello ZIP del plugin.
+
+| Strumento | Versione | Licenza | Note |
+|---|---|---|---|
+| `@decky/rollup` | `1.0.2` | `BSD-3-Clause` | Preset Rollup per plugin Decky |
+| `rollup` | `4.71.1` | `MIT` | Bundler frontend |
+| `typescript` | `5.9.3` | `Apache-2.0` | Compilatore e controllo tipi |
+| `@types/react` | `19.1.1` | `MIT` | Definizioni di tipo React |
+| `@biomejs/biome` | `2.6.10` | `MIT OR Apache-2.0` | Linter frontend |
+| `tslib` | `2.9.1` | `0BSD` | Helper TypeScript di build |
+| `ruff` | `0.17.8` | `MIT` | Linter/formatter Python via `uv` |
+| `mypy` | `2.5.0` | `MIT` | Controllo tipi Python via `uv` |
+
+Le dipendenze indirette di sviluppo presenti in `package-lock.json` risultano rilasciate con licenze `MIT`, `ISC`, `BlueOak-1.0.0`, `0BSD`, `Apache-2.0`, `BSD-3-Clause` e `MIT OR Apache-2.0`.
+
+---
+
+## 3. Artefatti scaricati su richiesta dall'utente (non inclusi nello ZIP Decky)
+
+Lo ZIP del plugin (`out/TranslateGame.zip`) non contiene binari nativi né pesi di modelli. Quando l'utente avvia un'installazione locale, il programma scarica i file fissati nel catalogo direttamente dalle origini ufficiali e ne verifica dimensione e SHA-256.
+
+### Motore e OCR per Steam Deck (Linux x86_64)
+
+| Componente | Versione / Revisione | Licenza | Dimensione | SHA-256 | Origine |
+|---|---|---|---|---|---|
+| `llama-b13604-bin-ubuntu-x64.tar.gz` | `llama.cpp b13604` | `MIT` | `24.796.188` byte (~24,8 MB; ~88 MB estratti) | `67a0d80fd05b0deaaf26825eeae23508dc96aef8083047dd6e8029b0a859fd49` | [Release b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604) |
+| `tesseract.x86_64` | `5.5.6` (build statica di terze parti) | `Apache-2.0` (Tesseract; verificare le librerie statiche incorporate prima di qualsiasi distribuzione) | `13.318.456` byte (~13,3 MB) | `887f6ead680ac1a875dea0d9a7afbdef4231ae44af06e8bdad3dbb3e44e3dbd8` | [DanielMYT/tesseract-static](https://github.com/DanielMYT/tesseract-static/releases/tag/tesseract-5.5.6) |
+| `eng.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `4.113.088` byte (~4,1 MB) | `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+
+### Modelli locali GGUF (Steam Deck e macOS)
+
+| ID | File | Licenza | Dimensione | SHA-256 | Origine |
+|---|---|---|---|---|---|
+| `hy-mt3` | `Hy-MT3-1.8B-Q4_K_M.gguf` | `Apache-2.0` | `1.348.432.160` byte (~1,35 GB) | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` | [tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
+| `qwen3` | `Qwen3-0.6B-Q8_0.gguf` | `Apache-2.0` | `639.446.688` byte (~639 MB) | `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031` | [Qwen/Qwen3-0.6B-GGUF](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) |
+| `gemma4-e2b` | `gemma-4-E2B_q4_0-it.gguf` | `Apache-2.0` | `3.349.516.256` byte (~3,35 GB) | `fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634` | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
+| `gemma-vision` (proiettore) | `gemma-4-E2B-it-mmproj.gguf` | `Apache-2.0` | `986.833.664` byte (~987 MB; `4.336.349.920` byte con il modello testo) | `021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14` | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
+
+---
+
+## 4. Build locale di test per macOS Apple Silicon (`macos/build.sh`)
+
+La build macOS (`out/TranslateGame.app` e `out/TranslateGame-macOS-arm64.zip`) è **solo per test locali e non è destinata a ridistribuzione**. Incorpora nel bundle:
+
+- **llama.cpp `b13604` macOS arm64** (`MIT`): `llama-server`, le librerie `*.1.dylib`, `libllama-server-impl.dylib` e il file `LICENSE` estratti dall'archivio ufficiale `llama-b13604-bin-macos-arm64.tar.gz` verificato con SHA-256 `6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a` ([Release b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604)).
+- **Python 3.12 standalone gestito da `uv`** (`PSF-2.0` per CPython; eventuali componenti nativi di `python-build-standalone` hanno le proprie licenze): copiato nel bundle durante la build locale. Prima di qualunque futura distribuzione pubblica andranno verificati e allegati tutti gli avvisi e le licenze dei binari inclusi.
+- **Framework di sistema macOS** (SwiftUI, AppKit, CoreGraphics, Vision, Carbon): forniti dal sistema operativo, non ridistribuiti.
+
+---
+
+## 5. Servizi esterni e CLI facoltativi
+
+Quando l'utente sceglie esplicitamente un servizio esterno (Google Gemini API, Anthropic Claude API, OpenAI API, server compatibile OpenAI come Ollama) oppure una CLI locale (`codex`, `claude`), l'uso resta regolato dalle licenze, dalle condizioni di servizio e dagli eventuali costi del rispettivo fornitore. Nessuno di questi software è incluso nel repository o nei pacchetti.
