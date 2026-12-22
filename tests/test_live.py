@@ -197,23 +197,49 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.translator.running, 0)
         self.assertEqual(self.live.text, "")
 
+    async def test_moving_background_expires_old_subtitle(self) -> None:
+        self.confirm(KEYS)
+        await self.shown(KEYS)
+        for reading in ("noise", "noise2", "noise3", "noise4"):
+            self.live.feed(reading)
+        self.assertEqual(self.live.text, "")
+
+    async def test_unstable_then_confirmed_same_line_does_not_repeat_request(self) -> None:
+        held = self.translator.hold(KEYS)
+        self.confirm(KEYS)
+        await self.requested(KEYS)
+        self.live.feed(DOOR)
+        self.confirm(KEYS)
+        held.set()
+        await self.shown(KEYS)
+        await self.settled()
+        self.assertEqual(self.translator.calls, [KEYS])
+
+    async def test_timeout_keeps_only_error_type(self) -> None:
+        self.translator.hold(KEYS)
+        with mock.patch("translate_game.live.TRANSLATE_TIMEOUT", 0.02):
+            self.confirm(KEYS)
+            with self.assertRaisesRegex(RuntimeError, "TimeoutError"):
+                await self.watch(lambda: False, "timeout")
+
     async def test_translator_failure_is_raised_when_the_text_is_read(self) -> None:
         async def expired(_: str) -> str:
-            raise TimeoutError
+            raise RuntimeError("private game text")
 
         self.live = Live(expired)
         self.addAsyncCleanup(self.live.close)
         self.confirm(KEYS)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(RuntimeError) as failure:
             await self.watch(lambda: False, "failure")
+        self.assertNotIn("private game text", str(failure.exception))
 
     async def test_512_characters_are_sent_whole_and_a_longer_line_is_refused(self) -> None:
         longest = "a" * 512
         self.confirm(longest)
         await self.shown(longest)
-        with self.assertRaises((ValueError, RuntimeError)):
+        with self.assertRaises(ValueError):
             self.confirm("b" * 513)
-            await self.watch(lambda: False, "refusal")
+        self.assertEqual(self.live.text, "")
         self.assertEqual(self.translator.calls, [longest])
 
 
