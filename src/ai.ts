@@ -27,6 +27,7 @@ export function connectionOk(c: Choice) {
     return ["gemini", "claude", "openai"].includes(c.provider) && !!c.token.trim() && !c.base;
   try {
     if (/[?#@\\]/u.test(c.base)) return false;
+    if (!/^https?:\/\/[^/]+(?:\/[a-zA-Z0-9_-][\w.-]*)*\/v1$/u.test(c.base)) return false;
     const url = new URL(c.base);
     const host = url.hostname;
     if (
@@ -36,13 +37,15 @@ export function connectionOk(c: Choice) {
       url.hash ||
       !url.pathname.endsWith("/v1") ||
       host.startsWith("169.254.") ||
-      /^\[(?:fe[89ab]|::ffff:)/iu.test(host)
+      /^\[(?:fe[89ab]|::ffff:|::a9fe:|64:ff9b::a9fe:|fd00:ec2::254\])/iu.test(host)
     )
       return false;
     const lan = /^(?:127|10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+$/u.test(host);
     return (
       url.protocol === "https:" ||
-      (url.protocol === "http:" && !c.token && (host === "localhost" || host === "[::1]" || lan))
+      (url.protocol === "http:" &&
+        !c.token &&
+        (host === "localhost" || host === "[::1]" || /^\[f[cd]/iu.test(host) || lan))
     );
   } catch {
     return false;

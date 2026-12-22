@@ -69,6 +69,18 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
   return { config: profile?.settings ?? controller.settings, profile, error, change, retry };
 }
 
+function useConnections(controller: Controller) {
+  const [roles, setRoles] = useState(
+    () => controller.connections ?? { translation: choice("local"), analysis: choice("off") },
+  );
+  function update(role: "translation" | "analysis", value: Choice) {
+    const next = { ...(controller.connections ?? roles), [role]: value };
+    controller.connections = next;
+    setRoles(next);
+  }
+  return { ...roles, update };
+}
+
 export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
   const visible = useQuickAccessVisible();
   const [downloadModel, setDownloadModel] = useState(controller.settings.model);
@@ -91,10 +103,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => {
     setOffline(false);
   }, [game.id, visible]);
-  const [translation, setTranslation] = useState(
-    () => controller.connections?.translation ?? choice("local"),
-  );
-  const [analysis, setAnalysis] = useState(() => controller.connections?.analysis ?? choice("off"));
+  const { translation, analysis, update } = useConnections(controller);
   const [consent, setConsent] = useState(false);
   useEffect(() => {
     setConsent(false);
@@ -108,12 +117,9 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     analysis,
     consent,
   };
-  function updateRole(set: (v: Choice) => void, value: Choice) {
-    setOffline(false);
-    setConsent(false);
-    controller.connections =
-      set === setTranslation ? { translation: value, analysis } : { translation, analysis: value };
-    set(value);
+  function updateRole(role: "translation" | "analysis", value: Choice) {
+    revoke();
+    update(role, value);
   }
   let managed = config.model;
   let conflict = "";
@@ -130,7 +136,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const supported = ready && canSend(ai);
   function status() {
     if (session.active) return session.message || "Traduzione in corso";
-    if (session.message) return session.message;
     if (unavailable || error || failure) return unavailable || error || failure;
     if (catalog?.busy) return "Installazione in corso";
     if (!game.id) return "Apri un gioco offline.";
@@ -144,8 +149,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   }
   function start() {
     if (!game.id || currentGame().id !== game.id || !offline || !supported) return;
-    setOffline(false);
-    setConsent(false);
+    revoke();
     void controller.start(game.id, offline, { ...config, ai });
   }
   return (
@@ -175,6 +179,11 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               checked={offline}
               onChange={setOffline}
             />
+          </PanelSectionRow>
+        )}
+        {!session.active && session.message && (
+          <PanelSectionRow>
+            <div>Ultima sessione · {session.message}</div>
           </PanelSectionRow>
         )}
         <PanelSectionRow>
@@ -226,8 +235,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                     selectedOption={config.target}
                     rgOptions={languageOptions(catalog.targets)}
                     onChange={(choice) => {
-                      setOffline(false);
-                      setConsent(false);
+                      revoke();
                       change({ target: choice.data });
                     }}
                   />
@@ -241,14 +249,14 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 value={ai.translation}
                 catalog={catalog}
                 local={config.model}
-                change={(v) => updateRole(setTranslation, v)}
+                change={(v) => updateRole("translation", v)}
               />
               <Provider
                 analysis
                 value={analysis}
                 catalog={catalog}
                 local={config.model}
-                change={(v) => updateRole(setAnalysis, v)}
+                change={(v) => updateRole("analysis", v)}
               />
             </>
           )}
@@ -260,8 +268,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               change={
                 !profile || translation.provider === "local"
                   ? (model) => {
-                      setOffline(false);
-                      setConsent(false);
+                      revoke();
                       setDownloadModel(model);
                       if (profile) change({ model });
                     }
