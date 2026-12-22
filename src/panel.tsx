@@ -1,3 +1,4 @@
+import { Options, VisualTools, defaultVisual } from "./advanced";
 import { choice, canSend, localModel, needsConsent, recipient, type AI, type Choice } from "./ai";
 import { Provider } from "./provider";
 import { rpc } from "./rpc";
@@ -6,7 +7,7 @@ import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Glossary } from "./glossary";
 import { canStart, type Rules } from "./preferences";
-import { useCatalog, Models } from "./models";
+import { useCatalog, Models, names } from "./models";
 import { overlayPosition } from "./display";
 import { type Controller, type Settings, START_DELAY } from "./session";
 import { currentGame, menuAvailable } from "./steam";
@@ -37,7 +38,10 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
     if (!enabled || !id) return;
     const draft = controller.drafts.get(id);
     let stale = false;
-    void Promise.all([controller.available(), rpc("profile", id, draft?.target ?? "")])
+    void Promise.all([
+      controller.available(),
+      rpc("profile", id, draft?.target ?? "", draft?.glossary ?? id),
+    ])
       .then(([available, next]) => {
         if (stale) return;
         if (!available || !next?.settings) {
@@ -46,7 +50,11 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
         }
         const settings = draft ?? next.settings;
         const position = overlayPosition(settings.band, settings.position);
-        setLoaded({ id, settings: { ...settings, position }, rules: next.rules });
+        setLoaded({
+          id,
+          settings: { ...settings, position },
+          rules: next.rules,
+        });
       })
       .catch(() => {
         if (!stale) setError("Profilo non disponibile.");
@@ -60,25 +68,44 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
     const value = { ...profile.settings, ...next };
     value.position = overlayPosition(value.band, value.position);
     controller.drafts.set(id, value);
-    if (value.target === profile.settings.target) setLoaded({ ...profile, settings: value });
+    if (value.target === profile.settings.target && value.glossary === profile.settings.glossary)
+      setLoaded({ ...profile, settings: value });
     else {
       setLoaded(undefined);
       retry();
     }
   }
-  return { config: profile?.settings ?? controller.settings, profile, error, change, retry };
+  return {
+    config: profile?.settings ?? controller.settings,
+    profile,
+    error,
+    change,
+    retry,
+  };
 }
 
-function useConnections(controller: Controller) {
-  const [roles, setRoles] = useState(
-    () => controller.connections ?? { translation: choice("local"), analysis: choice("off") },
-  );
-  function update(role: "translation" | "analysis", value: Choice) {
-    const next = { ...(controller.connections ?? roles), [role]: value };
-    controller.connections = next;
-    setRoles(next);
+function useConnections(controller: Controller, profile?: Profile) {
+  const [, redraw] = useState(0);
+  const saved = profile?.settings.options;
+  const role = (key: "translation" | "analysis" | "graphics", fallback: string) => {
+    const v = saved?.[key];
+    return v ? { ...choice(v.provider, v.model), effort: v.effort } : choice(fallback);
+  };
+  const roles =
+    profile && controller.gameKey === profile.id && controller.connections
+      ? controller.connections
+      : {
+          translation: role("translation", "local"),
+          analysis: role("analysis", "off"),
+          graphics: role("graphics", "off"),
+        };
+  function update(key: "translation" | "analysis" | "graphics", value: Choice) {
+    if (!profile) return;
+    controller.connections = { ...roles, [key]: value };
+    controller.gameKey = profile.id;
+    redraw((n) => n + 1);
   }
-  return { ...roles, update };
+  return { ...roles, graphics: roles.graphics ?? choice("off"), update };
 }
 
 export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
@@ -103,22 +130,54 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => {
     setOffline(false);
   }, [game.id, visible]);
-  const { translation, analysis, update } = useConnections(controller);
+  const { translation, analysis, graphics, update } = useConnections(controller, profile);
+  const [images, setImages] = useState(false);
+  const opts = config.options ?? {};
+  const display = opts.display ?? "classic";
+  const picture = display === "classic" ? choice("off") : graphics;
+  const needsImages = !["off", "local"].includes(picture.provider);
+  const allowJoint = translation.provider !== "local" || config.model !== "hy-mt3";
+  const remote = translation.provider !== "local";
   const [consent, setConsent] = useState(false);
   useEffect(() => {
     setConsent(false);
+    setImages(false);
   }, [game.id, visible]);
   function revoke() {
     setConsent(false);
+    setImages(false);
     setOffline(false);
   }
   const ai: AI = {
     translation: translation.provider === "local" ? choice("local", config.model) : translation,
-    analysis,
+    analysis: !allowJoint && analysis.provider === "joint" ? choice("off") : analysis,
     consent,
+    graphics: picture,
+    imageConsent: images,
+    story: opts.story ?? ["context"],
+    display,
+    visual: opts.visual ?? defaultVisual,
+    timing: {
+      ocr: [250, 4],
+      translation: remote ? [1000, 60] : [0, 25],
+      analysis: [3000, 60],
+      graphics: [30000, 90],
+      ...opts.timing,
+    },
   };
-  function updateRole(role: "translation" | "analysis", value: Choice) {
+  function updateRole(role: "translation" | "analysis" | "graphics", value: Choice) {
     revoke();
+    const options = {
+      ...opts,
+      [role]: { ...choice(value.provider, value.model), effort: value.effort },
+    };
+    if (role === "translation" && value.provider !== translation.provider) {
+      options.timing = {
+        ...ai.timing,
+        translation: value.provider === "local" ? [0, 25] : [1000, 60],
+      };
+    }
+    change({ options });
     update(role, value);
   }
   let managed = config.model;
@@ -129,9 +188,26 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     conflict = "Scegli lo stesso Qwen3 o Gemma per entrambi i ruoli locali.";
   }
   const unavailable = issue || (!menuAvailable() ? "Menu Steam non rilevabile" : "");
-  const installed =
-    catalog &&
-    (managed === "ocr-only" ? catalog.ocr?.installed && !catalog.busy : canStart(catalog, managed));
+  const required = new Set(
+    [ai.translation, ai.analysis, picture]
+      .filter((c) => c.provider === "local")
+      .map((c) => c.model),
+  );
+  if (picture.provider === "local") {
+    required.delete("gemma4-e2b");
+    required.add("gemma-vision");
+  }
+  if (!required.size) required.add("ocr-only");
+  const missing = Array.from(required).filter(
+    (m) =>
+      !catalog ||
+      !(m === "ocr-only"
+        ? catalog.ocr?.installed
+        : m === "gemma-vision"
+          ? catalog.vision?.installed
+          : canStart(catalog, m)),
+  );
+  const installed = catalog && !catalog.busy && !missing.length;
   const ready = !unavailable && !failure && profile && installed;
   const supported = ready && canSend(ai);
   function status() {
@@ -141,9 +217,10 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (!game.id) return "Apri un gioco offline.";
     if (!profile || !catalog) return "Caricamento…";
     if (conflict) return conflict;
-    if (!installed)
-      return managed === "ocr-only" ? "Installa l’OCR." : "Installa il modello selezionato.";
-    if (!canSend({ ...ai, consent: true })) return "Verifica provider, indirizzo, modello e chiave.";
+    if (!installed) return "Installa " + missing.map((m) => names[m] ?? m).join(", ") + ".";
+    if (needsImages && !images) return "Conferma l’invio di immagini.";
+    if (!canSend({ ...ai, consent: true }))
+      return "Verifica provider, indirizzo, modello e chiave.";
     if (needsConsent(ai) && !consent) return "Conferma l’invio del testo.";
     return "";
   }
@@ -155,6 +232,20 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   return (
     <>
       <PanelSection title={game.name}>
+        {!session.active && profile && needsImages && (
+          <PanelSectionRow>
+            <ToggleField
+              label="Autorizzo l’invio di immagini"
+              description={
+                "Solo la fascia di gioco selezionata, per questa sessione, a " +
+                recipient(picture) +
+                ". Possibili costi."
+              }
+              checked={images}
+              onChange={setImages}
+            />
+          </PanelSectionRow>
+        )}
         {!session.active && profile && needsConsent(ai) && (
           <PanelSectionRow>
             <ToggleField
@@ -197,6 +288,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
           </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
+      {session.active && session.regions && <VisualTools key={session.layout} session={session} />}
       {!session.active && catalog && (
         <>
           {error && game.id ? (
@@ -253,18 +345,36 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               />
               <Provider
                 analysis
-                value={analysis}
+                allowJoint={allowJoint}
+                value={ai.analysis}
                 catalog={catalog}
                 local={config.model}
                 change={(v) => updateRole("analysis", v)}
               />
+              <Options
+                ai={ai}
+                anonymous={config.glossary === 0}
+                change={(patch) => {
+                  revoke();
+                  change({ options: { ...opts, ...patch } });
+                }}
+              />
+              {display !== "classic" && (
+                <Provider
+                  graphics
+                  value={graphics}
+                  local={config.model}
+                  catalog={catalog}
+                  change={(v) => updateRole("graphics", v)}
+                />
+              )}
             </>
           )}
           <PanelSection title="Installazione sul Deck">
             <Models
               catalog={catalog}
               allowOcr={!profile}
-              model={catalog.busy || (profile ? managed : downloadModel)}
+              model={profile ? managed : downloadModel}
               change={
                 !profile || translation.provider === "local"
                   ? (model) => {
@@ -276,6 +386,37 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               }
               refresh={refresh}
             />
+            {profile &&
+              Array.from(required)
+                .filter((m) => m !== managed)
+                .map((model) => (
+                  <Models
+                    key={model}
+                    catalog={catalog}
+                    model={model}
+                    refresh={refresh}
+                    allowOcr={false}
+                  />
+                ))}
+            {game.id && profile && (
+              <PanelSectionRow>
+                <DropdownItem
+                  label="Profilo glossario"
+                  selectedOption={config.glossary ?? game.id}
+                  rgOptions={[
+                    { data: game.id, label: "Automatico · " + game.name },
+                    { data: 0, label: "Senza profilo" },
+                    ...(catalog.profiles ?? [])
+                      .filter((n) => n !== game.id)
+                      .map((data) => ({ data, label: "Steam · " + data })),
+                  ]}
+                  onChange={(v) => {
+                    revoke();
+                    change({ glossary: v.data });
+                  }}
+                />
+              </PanelSectionRow>
+            )}
           </PanelSection>
           {profile && (
             <SubtitleSettings
@@ -286,10 +427,17 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               }}
             />
           )}
-          {game.id && profile ? (
+          {game.id && profile && config.glossary !== 0 ? (
             <Glossary
               key={game.id + "-" + config.target}
-              id={game.id}
+              id={config.glossary ?? game.id}
+              gameId={game.id}
+              picks={
+                controller.picks?.game === (config.glossary ?? game.id) &&
+                controller.picks?.target === config.target
+                  ? controller.picks.terms
+                  : undefined
+              }
               target={config.target}
               initial={profile.rules}
               onSave={revoke}

@@ -1,9 +1,20 @@
 import type { AI } from "./ai";
 import type { Band, Position } from "./display";
 
-export type Status = { active: boolean; message: string; text: string };
+export type Status = {
+  replace?: Band;
+  active: boolean;
+  message: string;
+  text: string;
+  layout?: string;
+  regions?: Record<string, unknown>[];
+  style?: Record<string, unknown>;
+  suggestions?: Record<string, string>;
+};
 export type Settings = {
   ai?: AI;
+  glossary?: number;
+  options?: Partial<AI>;
   source: string;
   target: string;
   model: string;
@@ -44,7 +55,7 @@ export function report(operation: string, error: unknown) {
 export class Controller {
   private backend: Backend;
   private listeners = new Set<() => void>();
-  private state = idle;
+  private state: Status = idle;
   private revision = 0;
   private pending: "start" | "heartbeat" | null = null;
   private hidden = true;
@@ -59,6 +70,8 @@ export class Controller {
   };
 
   connections?: Omit<AI, "consent">;
+  gameKey?: number;
+  picks?: { game: number; target: string; terms: Record<string, string> };
   readonly drafts = new Map<number, Settings>();
 
   constructor(backend: Backend) {
@@ -96,6 +109,7 @@ export class Controller {
     if (this.state.active || !offline) return;
     this.settings = { ...config, ai: undefined };
     this.app = id;
+    this.picks = undefined;
     this.hidden = true;
     const token = ++this.revision;
     this.pending = "start";
@@ -126,6 +140,12 @@ export class Controller {
     const token = this.revision;
     try {
       const next = await timed(this.backend.heartbeat(id, hidden));
+      if (token === this.revision && next.suggestions && this.settings.glossary !== 0)
+        this.picks = {
+          game: this.settings.glossary ?? id!,
+          target: this.settings.target,
+          terms: next.suggestions,
+        };
       if (token === this.revision)
         this.publish({
           ...next,

@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 type Artifact = { name: string; url: string; size: number };
 export type Catalog = {
+  profiles?: number[];
+  vision?: Artifact & { installed: boolean; needed: number };
   sources: Record<string, string>;
   targets: Record<string, string>;
   models: Record<string, Artifact & { installed: boolean; needed: number }>;
@@ -16,7 +18,9 @@ export type Catalog = {
 };
 
 export const names: Record<string, string> = {
+  "ocr-only": "OCR inglese",
   "hy-mt3": "Hy-MT3 1.8B",
+  "gemma-vision": "Gemma 4 E2B + visione",
   qwen3: "Qwen3 0.6B",
   "gemma4-e2b": "Gemma 4 E2B · sperimentale",
 };
@@ -65,7 +69,8 @@ export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
   const [pending, setPending] = useState<"sending" | "refresh" | null>(null);
   const [error, setError] = useState("");
   const ocrOnly = model === "ocr-only";
-  const item = ocrOnly ? catalog.ocr : catalog.models[model];
+  const item =
+    model === "gemma-vision" ? catalog.vision : ocrOnly ? catalog.ocr : catalog.models[model];
   const busy = catalog.busy;
   useEffect(() => {
     setPending((state) => (state === "refresh" ? null : state));
@@ -119,8 +124,14 @@ export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
               </>
             ) : (
               <>
+                <strong>{names[model] ?? model}</strong>
+                <br />
                 {item.installed ? "Installato" : "Pesi"} · {size(item.size)} · Hugging Face /{" "}
-                {new URL(catalog.models[model].url).pathname.split("/")[1]}
+                {
+                  new URL(
+                    model === "gemma-vision" ? catalog.vision!.url : catalog.models[model].url,
+                  ).pathname.split("/")[1]
+                }
                 <br />
                 Motore e OCR · GitHub /{" "}
                 {catalog.common.map((a) => new URL(a.url).pathname.split("/")[1]).join(", ")} ·{" "}
@@ -140,7 +151,7 @@ export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
           description={
             error ||
             catalog.message ||
-            (item?.needed > catalog.free
+            (item && item.needed > catalog.free
               ? "Spazio insufficiente"
               : "Scarica solo i file mancanti o danneggiati.")
           }

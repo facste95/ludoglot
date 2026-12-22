@@ -1,7 +1,26 @@
-export type Choice = { provider: string; model: string; token: string; base: string };
-export type AI = { translation: Choice; analysis: Choice; consent: boolean };
+export type Choice = {
+  provider: string;
+  model: string;
+  effort?: string;
+  token: string;
+  base: string;
+};
+export type AI = {
+  translation: Choice;
+  analysis: Choice;
+  graphics?: Choice;
+  imageConsent?: boolean;
+  story?: string[];
+  visual?: string[];
+  display?: string;
+  timing?: Record<string, number[]>;
+  consent: boolean;
+};
 export const providers: Record<string, string> = {
   local: "Sul Deck",
+  joint: "Unisci alla traduzione",
+  codex: "Codex CLI · OpenAI",
+  "claude-code": "Claude Code CLI · Anthropic",
   gemini: "Google Gemini",
   claude: "Anthropic Claude",
   openai: "OpenAI",
@@ -14,15 +33,18 @@ export function choice(provider: string, model = ""): Choice {
 export function localModel(ai: AI) {
   const local = ai.translation.provider === "local" ? ai.translation.model : "";
   if (ai.analysis.provider !== "local") return local || "ocr-only";
-  if (ai.analysis.model === "hy-mt3" || (local && local !== ai.analysis.model))
+  if (ai.analysis.model === "hy-mt3" || (!ai.graphics && local && local !== ai.analysis.model))
     throw Error("Per due ruoli locali scegli lo stesso Qwen3 o Gemma.");
-  return ai.analysis.model;
+  return local || ai.analysis.model;
 }
 
 export function needsConsent(ai: AI) {
-  return ai.translation.provider !== "local" || !["local", "off"].includes(ai.analysis.provider);
+  return (
+    ai.translation.provider !== "local" || !["local", "off", "joint"].includes(ai.analysis.provider)
+  );
 }
 export function connectionOk(c: Choice) {
+  if (["codex", "claude-code"].includes(c.provider)) return !c.token && !c.base;
   if (c.provider !== "compatible")
     return ["gemini", "claude", "openai"].includes(c.provider) && !!c.token.trim() && !c.base;
   try {
@@ -68,7 +90,15 @@ export function canSend(ai: AI) {
   }
   return (
     valid(ai.translation) &&
-    (ai.analysis.provider === "off" || valid(ai.analysis)) &&
+    (ai.analysis.provider === "joint"
+      ? ai.translation.provider !== "local" || ai.translation.model !== "hy-mt3"
+      : ai.analysis.provider === "off" || valid(ai.analysis)) &&
+    (!ai.graphics ||
+      ai.graphics.provider === "off" ||
+      (valid(ai.graphics) &&
+        (ai.graphics.provider === "local"
+          ? ai.graphics.model === "gemma4-e2b"
+          : ai.imageConsent === true))) &&
     (!needsConsent(ai) || ai.consent === true)
   );
 }

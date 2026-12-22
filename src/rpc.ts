@@ -8,7 +8,9 @@ const MODEL_LIST_TIMEOUT_MS = 20000;
 type Methods = {
   list_models: [[Choice], string[]];
   catalog: [[], Catalog];
-  profile: [[number, string], { settings: Settings; rules: Rules }];
+  analyze: [[], boolean];
+  correct: [[string, Record<string, unknown>[]], boolean];
+  profile: [[number, string, number?], { settings: Settings; rules: Rules }];
   install: [[string], boolean];
   cancel_install: [[], boolean];
   save_rules: [[number, string, Rules], boolean];

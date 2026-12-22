@@ -170,6 +170,21 @@ test("a delayed profile cannot inherit a different game's language or settings",
     }
     await render();
     assert.equal(field("Chiave API").value, "synthetic");
+    assert.ok(!JSON.stringify([...plugin.content.props.controller.drafts]).includes("synthetic"));
+    const switchGame = async (appid) => {
+      DFL.Router.MainRunningApp = { appid, display_name: String(appid) };
+      for (const tick of ticks) tick();
+      await render();
+    };
+    await switchGame(456);
+    assert.equal(field("Provider").selectedOption, "local");
+    field("Provider").onChange({ data: "codex" });
+    await render();
+    await switchGame(123);
+    assert.equal(field("Provider").selectedOption, "gemini");
+    assert.equal(field("Chiave API").value, "");
+    await switchGame(456);
+    assert.equal(field("Provider").selectedOption, "codex");
     assert.equal(field(consent).checked, false);
   } finally {
     for (const list of Object.values(contexts)) for (const hook of list) hook?.cleanup?.();
