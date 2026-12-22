@@ -219,6 +219,11 @@ class Styles:
             async with asyncio.timeout(self._timeout):
                 reply = await generate(self._prompt(), image)
             regions = self._parsed(reply)
+        except asyncio.CancelledError:
+            if generation == self._generation and self.layout == layout:
+                self._settled = False
+                self._manual = True
+            raise
         except Exception:  # noqa: BLE001 - its message could carry game text into a log
             regions = None
         if generation != self._generation:

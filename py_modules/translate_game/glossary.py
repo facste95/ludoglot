@@ -113,10 +113,20 @@ async def render(
             return result
 
         if single:
-            # Keep the translated sentence if a joint model ignored the glossary.
-            # Display missing terms as explicit corrections, never mistranslate the free parts.
+            # Joint mode cannot issue a repair request. Correct casing and obvious
+            # name substitutions. For ambiguous alignment, show only the locked terms.
+            for word in required:
+                result = re.sub(
+                    _pattern(word), lambda _, word=word: word, result, flags=re.IGNORECASE
+                )
             missing = required - Counter(span.phrase for span in _find(result, required))
-            return result + " · " + ", ".join(missing)
+            if not missing:
+                return result
+            names = list(re.finditer(r"(?<!^)(?<!\w)[A-ZÀ-Þ]\w*", result))
+            if len(names) == 1 and sum(missing.values()) == 1 and len(terms) == 1:
+                name = names[0]
+                return result[: name.start()] + next(iter(missing)) + result[name.end() :]
+            return " · ".join(rules[t.phrase] for t in terms)
     # The model is not needed, or it changed a term: join the fixed terms and the free parts.
     parts = [await _translate_free(free[0], translate)]
     for term, following in zip(terms, free[1:], strict=True):
