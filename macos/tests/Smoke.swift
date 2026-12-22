@@ -11,7 +11,8 @@ import SwiftUI
     print(
       "model count", state.models.count, "destinations", state.languages.count, "permission",
       state.permission, "windows", state.windows.count)
-    precondition(state.models.count == 3 && state.languages.count == 10)
+    precondition(
+      state.models.filter { $0.id != "gemma-vision" }.count == 3 && state.languages.count == 10)
     state.translation.provider = "gemini"
     state.translation.token = "fake"
     state.consent = true
@@ -19,6 +20,25 @@ import SwiftUI
     precondition(state.translation.token.isEmpty && !state.consent)
     state.translation.provider = "local"
     precondition(state.managed == "hy-mt3")
+    state.translation.provider = "codex"
+    state.translation.model = "gpt-6.3-astra"
+    state.translation.effort = "medium"
+    precondition(state.needsConsent && state.translation.valid)
+    state.analysis.provider = "joint"
+    precondition(state.analysis.valid && !state.analysis.remote)
+    state.extras.display = "adaptive"
+    state.graphics.provider = "claude-code"
+    state.graphics.model = "sonnet"
+    state.imageConsent = true
+    state.graphics.model = "opus"
+    precondition(!state.imageConsent && state.graphics.valid)
+    state.graphics.provider = "local"
+    precondition(state.graphics.model == "gemma4-e2b" && state.required.contains("gemma-vision"))
+    state.graphics.provider = "off"
+    state.analysis.provider = "off"
+    state.translation.provider = "local"
+    let pages = TextPages.split(String(repeating: "A short line ", count: 120))
+    precondition(pages.count > 2 && pages.allSatisfy { $0.count <= 400 })
     let rect = NSRect(x: 120, y: 180, width: 840, height: 660)
     let window = NSWindow(
       contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered,
@@ -86,6 +106,14 @@ import SwiftUI
           && (line.hasPrefix("Open")
             ? translated.lowercased().contains("cancell") : translated.contains("14"))
       )
+      let info = WindowOCR.scan(mock, band: "bottom", picture: true, timeout: 10)
+      precondition(info?.png?.hasPrefix("iVBOR") == true && info?.box.count == 4)
+      state.overlay.show(
+        translated, on: rect, position: "top",
+        style: [
+          "box": [0.05, 0.65, 0.9, 0.3], "confidence": 0.95, "font": "serif", "color": "#ffffff",
+          "background": "#141416",
+        ], band: "whole", mode: "replace")
       state.overlay.show(translated, on: rect, position: "top")
       try await Task.sleep(nanoseconds: 200_000_000)
       state.overlay.hide()

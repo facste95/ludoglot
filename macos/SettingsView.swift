@@ -2,6 +2,7 @@ import SwiftUI
 
 private let startDelay = 5
 private let providerNames = [
+    "joint":"Unisci alla traduzione","codex":"Codex CLI","claude-code":"Claude Code CLI",
     "local": "Su questo Mac",
     "gemini": "Google Gemini",
     "claude": "Anthropic Claude",
@@ -40,13 +41,15 @@ struct SettingsView: View {
         switch pane {
         case .game: GamePane(state: state)
         case .models: ModelsPane(state: state)
+        case .story: AdvancedPane(state:state,graphics:false)
+        case .graphics: AdvancedPane(state:state,graphics:true)
         case .glossary: GlossaryPane(state: state)
         }
     }
 }
 
 private enum Pane: CaseIterable, Identifiable {
-    case game, models, glossary
+    case game, models, story, graphics, glossary
 
     var id: Self { self }
 
@@ -54,6 +57,8 @@ private enum Pane: CaseIterable, Identifiable {
         switch self {
         case .game: "Finestra"
         case .models: "Modelli"
+        case .story:"Analisi e tempi"
+        case .graphics:"Grafica"
         case .glossary: "Glossario"
         }
     }
@@ -62,6 +67,8 @@ private enum Pane: CaseIterable, Identifiable {
         switch self {
         case .game: "gamecontroller"
         case .models: "cpu"
+        case .story:"slider.horizontal.3"
+        case .graphics:"text.viewfinder"
         case .glossary: "character.book.closed"
         }
     }
@@ -84,6 +91,9 @@ private struct SessionBar: View {
                 Toggle("Autorizzo la lettura della finestra scelta. Per i giochi, confermo la partita offline.", isOn: $state.offline)
                     .disabled(state.selected == 0)
                 if state.needsConsent { consent }
+                if state.needsImages {
+                  Toggle("Autorizzo per questa sessione l’invio di immagini dell’area selezionata a "+destination(state.graphics)+". Possono esserci costi.",isOn:$state.imageConsent)
+                }
             }
             HStack(spacing: 12) {
                 Image(systemName: symbol)
@@ -280,16 +290,16 @@ private struct ModelsPane: View {
                 Section("Traduzione") {
                     RoleFields(
                         choice: $state.translation,
-                        providers: ["local", "gemini", "claude", "openai", "compatible"],
-                        local: state.models,
+                        providers: ["local", "gemini", "claude", "openai", "compatible","codex","claude-code"],
+                        local: state.models.filter{$0.id != "gemma-vision"},
                         busy: state.busy
                     ) { state.loadModels(analysis: false) }
                 }
                 Section {
                     RoleFields(
                         choice: $state.analysis,
-                        providers: ["off", "local", "gemini", "claude", "openai", "compatible"],
-                        local: state.models.filter { $0.id != "hy-mt3" },
+                        providers: ["off", "local", "gemini", "claude", "openai", "compatible","codex","claude-code"] + (state.canJoin ? ["joint"]:[]),
+                        local: state.models.filter { $0.id != "hy-mt3" && $0.id != "gemma-vision" },
                         busy: state.busy
                     ) { state.loadModels(analysis: true) }
                 } header: {
@@ -308,7 +318,7 @@ private struct ModelsPane: View {
 
     private var analysisNote: String {
         if state.translation.provider == "local", state.analysis.provider == "local" {
-            return "Se entrambi i ruoli sono su questo Mac, scegli lo stesso modello."
+            return "Modelli locali diversi richiedono più memoria."
         }
         return "Facoltativa. Riassume la scena per aiutare le traduzioni successive."
     }
@@ -325,11 +335,11 @@ private struct ModelsPane: View {
                     Button("Annulla download", role: .cancel) { state.cancelInstall() }
                 }
             }
-        } else if let model = state.models.first(where: { $0.id == state.managed }) {
+        } else { ForEach(state.models.filter { state.required.contains($0.id) }) { model in
             Section("Installazione su questo Mac") {
                 LabeledContent {
                     Button(model.installed ? "Verifica e ripara" : "Scarica e installa") {
-                        state.install()
+                        state.install(model.id)
                     }
                 } label: {
                     Label(
@@ -342,13 +352,14 @@ private struct ModelsPane: View {
         }
     }
 
+    }
     private func size(_ model: MacModel) -> String {
         Int64(model.size).formatted(.byteCount(style: .file).locale(Locale(identifier: "it")))
     }
 }
 
 @MainActor
-private struct RoleFields: View {
+struct RoleFields: View {
     @Binding var choice: MacChoice
     let providers: [String]
     let local: [MacModel]
@@ -360,8 +371,16 @@ private struct RoleFields: View {
             ForEach(providers, id: \.self) { Text(providerNames[$0] ?? $0).tag($0) }
         }
         switch choice.provider {
-        case "off":
+        case "off","joint":
             EmptyView()
+        case "codex","claude-code":
+            Text("Richiede la CLI installata e l’accesso. Può usare la rete e la quota del tuo account.").font(.callout)
+            ModelPicker(selection:$choice.model,options:choice.models.map{($0,$0)})
+            TextField("ID modello",text:$choice.model)
+            Picker("Ragionamento",selection:$choice.effort){
+              Text("Predefinito").tag("")
+              ForEach(["low","medium","high","xhigh"],id:\.self){Text($0).tag($0)}
+            }
         case "local":
             ModelPicker(
                 selection: $choice.model,
@@ -434,6 +453,18 @@ private struct GlossaryPane: View {
             ScrollViewReader { scroll in
                 VStack(spacing: 0) {
                     header(scroll)
+                    if !state.active && !state.suggestions.isEmpty {
+                      Menu("Aggiungi dai suggerimenti") {
+                        ForEach(state.suggestions.keys.sorted(),id:\.self){k in
+                          Button(k+" → "+(state.suggestions[k] ?? "")){
+                            if !state.terms.contains(where:{$0.source.lowercased()==k.lowercased()}){
+                              state.terms.append(Term(source:k,target:state.suggestions[k] ?? ""))
+                            }
+                            state.suggestions.removeValue(forKey:k)
+                          }
+                        }
+                      }.padding(.horizontal)
+                    }
                     Divider()
                     if state.terms.isEmpty { empty } else { rows }
                 }
