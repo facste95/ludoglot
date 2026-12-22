@@ -37,6 +37,14 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
             self.assertEqual(calls, [b"test"])
             self.assertEqual(scene.info()["style"]["color"], "#ffddcc")
+            self.assertEqual(scene.info()["style"]["kind"], "dialogue")
+            scene.frame("bottom", [0.1, 0.2, 0.24, 0.5], lambda: self.fail("duplicate frame"))
+            self.assertFalse(scene.info()["picture"])
+            scene.styles.request()
+            scene.frame("top", [], lambda: b"test")
+            for _ in range(5):
+                await asyncio.sleep(0)
+            self.assertEqual(len(calls), 2)
             scene.styles.replace([])
             self.assertNotIn("style", scene.info())
 
