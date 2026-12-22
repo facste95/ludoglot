@@ -278,7 +278,9 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
     async def test_glossary_prevails_in_the_joint_reply_without_another_request(self) -> None:
         self.claude.answer = json.dumps({"translation": "La Corporazione dorme."})
         roles = await self.started(ai(CLAUDE, JOINT), {"Guild": "Gilda"})
-        self.assertIn("Gilda", await roles.translate(GUILD))
+        answer = await roles.translate(GUILD)
+        self.assertIn("Gilda", answer)
+        self.assertIn("dorme", answer)
         await settle()
         self.assertEqual(len(self.claude.requests), 1)
 
@@ -316,7 +318,7 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         self.claude.answer = json.dumps({"translation": TRANSLATED, "suggestions": found})
         config = ai(CLAUDE, JOINT, story=["suggest", "autoAdd"])
         roles = await self.started(config, {"Guild": "Gilda"})
-        await roles.translate(KEYS)
+        await roles.translate("Go to the Vale.")
         await settle()
         self.assertEqual(roles.rules, {"Guild": "Gilda", "Vale": "Valle"})
         await roles.translate("The Vale is quiet.")
@@ -394,3 +396,9 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((suggested(roles), roles.rules), ({}, {}))
         await roles.translate(DOOR)
         self.assertNotIn(SUMMARY, self.claude.requests[-1])
+
+    async def test_wrapped_json_and_untrusted_terms(self) -> None:
+        self.claude.answer = 'Ecco: {"translation":"Entra.","suggestions":{"Dragon":"Drago","the":"il","Party":"Gruppo"}}'
+        roles = await self.started(ai(CLAUDE, JOINT, story=["suggest", "autoAdd"]), {"Art": "Arte"})
+        await roles.translate("Enter the Party.")
+        self.assertEqual(roles.rules, {"Art": "Arte", "Party": "Gruppo"})
