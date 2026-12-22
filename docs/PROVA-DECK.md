@@ -18,7 +18,7 @@ Questa guida serve per installare e verificare localmente lo ZIP di prova (`out/
 
 ## 2. Installazione locale da ZIP
 
-1. Genera lo ZIP (`npm ci && npm run check` su un computer di sviluppo) e copia `out/TranslateGame.zip` sullo Steam Deck (ad esempio in `Downloads`).
+1. Copia `TranslateGame.zip` dalla cartella di consegna allo Steam Deck, per esempio in `Downloads`. Se parti dal sorgente, `npm ci && npm run check` genera lo stesso pacchetto in `out/`.
 2. Passa in **Gaming Mode** e premi il pulsante **Quick Access (`...`)**.
 3. Apri **Decky** → icona **Impostazioni** (ingranaggio) → attiva la modalità **Sviluppatore** (Developer).
 4. Nella scheda **Sviluppatore**, scegli **Installa plugin da ZIP** (*Install Plugin from ZIP*) e seleziona `TranslateGame.zip`.
@@ -47,7 +47,7 @@ Lo ZIP non contiene binari né modelli. Nella sezione **Installazione sul Deck**
 
 ## 4. Uso con controller e impostazioni
 
-Tutti i comandi del pannello sono usabili con il controller dal menu Quick Access (`...`). Le impostazioni sono modificabili solo a sessione ferma.
+Il pannello è progettato per il controller nel menu Quick Access (`...`). La prova fisica è ancora da eseguire. Le impostazioni sono modificabili solo a sessione ferma.
 
 ### Avvio base (locale e offline)
 
@@ -94,7 +94,7 @@ Puoi configurare ogni ruolo separatamente:
 |---|---|
 | `Overlay Steam non disponibile` / `Menu Steam non rilevabile` / `Primo piano non rilevabile` / `Sospensione non rilevabile` | Interfaccia interna di Steam cambiata o non accessibile. La sessione non può partire in sicurezza: registra versione SteamOS e Decky nella scheda di collaudo. |
 | `Lettura interrotta. Verifica Gamescope, GStreamer e OCR.` | Manca `pw-dump`, il nodo PipeWire `gamescope`, un plugin GStreamer richiesto oppure `tesseract.x86_64` non si avvia. Verifica gli strumenti di sistema indicati nella checklist. |
-| `Troppo testo nella fascia selezionata` | La fascia supera 512 caratteri. Scegli una fascia più stretta o aspetta schermate con meno testo. |
+| `Troppo testo nella fascia selezionata` | La fascia supera 512 caratteri. Scegli un’altra fascia o aspetta schermate con meno testo. |
 | `File non valido. Riprova il download.` / `Spazio su disco insufficiente` | Download corrotto/incompleto o spazio libero inferiore a file + 128 MiB. Libera spazio e riprova il download. |
 | `Analisi sospesa. Verifica il modello e riavvia la sessione.` | Il modello di analisi narrativa ha restituito un errore o è scaduto il timeout. La traduzione continua senza analisi finché non riavvii. |
 | `Connessione a Decky interrotta` | Il pannello/overlay non ha inviato heartbeat entro 2 s. Riapri il gioco e riavvia manualmente. |
@@ -123,11 +123,11 @@ Esegui i passi in ordine su una sessione di gioco offline **senza progressi non 
 
 ### A. Controlli preliminari di sistema (Desktop Mode / terminale utente, senza root)
 - [ ] `which pw-dump gst-launch-1.0 setpriv` presenti.
-- [ ] `gst-inspect-1.0 pipewiresrc videorate videoscale videoconvert videocrop fdsink` tutti presenti; versione GStreamer annotata.
+- [ ] `for element in pipewiresrc videorate videoscale videoconvert videocrop fdsink; do gst-inspect-1.0 "$element" >/dev/null || echo "$element assente"; done` tutti presenti; versione GStreamer annotata.
 - [ ] Con un gioco aperto in Gaming Mode, `pw-dump` mostra un solo nodo `Video/Source` con `node.name == "gamescope"` e `object.serial` positivo.
 - [ ] Verifica compatibilità di `llama-server` (`libgomp`, `libssl`, `glibc`) al primo avvio locale.
 
-### B. Fumo iniziale e funzionamento offline (AC1–AC9, AC10–AC11)
+### B. Prima prova e funzionamento offline (AC1–AC9, AC10–AC11)
 - [ ] Installazione ZIP da Decky Developer riuscita; plugin visibile in QAM.
 - [ ] Download da zero di `Hy-MT3 1.8B`: verifica annullamento, rete interrotta e riprova senza corrompere installazioni valide.
 - [ ] **Offline reale:** disattiva Wi-Fi, apri un gioco offline, scegli `Italiano`, fascia non sovrapposta, `Avvia`, chiudi QAM.

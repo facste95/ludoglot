@@ -6,6 +6,12 @@ App nativa locale di prova per **Mac Apple Silicon (`arm64`) con macOS 14 o succ
 
 ---
 
+## Prova con la versione pronta
+
+Se hai già **TranslateGame.app**, puoi saltare la compilazione. Scegli una finestra in **Finestra**, imposta **In basso** per i sottotitoli o **Intera finestra** per una pagina e controlla che la traduzione usi Hy-MT3 in italiano. Verifica i permessi indicati sotto, conferma la lettura, premi **Avvia** e riporta il gioco o la pagina in primo piano. Prova con due frasi successive. Premi **⌃⌥T** per fermare la sessione.
+
+Questa versione usa una funzione CoreGraphics deprecata da Apple. L'acquisizione può fallire su versioni future di macOS o con finestre protette. Se la prima lettura è lenta, attendi il caricamento di Vision e del modello.
+
 ## 1. Compilazione locale e test automatico
 
 ### Prerequisiti
@@ -38,7 +44,7 @@ bash macos/test.sh
 
 TranslateGame non aggira alcuna protezione di macOS e non apre porte di rete in ascolto.
 
-1. Apri `out/TranslateGame.app`.
+1. Apri `TranslateGame.app` dalla consegna o dalla cartella `out` se l'hai compilata.
 2. Se il permesso di registrazione schermo non è concesso, nella scheda **Finestra** compare **Richiedi permesso**.
 3. Clicca **Richiedi permesso**: macOS apre **Impostazioni di Sistema → Privacy e sicurezza → Registrazione schermo e audio di sistema**.
 4. Abilita **TranslateGame** e **riapri l'app** affinché macOS applichi il permesso.
@@ -85,7 +91,7 @@ Garanzie di isolamento:
 - **Modalità:** `Sottotitoli` (predefinita), `Overlay adattivo`, `Sostituzione visiva`.
   - La sostituzione visiva è prudente (richiede confidenza `>= 0,9` e spazio sufficiente nella regione); in caso contrario ripiega automaticamente su overlay adattivo o sottotitoli.
 - **Modello visivo e Stili:** configurabili solo fuori dalla modalità `Sottotitoli`. Consenso immagini separato se il modello visivo è esterno o CLI. Nessuna immagine viene salvata nel profilo.
-- A sessione attiva: pulsante **Analizza schermata adesso** (eseguito appena torni alla finestra scelta) ed editor **Correggi stili** per modificare una regione JSON (`Applica correzione`) o azzerare il layout (`Ripristina layout`).
+- A sessione attiva: pulsante **Analizza schermata adesso** (eseguito appena torni alla finestra scelta) ed editor **Correggi stili** per modificare carattere, allineamento, dimensione, colori e coordinate della regione (`Applica correzione`) o azzerare il layout (`Ripristina layout`).
 
 ### Scheda Glossario
 - Disponibile quando è selezionato un profilo (automatico o manuale).
