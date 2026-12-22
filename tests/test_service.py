@@ -554,3 +554,45 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             await plugin.stop()
         self.assertNotIn("ai", (await plugin.profile(GAME, ""))["settings"])
         self.assertNotIn("fake-key", (self.settings / f"{GAME}.json").read_text())
+
+    async def test_return_from_menu_keeps_previous_translation(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        await self.beat(plugin, hidden=True)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        self.assertEqual(self.deck.translated, [FIRST])
+
+    async def test_no_analysis_after_stop_while_ocr_cleans_up(self) -> None:
+        plugin = await self.plugin()
+        remote = dict(provider="gemini", model="translator", token="synthetic", base="")
+        ai = dict(translation=remote, analysis={**remote, "model": "analysis"}, consent=True)
+        sent: list[str] = []
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def generate(model: str, prompt: str) -> str:
+            sent.append(model)
+            started.set()
+            await stopped.wait()
+            return "Tradotto"
+
+        async def recognize(executable: Path, data: Path, frame: bytes) -> str:
+            if started.is_set():
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    stopped.set()
+                    await asyncio.sleep(0.02)
+            return frame.decode()
+
+        with (
+            mock.patch("translate_game.providers.Remote.generate", side_effect=generate),
+            mock.patch("translate_game.supervisor.recognize", recognize),
+        ):
+            await plugin.start(GAME, True, {**CONFIG, "ai": ai})
+            await self.beat_until(plugin, lambda _: started.is_set())
+            await self.beat(plugin)
+            await plugin.stop()
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(sent, ["translator"])

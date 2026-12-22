@@ -261,3 +261,23 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(roles.close(), TIMEOUT)
         self.assertEqual(self.gemini.running, 0)
         self.assertTrue(self.runtimes[0].closed)
+
+    async def test_late_reply_cannot_schedule_analysis_after_pause(self) -> None:
+        roles = await self.started(ai(CLAUDE, GEMINI))
+        self.claude.release.clear()
+        work = asyncio.create_task(roles.translate(KEYS))
+        await asyncio.sleep(0)
+        roles.pause()
+        self.claude.release.set()
+        await work
+        await asyncio.sleep(0)
+        self.assertEqual(self.gemini.requests, [])
+
+    async def test_limit_summary_before_sharing_with_translator(self) -> None:
+        self.gemini.answer = "x" * 410
+        roles = await self.started(ai(CLAUDE, GEMINI))
+        await roles.translate(KEYS)
+        await asyncio.sleep(0)
+        await roles.translate(DOOR)
+        self.assertIn("x" * 400, self.claude.requests[-1])
+        self.assertNotIn("x" * 401, self.claude.requests[-1])
