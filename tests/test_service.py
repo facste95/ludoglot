@@ -456,3 +456,31 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         for text in (FIRST, SECOND):
             self.assertNotIn(text, output.getvalue())
             self.assertNotIn(text, "".join(stored))
+
+    async def test_close_then_reopen_menu_in_same_turn_keeps_capture_paused(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        await self.beat(plugin, hidden=True)
+        previous = self.deck.reads
+        await asyncio.gather(plugin.heartbeat(GAME, False), plugin.heartbeat(GAME, True))
+        await self.beat(plugin, hidden=True)
+        self.assertEqual(self.deck.reads, previous)
+        self.assertTrue(self.deck.captures[0].paused)
+
+    async def test_long_reading_does_not_prevent_later_subtitles(self) -> None:
+        plugin = await self.plugin()
+        self.deck.screen = "A" * 513
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat(plugin)
+        self.assertEqual(self.deck.translated, [])
+        self.deck.screen = FIRST
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+
+    async def test_invalid_preferences_fall_back_without_resetting_glossary(self) -> None:
+        plugin = await self.plugin()
+        await plugin.save_rules(GAME, "it", {"Sword": "Spada"})
+        (self.settings / f"{GAME}.json").write_text("")
+        self.assertEqual(
+            await plugin.profile(GAME, ""), {"settings": DEFAULTS, "rules": {"Sword": "Spada"}}
+        )
