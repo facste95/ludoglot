@@ -5,8 +5,10 @@ import json
 import re
 import socket
 import ssl
+from base64 import b64encode
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from functools import partial
 from http import HTTPStatus
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
@@ -30,7 +32,10 @@ COMPLETE = (None, "STOP", "end_turn", "stop")
 
 CONNECT_TIMEOUT = 10
 REPLY_TIMEOUT = 60  # A server on the local network may have to load the model first.
+MAX_TIMEOUT = 180
 MAX_REPLY = 4 * 1024 * 1024
+MAX_IMAGE = 4 * 1024 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 VISIBLE_ASCII = re.compile(r"[!-~]+")
 # Every segment starts with a letter, a digit or @, which rules out dot segments.
@@ -65,7 +70,8 @@ class _Exchange:
     http.client follows no redirects and ignores proxy settings.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, timeout: float) -> None:
+        self._timeout = timeout
         self._aborted = Event()
         self._socket: socket.socket | None = None
 
@@ -100,7 +106,7 @@ class _Exchange:
             peer = connection.sock.getpeername()[0]
             if _inside(peer, FORBIDDEN) or (parts.scheme == "http" and not _inside(peer, PRIVATE)):
                 raise ValueError("Indirizzo del provider non consentito")
-            connection.sock.settimeout(REPLY_TIMEOUT)
+            connection.sock.settimeout(self._timeout)
             target = f"{parts.path}?{parts.query}" if parts.query else parts.path
             connection.request("GET" if payload is None else "POST", target, payload, headers)
             response = connection.getresponse()
@@ -118,15 +124,17 @@ class _Exchange:
             raise InterruptedError("Richiesta annullata")
 
 
-async def _request(url: str, headers: dict[str, str], body: dict[str, Any] | None) -> Any:
+async def _request(
+    url: str, headers: dict[str, str], body: dict[str, Any] | None, *, timeout: float
+) -> Any:
     payload = None
     if body is not None:
         payload = json.dumps(body).encode()
         headers = {**headers, "Content-Type": "application/json"}
-    exchange = _Exchange()
+    exchange = _Exchange(timeout)
     try:
         # Socket timeouts restart at every read. This one bounds the whole exchange.
-        async with asyncio.timeout(REPLY_TIMEOUT):
+        async with asyncio.timeout(timeout):
             reply = await asyncio.to_thread(exchange.send, url, headers, payload)
     finally:
         exchange.abort()
@@ -188,6 +196,14 @@ def _headers(provider: str, token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
+def _encoded(image: bytes) -> str:
+    if not isinstance(image, bytes) or not image.startswith(PNG_SIGNATURE):
+        raise ValueError("Immagine non valida")
+    if len(image) > MAX_IMAGE:
+        raise ValueError("Immagine troppo grande")
+    return b64encode(image).decode()
+
+
 def _answer(provider: str, reply: dict[str, Any]) -> tuple[Any, Any]:
     """Return the visible text and the reason why the generation ended."""
     if provider == "gemini":
@@ -202,15 +218,23 @@ def _answer(provider: str, reply: dict[str, Any]) -> tuple[Any, Any]:
 
 
 class Remote:
-    """Errors never carry the key, the prompt or the provider's own message."""
+    """Errors never carry the key, the prompt, the image or the provider's own message."""
 
     def __init__(
-        self, provider: str, token: str, base: str = "", *, request: Request = _request
+        self,
+        provider: str,
+        token: str,
+        base: str = "",
+        *,
+        request: Request | None = None,
+        timeout: float = REPLY_TIMEOUT,
     ) -> None:
+        if type(timeout) not in (int, float) or not 0 < timeout <= MAX_TIMEOUT:
+            raise ValueError("Tempo massimo non valido")
         self._root = _root(provider, token, base)
         self._provider = provider
         self._headers = _headers(provider, token)
-        self._request = request
+        self._request = request or partial(_request, timeout=timeout)
 
     async def models(self) -> list[str]:
         reply = await self._send("/models" + MODELS_QUERY.get(self._provider, ""))
@@ -228,12 +252,13 @@ class Remote:
             raise RuntimeError("Elenco dei modelli illeggibile") from None
         return [name for name in names if self.accepts(name)]
 
-    async def generate(self, model: str, prompt: str) -> str:
+    async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
         if not self.accepts(model):
             raise ValueError("Modello non valido")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Testo mancante")
-        reply = await self._send(*self._generation(model, prompt))
+        encoded = None if image is None else _encoded(image)
+        reply = await self._send(*self._generation(model, prompt, encoded))
         try:
             text, reason = _answer(self._provider, reply)
         except (LookupError, TypeError, AttributeError):
@@ -248,14 +273,27 @@ class Remote:
         pattern = MODEL_PATH if self._provider == COMPATIBLE else MODEL_NAME
         return isinstance(model, str) and pattern.fullmatch(model) is not None
 
-    def _generation(self, model: str, prompt: str) -> tuple[str, dict[str, Any]]:
+    def _generation(self, model: str, prompt: str, image: str | None) -> tuple[str, dict[str, Any]]:
         if self._provider == "gemini":
-            contents = [{"role": "user", "parts": [{"text": prompt}]}]
+            parts: list[dict[str, Any]] = [{"text": prompt}]
+            if image is not None:
+                parts.insert(0, {"inlineData": {"mimeType": "image/png", "data": image}})
+            contents = [{"role": "user", "parts": parts}]
             return f"/models/{quote(model, safe='')}:generateContent", {"contents": contents}
-        body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+        content = prompt if image is None else self._content(prompt, image)
+        body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": content}]}
         if self._provider == "claude":
             return "/messages", {**body, "max_tokens": CLAUDE_MAX_TOKENS}
         return "/chat/completions", body
+
+    def _content(self, prompt: str, image: str) -> list[dict[str, Any]]:
+        block: dict[str, Any]
+        if self._provider == "claude":
+            source = {"type": "base64", "media_type": "image/png", "data": image}
+            block = {"type": "image", "source": source}
+        else:
+            block = {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image}"}}
+        return [block, {"type": "text", "text": prompt}]
 
     async def _send(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
