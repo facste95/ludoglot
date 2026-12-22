@@ -1,6 +1,7 @@
 """Drive the Decky backend through its RPC methods. Only the screen and the engine are simulated."""
 
 import asyncio
+import errno
 import logging
 import os
 import tempfile
@@ -472,7 +473,8 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         plugin = await self.plugin()
         self.deck.screen = "A" * 513
         await plugin.start(GAME, True, CONFIG)
-        await self.beat(plugin)
+        await self.beat_until(plugin, lambda status: "Troppo testo" in status["message"])
+        self.assertIn("Troppo testo", (await plugin.heartbeat(GAME, True))["message"])
         self.assertEqual(self.deck.translated, [])
         self.deck.screen = FIRST
         await self.beat_until_shown(plugin, f"Italian: {FIRST}")
@@ -484,3 +486,28 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             await plugin.profile(GAME, ""), {"settings": DEFAULTS, "rules": {"Sword": "Spada"}}
         )
+
+    async def test_unavailable_service_can_be_unloaded(self) -> None:
+        plugin = Plugin()
+        self.assertFalse(await plugin.cancel_install())
+        with self.assertRaises(RuntimeError):
+            await plugin.catalog()
+        await plugin._unload()
+
+    async def test_failed_write_leaves_no_partial_file(self) -> None:
+        plugin = await self.plugin()
+        with mock.patch.object(Path, "write_text", side_effect=OSError(errno.ENOSPC, "full")):
+            result = await plugin.start(GAME, True, CONFIG)
+        self.assertFalse(result["active"])
+        self.assertIn("Spazio", result["message"])
+        self.assertFalse(list(self.settings.glob("*.part")))
+
+    async def test_restart_during_release_returns_immediately(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, CONFIG)
+        await self.beat_until_shown(plugin, f"Italian: {FIRST}")
+        await plugin.heartbeat(None, False)
+        result = await plugin.start(GAME, True, CONFIG)
+        self.assertFalse(result["active"])
+        self.assertIn("Arresto", result["message"])
+        await plugin.stop()

@@ -16,6 +16,7 @@ from translate_game.glossary import Glossary, render
 from translate_game.live import Live, recognize
 from translate_game.runtime import LocalRuntime
 from translate_game.session import Session, valid_game
+from translate_game.storage import save_private
 
 HEARTBEAT_LIMIT = 2.0
 FRAME_TIMEOUT = 8.0
@@ -60,6 +61,7 @@ class Running:
         self.enabled = asyncio.Event()
         self.cancel = Event()
         self.last = time.monotonic()
+        self.warning = ""
         self.message = "Verifica dei file…"
         self.worker = asyncio.create_task(self.run())
         self.watchdog = asyncio.create_task(self.watch())
@@ -112,8 +114,9 @@ class Running:
             if generation == self.session.generation:
                 try:
                     self.live.feed(line)
+                    self.warning = ""
                 except ValueError:
-                    self.message = "Troppo testo nella fascia selezionata"
+                    self.warning = "Troppo testo nella fascia selezionata"
 
     async def watch(self) -> None:
         while self.session.active:
@@ -244,7 +247,7 @@ class Plugin:
         active = bool(run and run.session.active)
         return {
             "active": active,
-            "message": run.message if run else "",
+            "message": (run.warning if active and run.warning else run.message) if run else "",
             "text": text if active else "",
         }
 
@@ -266,29 +269,20 @@ class Plugin:
             rules = self.glossary.read(app, values["target"])
             # No await between profile validation, glossary snapshot and starting.
             path = self.root / f"{app}.json"
-            partial = path.with_suffix(".part")
-            partial.unlink(missing_ok=True)
-            partial.touch(mode=0o600, exist_ok=False)
-            partial.write_text(json.dumps(values))
-            partial.replace(path)
+            save_private(path, json.dumps(values))
             self.running = Running(self.assets, session, values, rules)
             return self._status()
-        except (OSError, ValueError, KeyError, TypeError):
-            return {
-                "active": False,
-                "message": "Verifica gioco offline, installazione e impostazioni",
-                "text": "",
-            }
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            message = "Verifica gioco offline, installazione e impostazioni"
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                message = "Spazio su disco insufficiente"
+            return {"active": False, "message": message, "text": ""}
 
     async def heartbeat(self, app: int | None, hidden: bool) -> Status:
         run = self.running
         if run and run.session.active:
             text = await run.beat(app, hidden)
-            if self.running is run and not run.session.active:
-                await self.stop()
             return self._status(text if self.running is run else "")
-        if run and run.closing:
-            await asyncio.shield(run.closing)
         return self._status()
 
     async def stop(self) -> None:
