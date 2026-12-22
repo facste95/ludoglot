@@ -69,6 +69,7 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
 
 export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
   const visible = useQuickAccessVisible();
+  const [downloadModel, setDownloadModel] = useState(controller.settings.model);
   const [game, setGame] = useState(currentGame);
   const [offline, setOffline] = useState(false);
   const { catalog, failure, refresh } = useCatalog(visible);
@@ -170,44 +171,16 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             )}
             <Models
               catalog={catalog}
-              model={catalog.busy || (profile ? config.model : controller.downloadModel)}
+              model={catalog.busy || (profile ? config.model : downloadModel)}
               change={(model) => {
                 setOffline(false);
-                controller.downloadModel = model;
+                setDownloadModel(model);
                 if (profile) change({ model });
-                else refresh();
               }}
               refresh={refresh}
             />
           </PanelSection>
-          {profile && (
-            <PanelSection title="Sottotitoli">
-              <PanelSectionRow>
-                <DropdownItem
-                  label="Area da leggere"
-                  selectedOption={config.band}
-                  rgOptions={[options[0], { data: "middle", label: "Al centro" }, options[1]]}
-                  onChange={(choice) => change({ band: choice.data })}
-                />
-              </PanelSectionRow>
-              <PanelSectionRow>
-                <DropdownItem
-                  label="Mostra traduzione"
-                  disabled={config.band !== "middle"}
-                  selectedOption={config.position}
-                  rgOptions={options}
-                  onChange={(choice) => change({ position: choice.data })}
-                />
-              </PanelSectionRow>
-              <PanelSectionRow>
-                <ToggleField
-                  label="Attendi 5 secondi"
-                  checked={config.delay === START_DELAY}
-                  onChange={(on) => change({ delay: on ? START_DELAY : 0 })}
-                />
-              </PanelSectionRow>
-            </PanelSection>
-          )}
+          {profile && <SubtitleSettings config={config} change={change} />}
           {game.id && profile ? (
             <Glossary
               key={game.id + "-" + config.target}
@@ -219,5 +192,42 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
         </>
       )}
     </>
+  );
+}
+
+function SubtitleSettings({
+  config,
+  change,
+}: {
+  config: Settings;
+  change: (next: Partial<Settings>) => void;
+}) {
+  return (
+    <PanelSection title="Sottotitoli">
+      <PanelSectionRow>
+        <DropdownItem
+          label="Area da leggere"
+          selectedOption={config.band}
+          rgOptions={[options[0], { data: "middle", label: "Al centro" }, options[1]]}
+          onChange={(choice) => change({ band: choice.data })}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem
+          label="Mostra traduzione"
+          disabled={config.band !== "middle"}
+          selectedOption={config.position}
+          rgOptions={options}
+          onChange={(choice) => change({ position: choice.data })}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField
+          label="Attendi 5 secondi"
+          checked={config.delay === START_DELAY}
+          onChange={(on) => change({ delay: on ? START_DELAY : 0 })}
+        />
+      </PanelSectionRow>
+    </PanelSection>
   );
 }
