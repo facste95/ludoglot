@@ -58,6 +58,9 @@ class Running:
             else Capture(self.band)
         )
         self.live = scene.live
+        self.replace_until = 0.0
+        self.cleared_at = 0.0
+        self.last_replaced = ""
         self.ready = False
         self.enabled = asyncio.Event()
         self.cancel = Event()
@@ -98,17 +101,17 @@ class Running:
             try:
                 async with asyncio.timeout(FRAME_TIMEOUT):
                     frame = await self.capture.read()
-                if generation != self.session.generation:
+                if generation != self.session.generation or self.replace_until:
                     continue
                 if timing:
                     line = await recognize(paths.ocr, paths.data, frame, timeout=timing[1])
                 else:
                     line = await recognize(paths.ocr, paths.data, frame)
             except RuntimeError:
-                if generation != self.session.generation:
+                if generation != self.session.generation or self.replace_until:
                     continue
                 raise
-            if generation == self.session.generation:
+            if generation == self.session.generation and not self.replace_until:
                 try:
                     box = (
                         geometry(frame[len(HEADER) :])
@@ -136,15 +139,38 @@ class Running:
             return ""
         self.last = now
         if self.session.update(app, hidden, self.ready, now):
-            self.enabled.set()
             self.message = "Traduzione attiva"
             try:
-                return self.live.text
+                text = self.live.text
+                if self.replace_until:
+                    if now < self.replace_until:
+                        return text
+                    # One heartbeat removes the in-band overlay. Resume only on a later
+                    # heartbeat. Capture discards buffered frames on resumption.
+                    if not self.cleared_at:
+                        self.cleared_at = now
+                    if now < self.cleared_at + 0.65:
+                        return ""
+                    self.replace_until = 0
+                if self.last_replaced != text:
+                    self.last_replaced = ""
+                    if self.roles.display == "replace" and self._fits(text):
+                        self.last_replaced = text
+                        self.cleared_at = 0.0
+                        self.replace_until = now + 3.6
+                        self.enabled.clear()
+                        await self.capture.pause()
+                        return text
+                self.enabled.set()
+                return text
             except RuntimeError:
                 self.finish("Traduzione interrotta. Verifica provider, modello o connessione.")
         elif not self.session.active:
             self.finish("Gioco cambiato")
         elif self.ready:
+            if self.replace_until:
+                self.replace_until = 0
+                self.scene.pause()
             self.message = (
                 "Chiudi i menu Steam" if hidden is not False else "Attesa prima di leggere…"
             )
@@ -157,6 +183,13 @@ class Running:
                 except (RuntimeError, OSError):
                     self.finish("Cattura interrotta")
         return ""
+
+    def _fits(self, text: str) -> bool:
+        style = self.scene.info().get("style")
+        if not text or not style or style["confidence"] < 0.9 or len(text) > 50:
+            return False
+        _, _, w, h = style["box"]
+        return bool(h * 240 >= 46 and w * 1280 >= len(text) * 26 + 26)
 
     def finish(self, message: str) -> asyncio.Task[None]:
         if not self.closing:

@@ -163,6 +163,14 @@ class Styles:
             and time.monotonic() - self._started >= self._interval
         )
 
+    @property
+    def needs_picture(self) -> bool:
+        return self.wanted and (self._manual or not self._settled)
+
+    @property
+    def manual(self) -> bool:
+        return self._manual
+
     def request(self) -> None:
         self._manual = True
 
@@ -201,6 +209,7 @@ class Styles:
         """Drop the running analysis. Known styles and a pending request remain."""
         self._generation += 1
         if self._task and not self._task.done():
+            self.warning = "Analisi grafica interrotta. Puoi richiederla di nuovo."
             if self._analyzing == self.layout:
                 self._settled = False
             if not self._task.cancelling():

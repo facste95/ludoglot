@@ -119,9 +119,10 @@ class Plugin:
             message = f"{run.warning} · {message}"
         return {
             "active": active,
-            "message": message,
+            "message": run.scene.message(message),
             "text": text if active else "",
             **(run.scene.info() if active else {}),
+            **({"replace": run.band} if active and text and run.replace_until else {}),
         }
 
     async def start(self, app: int, offline: bool, config: Status) -> Status:
@@ -169,7 +170,12 @@ class Plugin:
             return {"active": False, "message": message, "text": ""}
 
     async def analyze(self) -> bool:
-        if self.running and self.running.session.active and self.running.roles.graphics.model:
+        if (
+            self.running
+            and self.running.session.active
+            and self.running.roles.graphics.model
+            and self.running.roles.display != "classic"
+        ):
             self.running.scene.styles.request()
             return True
         return False

@@ -76,6 +76,8 @@ class Scene:
             and _area(box) > 0
         ):
             self.box = []
+            if self.styles.manual and self.styles.needs_picture:
+                self.styles.offer(picture(), band + "-manual")
             return
         self.box = box
         # Coarse location tolerates line wrapping and different dialogue lengths.
@@ -83,14 +85,22 @@ class Scene:
             band
             + "-"
             + "-".join(
-                str(round(v * 5)) for v in (box[0] + box[2] / 2, box[1] + box[3] / 2, box[3])
+                str(round(v * 5))
+                for v in (
+                    0.0 if box[0] < 0.16 else 1.0 if sum(box[0:3:2]) > 0.88 else 0.5,
+                    box[1] + box[3] / 2,
+                    box[3],
+                )
             )
         )
         self.styles.offer(b"", key)
-        if self.styles.wanted:
+        if self.styles.needs_picture:
             image = picture()
             if image:
                 self.styles.offer(image, key)
+
+    def message(self, base: str) -> str:
+        return " · ".join(filter(None, [base, self.warning, self.styles.warning]))
 
     def info(self) -> dict[str, Any]:
         self.sync()
@@ -102,15 +112,21 @@ class Scene:
         if self.roles.display == "classic":
             return out
         out.update(
-            regions=self.styles.regions, layout=self.styles.layout, picture=self.styles.wanted
+            regions=self.styles.regions,
+            layout=self.styles.layout,
+            picture=self.styles.needs_picture,
         )
-        if self.styles.warning or self.warning:
-            out["message"] = self.warning or self.styles.warning
         if self.box and self.styles.regions:
             best = max(self.styles.regions, key=lambda r: _score(self.box, r["box"]))
-            score = _score(self.box, best["box"])
+            score = (
+                _score(self.box, best["box"])
+                if {"areas", "position"}.intersection(self.roles.visual)
+                else 1
+            )
             if best["confidence"] >= 0.65 and score >= 0.25:
                 chosen = {k: best[k] if k in self.roles.visual else v for k, v in DEFAULTS.items()}
+                if "types" in self.roles.visual:
+                    chosen["kind"] = best["kind"]
                 chosen["confidence"] = (
                     best["confidence"] if "position" in self.roles.visual and score >= 0.55 else 0
                 )

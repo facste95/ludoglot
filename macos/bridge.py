@@ -200,7 +200,7 @@ class Bridge:
         return {
             "active": bool(self.live),
             "text": self.live.text if self.live else "",
-            "message": self.roles.warning if self.roles else "",
+            "message": self.scene.message(self.roles.warning) if self.roles and self.scene else "",
             **(self.scene.info() if self.scene else {}),
         }
 
