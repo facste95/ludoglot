@@ -11,8 +11,15 @@ import { useState } from "react";
 import { editRule, type Rules } from "./preferences";
 import { currentGame } from "./steam";
 
-type Props = { id: number; target: string; initial: Rules; onSave: () => void };
-export function Glossary({ id, target, initial, onSave }: Props) {
+type Props = {
+  gameId?: number;
+  picks?: Rules;
+  id: number;
+  target: string;
+  initial: Rules;
+  onSave: () => void;
+};
+export function Glossary({ id, gameId, picks, target, initial, onSave }: Props) {
   const [rules, setRules] = useState(initial);
   const [previous, setPrevious] = useState("");
   const [term, setTerm] = useState("");
@@ -28,7 +35,7 @@ export function Glossary({ id, target, initial, onSave }: Props) {
     setMessage("");
   }
   async function save(remove: boolean) {
-    if (busy || id !== currentGame().id) return;
+    if (busy || (gameId ?? id) !== currentGame().id) return;
     let next = { ...rules };
     if (remove) delete next[previous];
     else {
@@ -54,6 +61,22 @@ export function Glossary({ id, target, initial, onSave }: Props) {
   }
   return (
     <PanelSection title={"Glossario · " + target.toUpperCase()}>
+      {Object.entries(picks ?? {})
+        .filter(([k]) => !Object.keys(rules).includes(k))
+        .map(([k, v]) => (
+          <Row key={k}>
+            <ButtonItem
+              onClick={() => {
+                setPrevious("");
+                setTerm(k);
+                setValue(v);
+                setKeep(k === v);
+              }}
+            >
+              Proposta · {k} → {v}
+            </ButtonItem>
+          </Row>
+        ))}
       <Row>
         <DropdownItem
           label="Regola"

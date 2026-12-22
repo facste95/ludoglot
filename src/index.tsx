@@ -42,13 +42,20 @@ export default definePlugin(() => {
         : "";
   const timer = setInterval(refresh, HEARTBEAT_MS);
 
-  function Layer({ text }: { text: string }) {
+  function Layer({ text, style }: { text: string; style?: Status["style"] }) {
     useComposition?.(NOTIFICATION);
-    return <Subtitle key={text} position={controller.settings.position} text={text} />;
+    return (
+      <Subtitle key={text} position={controller.settings.position} text={text} appearance={style} />
+    );
   }
   function Overlay() {
-    const { active, text } = useSyncExternalStore(controller.subscribe, controller.snapshot);
-    return active && text && !issue ? <Layer text={text} /> : null;
+    const { active, text, style, replace } = useSyncExternalStore(
+      controller.subscribe,
+      controller.snapshot,
+    );
+    return active && text && !issue ? (
+      <Layer text={text} style={replace && style ? { ...style, replace } : style} />
+    ) : null;
   }
 
   routerHook.addGlobalComponent("TranslateGameSubtitles", Overlay);
