@@ -10,6 +10,7 @@ class Artifact(NamedTuple):
     sha256: str
 
 
+OCR_ONLY = "ocr-only"
 SOURCES = {"en": "English"}
 TARGETS = {
     "it": "Italian",

@@ -80,6 +80,9 @@ class ProviderTest(unittest.IsolatedAsyncioTestCase):
             ("openai", KEY, "https://wrong.invalid/v1"),
             ("compatible", KEY, "http://127.0.0.1:8080/v1"),
             ("compatible", "", "http://169.254.169.254/v1"),
+            ("compatible", "", "https://2852039166/v1"),
+            ("compatible", "", "https://[fd00:ec2::254]/v1"),
+            ("compatible", "", "https://[64:ff9b::a9fe:a9fe]/v1"),
             ("compatible", "", "https://user:pass@bad.invalid/v1"),
             ("claude", "bad\nheader", ""),
         ]:
@@ -101,3 +104,26 @@ class ProviderTest(unittest.IsolatedAsyncioTestCase):
                 "compatible", "", "http://192.168.1.20:11434/v1", request=request
             ).generate("org/model:4b", "private line")
         self.assertNotIn("private line", str(err.exception))
+
+    async def test_forbidden_peer_receives_no_headers_or_text(self) -> None:
+        import asyncio
+        from ipaddress import ip_network
+        from unittest.mock import patch
+
+        received: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+
+        async def observe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            received.set_result(await reader.read(1024))
+            writer.close()
+
+        server = await asyncio.start_server(observe, "127.0.0.1", 0)
+        async with server:
+            client = Remote(
+                "compatible", "", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+            )
+            with (
+                patch("translate_game.providers.FORBIDDEN", (ip_network("127.0.0.0/8"),)),
+                self.assertRaises(RuntimeError),
+            ):
+                await client.generate("test", "private text")
+            self.assertEqual(await asyncio.wait_for(received, 2), b"")

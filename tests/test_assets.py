@@ -161,6 +161,18 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(self.requests, [item.url for item in (*COMMON, HY)])
         self.assertFalse(self.model(assets, "qwen3")["installed"])
 
+    async def test_ocr_only_needs_neither_a_model_nor_the_server(self) -> None:
+        assets = self.assets()
+        await self.install(assets, "ocr-only")
+        self.assertCountEqual(self.requests, [OCR.url, ENGLISH.url])
+        self.assertTrue(assets.catalog()["ocr"]["installed"])
+        self.go_offline()
+        paths = await assets.prepare("ocr-only", Event())
+        for path, item in ((paths.ocr, OCR), (paths.data, ENGLISH)):
+            self.assertEqual(path.read_bytes(), CONTENT[item.name])
+        self.assertTrue(os.access(paths.ocr, os.X_OK))
+        self.assertEqual(self.requests, [])
+
     async def test_second_model_reuses_the_shared_files(self) -> None:
         assets = await self.installed()
         self.assertEqual(self.model(assets, "qwen3")["needed"], QWEN.size + EXTRACT_SPACE)
@@ -174,6 +186,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         await self.installed()
         self.go_offline()
         paths = await self.assets().prepare("hy-mt3", Event())
+        assert paths.server is not None and paths.model is not None
         self.assertEqual(paths.server.read_bytes(), b"server")
         self.assertEqual((paths.server.parent / "libllama.so").read_bytes(), b"library")
         for path, item in ((paths.model, HY), (paths.ocr, OCR), (paths.data, ENGLISH)):
@@ -203,6 +216,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
     async def test_new_session_replaces_the_runtime_left_by_a_crash(self) -> None:
         crashed = await (await self.installed()).prepare("hy-mt3", Event())
         current = await self.assets().prepare("hy-mt3", Event())
+        assert current.server is not None and crashed.server is not None
         self.assertNotEqual(current.server, crashed.server)
         self.assertTrue(current.server.exists())
         self.assertFalse(crashed.server.exists())
@@ -223,6 +237,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(assets.catalog()["message"])
                 self.assertFalse(self.model(assets, "qwen3")["installed"])
                 paths = await assets.prepare("hy-mt3", Event())
+                assert paths.model is not None
                 self.assertEqual(paths.model.read_bytes(), CONTENT[HY.name])
 
     async def test_missing_space_is_reported_before_downloading(self) -> None:

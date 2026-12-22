@@ -17,8 +17,8 @@ class InsufficientSpace(OSError):
 
 
 class Paths(NamedTuple):
-    server: Path
-    model: Path
+    server: Path | None
+    model: Path | None
     ocr: Path
     data: Path
 
@@ -28,6 +28,8 @@ def _info(item: Artifact) -> dict[str, str | int]:
 
 
 def _items(model: str) -> tuple[Artifact, ...]:
+    if model == catalog.OCR_ONLY:
+        return catalog.OCR, catalog.ENGLISH
     if not isinstance(model, str) or model not in catalog.MODELS:
         raise ValueError("Modello sconosciuto")
     return (*catalog.COMMON, catalog.MODELS[model])
@@ -69,7 +71,10 @@ class Assets:
                 "installed": not missing,
                 "needed": missing + EXTRACT_SPACE,
             }
+        ocr = _items(catalog.OCR_ONLY)
+        needed = sum(i.size for i in ocr if not self._present(i))
         return {
+            "ocr": {"installed": not needed, "needed": needed, "size": sum(i.size for i in ocr)},
             "sources": catalog.SOURCES,
             "targets": catalog.TARGETS,
             "models": models,
@@ -106,7 +111,8 @@ class Assets:
         missing = [item for item in items if not self._installer.verified(item, self._cancel)]
         self._invalid.update(missing)
         total = sum(i.size for i in missing)
-        if shutil.disk_usage(self.root).free < total + EXTRACT_SPACE:
+        reserve = EXTRACT_SPACE if catalog.ENGINE in items else 0
+        if shutil.disk_usage(self.root).free < total + reserve:
             raise InsufficientSpace
         done = 0
 
@@ -170,12 +176,14 @@ class Assets:
                 raise ValueError("Installa o ripara il modello")
             self._invalid.discard(item)
         self._clear_runtime()
+        ocr = self.root / catalog.OCR.name
+        ocr.chmod(0o700)
+        if catalog.ENGINE not in items:
+            return Paths(None, None, ocr, self.root / catalog.ENGLISH.name)
         folder = Path(mkdtemp(prefix="engine-session-", dir=self.root)) / "bin"
         unpack_runtime(self.root / catalog.ENGINE.name, folder)
         if cancel.is_set():
             raise InterruptedError
-        ocr = self.root / catalog.OCR.name
-        ocr.chmod(0o700)
         return Paths(
             folder / SERVER, self.root / items[-1].name, ocr, self.root / catalog.ENGLISH.name
         )
