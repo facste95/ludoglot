@@ -1,0 +1,223 @@
+"""Private JSON-lines channel between the native window and the shared engine."""
+
+import asyncio
+import hashlib
+import json
+import signal
+import sys
+from pathlib import Path
+from threading import Event
+from typing import Any
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "py_modules"))
+
+from translate_game.assets import Assets, Paths
+from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
+from translate_game.glossary import Glossary
+from translate_game.live import Live
+from translate_game.providers import REPLY_TIMEOUT
+from translate_game.roles import Roles, connection
+
+Message = dict[str, Any]
+
+
+class Bridge:
+    def __init__(self, root: Path, server: Path) -> None:
+        self.root = root
+        self.assets = Assets(root / "models", bundled_server=server)
+        self.roles: Roles | None = None
+        self.live: Live | None = None
+        self.load: asyncio.Task[None] | None = None
+        self.cancel = Event()
+
+    def _catalog(self) -> Message:
+        state = self.assets.catalog()
+        return {
+            "models": [{"id": key, **item} for key, item in state["models"].items()],
+            "targets": list(TARGETS),
+            "busy": bool(state["busy"]),
+            "progress": state["progress"],
+            "message": state["message"],
+        }
+
+    def _profile(self, msg: Message, save: bool = False) -> dict[str, str]:
+        name = msg["profile"]
+        target = msg["target"]
+        if not isinstance(name, str) or len(name) > 500 or target not in TARGETS:
+            raise ValueError
+        if not name.strip():
+            if save:
+                raise ValueError
+            return {}
+        # A profile is a label, never a path. Keep each namespace separate.
+        folder = self.root / "profiles" / hashlib.sha256(name.encode()).hexdigest()
+        glossary = Glossary(folder)
+        if save:
+            glossary.replace(1, target, msg["rules"])
+        return glossary.read(1, target)
+
+    async def _prepare(self, roles: Roles) -> None:
+        await roles.start(await self.assets.prepare(roles.managed, self.cancel))
+
+    async def _start(self, msg: Message) -> None:
+        if self.roles or self.assets.catalog()["busy"] or msg.get("offline") is not True:
+            raise ValueError
+        if "ai" in msg and not isinstance(msg["ai"], dict):
+            raise ValueError
+        rules = self._profile(msg)
+        roles = Roles(msg.get("ai"), msg["model"], TARGETS[msg["target"]], rules)
+        self.cancel.clear()
+        self.roles = roles
+        self.live = Live(
+            roles.translate, timeout=REPLY_TIMEOUT if roles.translation.remote else None
+        )
+        if roles.managed != OCR_ONLY:
+            self.load = asyncio.create_task(self._prepare(roles))
+        else:
+            await roles.start(Paths(None, None, Path(), Path()))
+
+    async def _stop(self) -> None:
+        if self.roles:
+            self.cancel.set()
+            self.roles.pause()
+            if self.live:
+                await self.live.close()
+            if self.load:
+                self.load.cancel()
+                await asyncio.gather(self.load, return_exceptions=True)
+            await self.roles.close()
+        self.load = None
+        self.roles = None
+        self.live = None
+
+    async def handle(self, msg: Message) -> Message:
+        if self.roles and msg.get("cmd") == "start":
+            return {"ok": False, "message": "Sessione già attiva"}
+        try:
+            return {"ok": True, **await self._command(msg)}
+        except (ValueError, TypeError, LookupError, RuntimeError, OSError):
+            if msg.get("cmd") in ("status", "feed", "start"):
+                await self._stop()
+            return {
+                "ok": False,
+                "message": "Operazione non riuscita. Controlla profilo, modello e connessione.",
+            }
+
+    async def _command(self, msg: Message) -> Message:
+        op = msg["cmd"]
+        if op == "catalog":
+            return self._catalog()
+        if op == "install" and not self.roles and msg["model"] in MODELS:
+            self.assets.install(msg["model"])
+            return self._catalog()
+        if op == "cancel":
+            self.assets.cancel()
+            return {}
+        if op == "models" and not self.roles:
+            async with asyncio.timeout(18):
+                return {"models": await connection(msg["choice"]).models()}
+        if op == "profile" or (op == "save" and not self.roles):
+            return {"rules": self._profile(msg, op == "save")}
+        if op == "stop":
+            await self._stop()
+            return {}
+        if op == "start":
+            await self._start(msg)
+        elif op == "pause" and self.roles and self.live:
+            self.roles.pause()
+            self.live.pause()
+        elif op == "feed" and self.live and isinstance(msg.get("text"), str):
+            if not self.load or self.load.done():
+                try:
+                    self.live.feed(msg["text"])
+                except ValueError:
+                    return {
+                        "active": True,
+                        "text": "",
+                        "message": "Troppo testo. Seleziona una fascia più piccola.",
+                    }
+        elif op != "status":
+            raise ValueError
+        if self.load:
+            if not self.load.done():
+                return {
+                    "active": True,
+                    "loading": True,
+                    "text": "",
+                    "message": "Caricamento del modello…",
+                }
+            await self.load
+            self.load = None
+        return {
+            "active": bool(self.live),
+            "text": self.live.text if self.live else "",
+            "message": self.roles.warning if self.roles else "",
+        }
+
+    async def close(self) -> None:
+        await self._stop()
+        await self.assets.close()
+
+
+async def run() -> None:
+    root = Path.home() / "Library/Application Support/TranslateGame"
+    engine = Path(__file__).resolve().parent / "engine/llama-server"
+    bridge = Bridge(root, engine)
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader(limit=1024 * 1024)
+    transport, _ = await loop.connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
+    )
+    loop.add_signal_handler(signal.SIGTERM, transport.close)
+
+    async def respond(msg: Message) -> None:
+        reply = await bridge.handle(msg)
+        print(json.dumps({"id": msg["id"], **reply}), flush=True)
+
+    listing: asyncio.Task[None] | None = None
+    try:
+        listing_id = None
+        while True:
+            try:
+                raw = await reader.readline()
+            except ValueError:
+                continue
+            if not raw:
+                break
+            try:
+                msg = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(msg, dict) or not isinstance(msg.get("id"), int):
+                continue
+            if msg.get("cmd") == "models" and not bridge.roles and (not listing or listing.done()):
+                listing_id = msg["id"]
+                listing = asyncio.create_task(respond(msg))
+            elif msg.get("cmd") == "models":
+                print(
+                    json.dumps({"id": msg["id"], "ok": False, "message": "Richiesta già in corso"}),
+                    flush=True,
+                )
+            else:
+                if msg.get("cmd") == "stop" and listing and not listing.done():
+                    listing.cancel()
+                    await asyncio.gather(listing, return_exceptions=True)
+                    print(
+                        json.dumps(
+                            {"id": listing_id, "ok": False, "message": "Richiesta annullata"}
+                        ),
+                        flush=True,
+                    )
+                await respond(msg)
+            del msg, raw
+    finally:
+        transport.close()
+        if listing:
+            listing.cancel()
+            await asyncio.gather(listing, return_exceptions=True)
+        await bridge.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

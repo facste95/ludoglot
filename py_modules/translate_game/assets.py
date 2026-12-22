@@ -36,7 +36,8 @@ def _items(model: str) -> tuple[Artifact, ...]:
 
 
 class Assets:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, bundled_server: Path | None = None) -> None:
+        self._bundled_server = bundled_server
         self.root = root
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
         self._installer = Installer(root)
@@ -48,6 +49,14 @@ class Assets:
         self._invalid: set[Artifact] = set()
         self._preparing = False
         self._clean_partial()
+
+    def _items(self, model: str) -> tuple[Artifact, ...]:
+        items = _items(model)
+        if self._bundled_server is not None:
+            if model == catalog.OCR_ONLY:
+                raise ValueError("OCR nativo")
+            return (items[-1],)
+        return items
 
     def _present(self, item: Artifact) -> bool:
         path = self.root / item.name
@@ -65,13 +74,13 @@ class Assets:
         # File size is only a UI hint. Never start a binary without verifying the hash.
         models = {}
         for key, item in catalog.MODELS.items():
-            missing = sum(i.size for i in _items(key) if not self._present(i))
+            missing = sum(i.size for i in self._items(key) if not self._present(i))
             models[key] = {
                 **_info(item),
                 "installed": not missing,
-                "needed": missing + EXTRACT_SPACE,
+                "needed": missing + (0 if self._bundled_server else EXTRACT_SPACE),
             }
-        ocr = _items(catalog.OCR_ONLY)
+        ocr = () if self._bundled_server else _items(catalog.OCR_ONLY)
         needed = sum(i.size for i in ocr if not self._present(i))
         return {
             "ocr": {"installed": not needed, "needed": needed, "size": sum(i.size for i in ocr)},
@@ -86,7 +95,7 @@ class Assets:
         }
 
     def install(self, model: str) -> None:
-        items = _items(model)
+        items = self._items(model)
         if self._busy or self._preparing:
             raise RuntimeError("Operazione già in corso")
         self._cancel.clear()
@@ -151,7 +160,7 @@ class Assets:
             await asyncio.shield(self._job)
 
     async def prepare(self, model: str, cancel: Event) -> Paths:
-        items = _items(model)
+        items = self._items(model)
         if self._busy or self._preparing:
             raise RuntimeError("Attendi la fine dell’installazione")
         self._preparing = True
@@ -176,6 +185,8 @@ class Assets:
                 raise ValueError("Installa o ripara il modello")
             self._invalid.discard(item)
         self._clear_runtime()
+        if self._bundled_server:
+            return Paths(self._bundled_server, self.root / items[-1].name, Path(), Path())
         ocr = self.root / catalog.OCR.name
         ocr.chmod(0o700)
         if catalog.ENGINE not in items:
