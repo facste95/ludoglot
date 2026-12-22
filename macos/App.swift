@@ -284,7 +284,7 @@ struct Term: Identifiable {
       guard self.generation == version else { return }
       self.handle(reply)
       guard self.active else { return }
-      let timer = Timer(withTimeInterval: 0.23, repeats: true) { [weak self] _ in
+      let timer = Timer(timeInterval: 0.23, repeats: true) { [weak self] _ in
         Task { @MainActor in self?.tick() }
       }
       self.timer = timer
