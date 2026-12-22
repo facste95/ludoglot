@@ -1,9 +1,12 @@
+import type { Choice } from "./ai";
 import { call } from "@decky/api";
 import { report, timed, type Settings } from "./session";
 import type { Rules } from "./preferences";
 import type { Catalog } from "./models";
 
+const MODEL_LIST_TIMEOUT_MS = 20000;
 type Methods = {
+  list_models: [[Choice], string[]];
   catalog: [[], Catalog];
   profile: [[number, string], { settings: Settings; rules: Rules }];
   install: [[string], boolean];
@@ -16,7 +19,10 @@ export async function rpc<K extends keyof Methods>(
   ...args: Methods[K][0]
 ): Promise<Methods[K][1]> {
   try {
-    return await timed(call<Methods[K][0], Methods[K][1]>(name, ...args));
+    return await timed(
+      call<Methods[K][0], Methods[K][1]>(name, ...args),
+      name === "list_models" ? MODEL_LIST_TIMEOUT_MS : undefined,
+    );
   } catch (error) {
     report(name, error);
     throw error;

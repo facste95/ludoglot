@@ -57,6 +57,7 @@ export default definePlugin(() => {
     icon: <span>TG</span>,
     content: <Panel controller={controller} issue={issue} />,
     onDismount() {
+      controller.connections = undefined;
       clearInterval(timer);
       focusListener?.unregister();
       suspend?.unregister();
