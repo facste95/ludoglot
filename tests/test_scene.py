@@ -39,3 +39,17 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(scene.info()["style"]["color"], "#ffddcc")
             scene.styles.replace([])
             self.assertNotIn("style", scene.info())
+
+    def test_replacement_is_conservative(self) -> None:
+        from unittest.mock import Mock
+
+        from translate_game.supervisor import Running
+
+        session = Running.__new__(Running)
+        session.scene = Mock()
+        style = {"confidence": 0.95, "box": [0, 0, 0.8, 0.5]}
+        session.scene.info.return_value = {"style": style}
+        self.assertTrue(session._fits("Apri la porta"))
+        self.assertFalse(session._fits("x" * 60))
+        style["confidence"] = 0.5
+        self.assertFalse(session._fits("Apri"))
