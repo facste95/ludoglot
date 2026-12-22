@@ -52,7 +52,7 @@ private enum Pane: CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .game: "Gioco"
+        case .game: "Finestra"
         case .models: "Modelli"
         case .glossary: "Glossario"
         }
@@ -81,7 +81,7 @@ private struct SessionBar: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                Toggle("Confermo che la partita è offline", isOn: $state.offline)
+                Toggle("Autorizzo la lettura della finestra scelta. Per i giochi, confermo la partita offline.", isOn: $state.offline)
                     .disabled(state.selected == 0)
                 if state.needsConsent { consent }
             }
@@ -180,16 +180,34 @@ private struct GamePane: View {
             Group {
                 if !state.permission { permission }
                 Section("Finestra") {
-                    Picker("Gioco offline", selection: $state.selected) {
+                    Picker("Finestra o gioco", selection: $state.selected) {
                         Text("Scegli una finestra").tag(UInt32(0))
                         ForEach(state.windows) { Text($0.label).tag($0.id) }
                     }
-                    LabeledContent("Il gioco non compare?") {
+                    LabeledContent("Finestra assente?") {
                         Button("Aggiorna elenco", systemImage: "arrow.clockwise") { state.refresh() }
                     }
                 }
+                Section("Profilo del glossario") {
+                    Picker("Profilo",selection:$state.mode) {
+                        Text("Senza profilo").tag("none")
+                        if let game = state.game, !game.automatic.isEmpty { Text("Automatico · " + game.owner).tag("auto") }
+                        Text("Scegli per nome").tag("manual")
+                    }
+                    if state.mode == "manual" {
+                        if !state.savedProfiles.isEmpty {
+                            Menu("Profili salvati") {
+                                ForEach(state.savedProfiles, id: \.self) { name in
+                                    Button(name) { state.profileName = name }
+                                }
+                            }
+                        }
+                        TextField("Nome profilo",text:$state.profileName,prompt:Text("Riusa lo stesso nome per ritrovarlo"))
+                    }
+                    if state.profile.isEmpty { Text("Traduci anche una pagina senza salvare i testi.").foregroundStyle(.secondary) }
+                }
                 Section("Lingue") {
-                    LabeledContent("Lingua del gioco", value: "Inglese")
+                    Picker("Lingua di partenza", selection: .constant("en")) { Text("Inglese").tag("en") }
                     Picker("Traduci in", selection: $state.target) {
                         ForEach(languages, id: \.key) { Text($0.value).tag($0.key) }
                     }
@@ -406,11 +424,11 @@ private struct GlossaryPane: View {
     @FocusState private var focused: UUID?
 
     var body: some View {
-        if state.selected == 0 {
+        if state.selected == 0 || state.profile.isEmpty {
             ContentUnavailableView(
-                "Nessun gioco scelto",
+                "Nessun profilo selezionato",
                 systemImage: "gamecontroller",
-                description: Text("Scegli una finestra in Gioco. Ogni gioco e lingua ha il suo glossario.")
+                description: Text("Scegli un profilo nella scheda Finestra per usare il glossario.")
             )
         } else {
             ScrollViewReader { scroll in
@@ -464,7 +482,7 @@ private struct GlossaryPane: View {
     }
 
     private var scope: String {
-        let game = state.windows.first { $0.id == state.selected }?.label ?? "Gioco"
+        let game = state.mode == "manual" ? state.profileName : state.game?.label ?? ""
         return "\(game) · \(state.languages[state.target] ?? state.target)"
     }
 
