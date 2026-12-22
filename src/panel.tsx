@@ -143,7 +143,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (conflict) return conflict;
     if (!installed)
       return managed === "ocr-only" ? "Installa l’OCR." : "Installa il modello selezionato.";
-    if (!canSend({ ...ai, consent: true })) return "Verifica provider, modello e chiave.";
+    if (!canSend({ ...ai, consent: true })) return "Verifica provider, indirizzo, modello e chiave.";
     if (needsConsent(ai) && !consent) return "Conferma l’invio del testo.";
     return "";
   }
@@ -206,7 +206,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                   layout="below"
                   onClick={() => {
                     if (game.id) controller.drafts.delete(game.id);
-                    setConsent(false);
+                    revoke();
                     retry();
                   }}
                 >

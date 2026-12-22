@@ -28,7 +28,10 @@ export function connectionOk(c: Choice) {
   try {
     if (/[?#@\\]/u.test(c.base)) return false;
     if (!/^https?:\/\/[^/]+(?:\/[a-zA-Z0-9_-][\w.-]*)*\/v1$/u.test(c.base)) return false;
+    if (!/^[!-~]+$/u.test(c.base)) return false;
     const url = new URL(c.base);
+    if (/^\d+\./u.test(url.hostname) && c.base.split("/")[2].split(":")[0] !== url.hostname)
+      return false;
     const host = url.hostname;
     if (
       url.username ||
@@ -45,7 +48,7 @@ export function connectionOk(c: Choice) {
       url.protocol === "https:" ||
       (url.protocol === "http:" &&
         !c.token &&
-        (host === "localhost" || host === "[::1]" || /^\[f[cd]/iu.test(host) || lan))
+        (host === "localhost" || host === "[::1]" || /^\[f[cd][0-9a-f]{2}:/iu.test(host) || lan))
     );
   } catch {
     return false;
