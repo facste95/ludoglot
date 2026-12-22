@@ -12,11 +12,14 @@ BAND_HEIGHT = 240
 TOP = {"top": 0, "middle": 280, "bottom": 560}
 HEADER = f"P5\n{WIDTH} {BAND_HEIGHT}\n255\n".encode()
 FRAME_BYTES = WIDTH * BAND_HEIGHT
+EXIT_TIMEOUT = 1.5
+PROBE_TIMEOUT = 3
+RESUME_DISCARD_FRAMES = 2
 
 
 def gamescope_serial(nodes: list[dict[str, Any]]) -> str:
     if not isinstance(nodes, list):
-        raise TypeError("Risposta PipeWire non valida")
+        nodes = []
     sources = []
     for node in nodes:
         if not isinstance(node, dict):
@@ -47,7 +50,7 @@ async def terminate(process: Process) -> None:
         return
     try:
         process.terminate()
-        await asyncio.wait_for(process.communicate(), timeout=1.5)
+        await asyncio.wait_for(process.communicate(), timeout=EXIT_TIMEOUT)
     except TimeoutError:
         if process.returncode is None:
             process.kill()
@@ -57,11 +60,18 @@ async def terminate(process: Process) -> None:
 
 
 async def _source() -> str:
+    try:
+        return await _probe()
+    except OSError as exc:
+        raise RuntimeError("Verifica pw-dump e PipeWire") from exc
+
+
+async def _probe() -> str:
     proc = await asyncio.create_subprocess_exec(
         "/usr/bin/pw-dump", stdout=PIPE, stderr=DEVNULL, env=child_env()
     )
     try:
-        data, _ = await asyncio.wait_for(proc.communicate(), 3)
+        data, _ = await asyncio.wait_for(proc.communicate(), PROBE_TIMEOUT)
         if proc.returncode:
             raise RuntimeError("PipeWire non disponibile")
         try:
@@ -92,7 +102,7 @@ class Capture:
         bottom = HEIGHT - self._top - BAND_HEIGHT
         pipeline = (
             f"pipewiresrc target-object={serial} keepalive-time=250 do-timestamp=true "
-            "stream-properties=p,node.dont-fallback=true ! videorate drop-only=true ! video/x-raw,framerate=4/1 "
+            "stream-properties=p,node.dont-fallback=(string)true ! videorate drop-only=true ! video/x-raw,framerate=4/1 "
             "! videoscale add-borders=false ! videoconvert "
             f"! video/x-raw,format=GRAY8,width={WIDTH},height={HEIGHT},pixel-aspect-ratio=1/1 "
             f"! videocrop top={self._top} bottom={bottom} "
@@ -131,15 +141,20 @@ class Capture:
     async def read(self) -> bytes:
         async with self._lock:
             if self._process is None:
-                self._process = await self._open()
+                try:
+                    self._process = await self._open()
+                except OSError as exc:
+                    raise RuntimeError("Avvio GStreamer non riuscito") from exc
                 if self._process.stdout is None:
                     raise RuntimeError("Flusso video assente")
                 self._available.clear()
                 self._pump = asyncio.create_task(self._drain(self._process.stdout))
+            if self._process.returncode is not None or self._pump is None or self._pump.done():
+                raise RuntimeError("Cattura interrotta")
             if self._paused:
                 # A partially written frame can finish after SIGCONT. Also discard
                 # any in-flight conversion instead of waiting for a gap in input.
-                self._skip = 2
+                self._skip = RESUME_DISCARD_FRAMES
                 self._paused = False
                 self._available.clear()
                 try:
@@ -181,8 +196,12 @@ class Capture:
 
     async def close(self) -> None:
         shutdown = asyncio.create_task(self._shutdown())
-        try:
-            await asyncio.shield(shutdown)
-        except asyncio.CancelledError:
-            await shutdown
-            raise
+        cancelled = False
+        while not shutdown.done():
+            try:
+                await asyncio.shield(shutdown)
+            except asyncio.CancelledError:
+                cancelled = True
+        shutdown.result()
+        if cancelled:
+            raise asyncio.CancelledError
