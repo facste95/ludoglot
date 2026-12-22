@@ -69,7 +69,7 @@ class FakeRemote(Remote):
         self._models = models
         self._access = (provider, token)
 
-    async def generate(self, model: str, prompt: str) -> str:
+    async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
         provider, token = self._access
         self._models[provider].access.add((model, token))
         return await self._models[provider].reply(prompt)

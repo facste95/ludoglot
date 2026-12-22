@@ -1,13 +1,17 @@
 import unittest
+from typing import Any
+
 from translate_game.providers import Remote
 
 
 class TestVision(unittest.IsolatedAsyncioTestCase):
-    async def test_images(self):
+    async def test_images(self) -> None:
         for name in ("gemini", "claude", "openai", "compatible"):
-            sent = []
+            sent: list[Any] = []
 
-            async def request(url, headers, body):
+            async def request(
+                url: str, headers: dict[str, str], body: Any, sent: list[Any] = sent
+            ) -> Any:
                 sent.append(body)
                 return {
                     "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
