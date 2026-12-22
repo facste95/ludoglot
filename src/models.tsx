@@ -18,6 +18,7 @@ export type Catalog = {
 };
 
 export const names: Record<string, string> = {
+  "ocr-only": "OCR inglese",
   "hy-mt3": "Hy-MT3 1.8B",
   "gemma-vision": "Gemma 4 E2B + visione",
   qwen3: "Qwen3 0.6B",
@@ -123,6 +124,8 @@ export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
               </>
             ) : (
               <>
+                <strong>{names[model] ?? model}</strong>
+                <br />
                 {item.installed ? "Installato" : "Pesi"} · {size(item.size)} · Hugging Face /{" "}
                 {
                   new URL(

@@ -107,7 +107,7 @@ export function Subtitle({
     >
       {pages[page]}
       {pages.length > 1 && (
-        <small style={{ marginLeft: ".65em", color: "#b1dfff" }}>
+        <small style={{ marginLeft: ".65em", color: "inherit" }}>
           {page + 1}/{pages.length}
         </small>
       )}

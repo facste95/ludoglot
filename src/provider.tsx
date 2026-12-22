@@ -82,11 +82,12 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
     setModels([]);
     setMessage("");
   }, [value.token, value.base]);
+  const { provider, model, effort, base, token } = value;
   useEffect(() => {
     if (!request) return;
     let stale = false;
     setBusy(true);
-    void rpc("list_models", value)
+    void rpc("list_models", { provider, model, effort, base, token })
       .then((list) => {
         if (stale) return;
         setModels(list);
@@ -104,7 +105,7 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
     return () => {
       stale = true;
     };
-  }, [request, value]);
+  }, [request, provider, model, effort, base, token]);
   const cli = ["codex", "claude-code"].includes(value.provider);
   const custom = value.provider === "compatible";
   return (

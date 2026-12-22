@@ -7,7 +7,7 @@ import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Glossary } from "./glossary";
 import { canStart, type Rules } from "./preferences";
-import { useCatalog, Models } from "./models";
+import { useCatalog, Models, names } from "./models";
 import { overlayPosition } from "./display";
 import { type Controller, type Settings, START_DELAY } from "./session";
 import { currentGame, menuAvailable } from "./steam";
@@ -167,16 +167,17 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   };
   function updateRole(role: "translation" | "analysis" | "graphics", value: Choice) {
     revoke();
-    if (role === "translation" && value.provider !== translation.provider)
-      change({
-        options: {
-          ...opts,
-          timing: {
-            ...ai.timing,
-            translation: value.provider === "local" ? [0, 25] : [1000, 60],
-          },
-        },
-      });
+    const options = {
+      ...opts,
+      [role]: { ...choice(value.provider, value.model), effort: value.effort },
+    };
+    if (role === "translation" && value.provider !== translation.provider) {
+      options.timing = {
+        ...ai.timing,
+        translation: value.provider === "local" ? [0, 25] : [1000, 60],
+      };
+    }
+    change({ options });
     update(role, value);
   }
   let managed = config.model;
@@ -197,16 +198,16 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     required.add("gemma-vision");
   }
   if (!required.size) required.add("ocr-only");
-  const installed =
-    catalog &&
-    !catalog.busy &&
-    Array.from(required).every((m) =>
-      m === "ocr-only"
+  const missing = Array.from(required).filter(
+    (m) =>
+      !catalog ||
+      !(m === "ocr-only"
         ? catalog.ocr?.installed
         : m === "gemma-vision"
           ? catalog.vision?.installed
-          : canStart(catalog, m),
-    );
+          : canStart(catalog, m)),
+  );
+  const installed = catalog && !catalog.busy && !missing.length;
   const ready = !unavailable && !failure && profile && installed;
   const supported = ready && canSend(ai);
   function status() {
@@ -216,8 +217,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (!game.id) return "Apri un gioco offline.";
     if (!profile || !catalog) return "Caricamento…";
     if (conflict) return conflict;
-    if (!installed)
-      return managed === "ocr-only" ? "Installa l’OCR." : "Installa il modello selezionato.";
+    if (!installed) return "Installa " + missing.map((m) => names[m] ?? m).join(", ") + ".";
     if (needsImages && !images) return "Conferma l’invio di immagini.";
     if (!canSend({ ...ai, consent: true }))
       return "Verifica provider, indirizzo, modello e chiave.";

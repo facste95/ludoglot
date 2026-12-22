@@ -6,7 +6,7 @@ import {
   ToggleField,
   TextField,
 } from "@decky/ui";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { AI } from "./ai";
 import type { Status } from "./session";
 import { rpc } from "./rpc";
@@ -147,13 +147,23 @@ export function VisualTools({ session }: { session: Status }) {
   const [index, setIndex] = useState(0);
   const regions = session.regions ?? [];
   const current = regions[index];
+  const version = JSON.stringify(regions);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
+  useEffect(() => {
+    setIndex(0);
+    setDraft({});
+  }, [version, session.layout]);
   async function apply(reset: boolean) {
+    const size = Number(draft.size ?? current.size);
+    if (!reset && (!Number.isFinite(size) || size < 8 || size > 160)) {
+      setFeedback("Scegli una dimensione tra 8 e 160.");
+      return;
+    }
     try {
       const ok = await rpc(
         "correct",
         session.layout ?? "",
-        reset ? [] : regions.map((r, i) => (i === index ? { ...r, ...draft } : r)),
+        reset ? [] : regions.map((r, i) => (i === index ? { ...r, ...draft, size } : r)),
       );
       setFeedback(ok ? "Stili aggiornati" : "Controlla i valori");
       if (ok) setDraft({});
@@ -193,11 +203,28 @@ export function VisualTools({ session }: { session: Status }) {
             />
           </Row>
           {Object.entries({
+            align: {
+              label: "Allineamento",
+              items: { left: "Sinistra", center: "Centro", right: "Destra" },
+            },
+            font: {
+              label: "Carattere",
+              items: { sans: "Lineare", serif: "Con grazie", mono: "Monospazio" },
+            },
+          }).map(([key, { label, items }]) => (
+            <Row key={key}>
+              <DropdownItem
+                label={label}
+                selectedOption={String(draft[key] ?? current[key])}
+                rgOptions={Object.entries(items).map(([data, label]) => ({ data, label }))}
+                onChange={(option) => setDraft({ ...draft, [key]: option.data })}
+              />
+            </Row>
+          ))}
+          {Object.entries({
             color: "Colore #RRGGBB",
             background: "Sfondo #RRGGBB",
             size: "Dimensione",
-            align: "Allineamento",
-            font: "Carattere",
           }).map(([key, label]) => (
             <Row key={key}>
               <TextField
@@ -206,7 +233,7 @@ export function VisualTools({ session }: { session: Status }) {
                 onChange={(e) =>
                   setDraft({
                     ...draft,
-                    [key]: key === "size" ? Number(e.target.value) : e.target.value,
+                    [key]: e.target.value,
                   })
                 }
               />

@@ -19,8 +19,8 @@ export type AI = {
 export const providers: Record<string, string> = {
   local: "Sul Deck",
   joint: "Unisci alla traduzione",
-  codex: "Codex CLI",
-  "claude-code": "Claude Code CLI",
+  codex: "Codex CLI · OpenAI",
+  "claude-code": "Claude Code CLI · Anthropic",
   gemini: "Google Gemini",
   claude: "Anthropic Claude",
   openai: "OpenAI",
