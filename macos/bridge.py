@@ -177,20 +177,38 @@ async def run() -> None:
 
     listing: asyncio.Task[None] | None = None
     try:
-        while raw := await reader.readline():
+        listing_id = None
+        while True:
+            try:
+                raw = await reader.readline()
+            except ValueError:
+                continue
+            if not raw:
+                break
             try:
                 msg = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(msg, dict) or not isinstance(msg.get("id"), int):
                 continue
             if msg.get("cmd") == "models" and not bridge.roles and (not listing or listing.done()):
+                listing_id = msg["id"]
                 listing = asyncio.create_task(respond(msg))
             elif msg.get("cmd") == "models":
-                print(json.dumps({"id": msg["id"], "ok": False}), flush=True)
+                print(
+                    json.dumps({"id": msg["id"], "ok": False, "message": "Richiesta già in corso"}),
+                    flush=True,
+                )
             else:
-                if msg.get("cmd") == "stop" and listing:
+                if msg.get("cmd") == "stop" and listing and not listing.done():
                     listing.cancel()
+                    await asyncio.gather(listing, return_exceptions=True)
+                    print(
+                        json.dumps(
+                            {"id": listing_id, "ok": False, "message": "Richiesta annullata"}
+                        ),
+                        flush=True,
+                    )
                 await respond(msg)
             del msg, raw
     finally:
