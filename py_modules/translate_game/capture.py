@@ -15,8 +15,12 @@ FRAME_BYTES = WIDTH * BAND_HEIGHT
 
 
 def gamescope_serial(nodes: list[dict[str, Any]]) -> str:
+    if not isinstance(nodes, list):
+        raise TypeError("Risposta PipeWire non valida")
     sources = []
     for node in nodes:
+        if not isinstance(node, dict):
+            continue
         info = node.get("info")
         if node.get("type") != "PipeWire:Interface:Node" or not isinstance(info, dict):
             continue
@@ -60,7 +64,10 @@ async def _source() -> str:
         data, _ = await asyncio.wait_for(proc.communicate(), 3)
         if proc.returncode:
             raise RuntimeError("PipeWire non disponibile")
-        return gamescope_serial(json.loads(data))
+        try:
+            return gamescope_serial(json.loads(data))
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("Risposta PipeWire illeggibile") from exc
     finally:
         await terminate(proc)
 
@@ -75,19 +82,26 @@ class Capture:
         self._process: Process | None = None
         self._paused = False
         self._lock = asyncio.Lock()
+        self._pump: asyncio.Task[None] | None = None
+        self._available = asyncio.Event()
+        self._latest: bytes | None = None
+        self._skip = 0
 
     async def _open(self) -> Process:
         serial = await _source()
         bottom = HEIGHT - self._top - BAND_HEIGHT
         pipeline = (
             f"pipewiresrc target-object={serial} keepalive-time=250 do-timestamp=true "
-            "! videorate max-rate=4 drop-only=true "
+            "stream-properties=p,node.dont-fallback=true ! videorate drop-only=true ! video/x-raw,framerate=4/1 "
             "! videoscale add-borders=false ! videoconvert "
             f"! video/x-raw,format=GRAY8,width={WIDTH},height={HEIGHT},pixel-aspect-ratio=1/1 "
             f"! videocrop top={self._top} bottom={bottom} "
             "! fdsink fd=1 sync=false"
         )
         return await asyncio.create_subprocess_exec(
+            "/usr/bin/setpriv",
+            "--pdeathsig",
+            "KILL",
             "/usr/bin/gst-launch-1.0",
             "-q",
             *pipeline.split(),
@@ -97,23 +111,46 @@ class Capture:
             limit=FRAME_BYTES,
         )
 
+    async def _drain(self, stream: asyncio.StreamReader) -> None:
+        # Keep draining while OCR works. Store only the newest complete frame.
+        try:
+            while True:
+                pixels = await stream.readexactly(FRAME_BYTES)
+                if self._paused:
+                    continue
+                if self._skip:
+                    self._skip -= 1
+                    continue
+                self._latest = pixels
+                self._available.set()
+        except (asyncio.IncompleteReadError, OSError):
+            self._latest = None
+        finally:
+            self._available.set()
+
     async def read(self) -> bytes:
         async with self._lock:
             if self._process is None:
                 self._process = await self._open()
-            proc = self._process
-            if proc.stdout is None:
-                raise RuntimeError("Flusso video assente")
+                if self._process.stdout is None:
+                    raise RuntimeError("Flusso video assente")
+                self._available.clear()
+                self._pump = asyncio.create_task(self._drain(self._process.stdout))
             if self._paused:
-                proc.send_signal(signal.SIGCONT)
+                # A partially written frame can finish after SIGCONT. Also discard
+                # any in-flight conversion instead of waiting for a gap in input.
+                self._skip = 2
                 self._paused = False
-                # Discard data already queued in the process, pipe and reader.
-                while True:
-                    try:
-                        await asyncio.wait_for(proc.stdout.readexactly(FRAME_BYTES), 0.08)
-                    except TimeoutError:
-                        break
-        pixels = await proc.stdout.readexactly(FRAME_BYTES)
+                self._available.clear()
+                try:
+                    self._process.send_signal(signal.SIGCONT)
+                except ProcessLookupError as exc:
+                    raise RuntimeError("Cattura interrotta") from exc
+        await self._available.wait()
+        if self._latest is None or self._paused:
+            raise RuntimeError("Cattura interrotta")
+        self._available.clear()
+        pixels, self._latest = self._latest, None
         return HEADER + pixels
 
     async def pause(self) -> None:
@@ -121,12 +158,31 @@ class Capture:
             if self._process and self._process.returncode is None and not self._paused:
                 self._process.send_signal(signal.SIGSTOP)
                 self._paused = True
+                self._latest = None
+                self._available.set()
 
-    async def close(self) -> None:
+    async def _shutdown(self) -> None:
         async with self._lock:
-            proc, self._process = self._process, None
-            if proc is not None:
+            proc = self._process
+            if proc is None:
+                return
+            if self._pump:
+                self._pump.cancel()
+                await asyncio.gather(self._pump, return_exceptions=True)
+            self._latest = None
+            self._available.set()
+            try:
                 if self._paused and proc.returncode is None:
                     proc.send_signal(signal.SIGCONT)
-                self._paused = False
+            finally:
                 await terminate(proc)
+                self._paused = False
+                self._process = None
+
+    async def close(self) -> None:
+        shutdown = asyncio.create_task(self._shutdown())
+        try:
+            await asyncio.shield(shutdown)
+        except asyncio.CancelledError:
+            await shutdown
+            raise
