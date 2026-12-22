@@ -117,7 +117,7 @@ async def render(
             # name substitutions. For ambiguous alignment, show only the locked terms.
             for word in required:
                 result = re.sub(
-                    _pattern(word), lambda _, word=word: word, result, flags=re.IGNORECASE
+                    _pattern(word), word.replace("\\", "\\\\"), result, flags=re.IGNORECASE
                 )
             missing = required - Counter(span.phrase for span in _find(result, required))
             if not missing:
