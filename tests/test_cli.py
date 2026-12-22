@@ -4,7 +4,7 @@ from translate_game.cli import Cli
 
 
 class TestCli(unittest.IsolatedAsyncioTestCase):
-    async def test_presets_and_boundary(self):
+    async def test_presets_and_boundary(self) -> None:
         for name in ("codex", "claude-code"):
             client = Cli(name, "medium")
             choices = await client.models()
