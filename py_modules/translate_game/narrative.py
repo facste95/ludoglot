@@ -1,9 +1,10 @@
 """Short-lived narrative context and terminology. No text logs."""
 
 import json
+import re
 from typing import Any
 
-from .glossary import MAX_LENGTH, MAX_RULES
+from .glossary import MAX_LENGTH, MAX_RULES, _find
 
 INSTRUCTIONS = {
     "characters": "Track characters, relationships and pronouns.",
@@ -54,9 +55,7 @@ class Narrative:
 
     def apply(self, answer: str, line: str, *, joint: bool) -> str:
         try:
-            obj = json.loads(
-                answer.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
-            )
+            obj = json.loads(answer[answer.find("{") : answer.rfind("}") + 1])
         except (ValueError, RecursionError):
             raise RuntimeError("Risposta narrativa non valida") from None
         if not isinstance(obj, dict):
@@ -79,14 +78,42 @@ class Narrative:
                     or not target
                     or max(len(source), len(target)) > MAX_LENGTH
                     or len(self.suggestions) >= MAX_RULES
-                    or any(
-                        key.casefold() in source.casefold() or source.casefold() in key.casefold()
-                        for key in self.rules
-                    )
+                    or _find(source, self.rules, re.IGNORECASE)
+                    or any(_find(key, [source], re.IGNORECASE) for key in self.rules)
                 ):
                     continue
                 self.suggestions[source] = target
-                if "autoAdd" in self.options and len(self.rules) < MAX_RULES:
+                if (
+                    "autoAdd" in self.options
+                    and len(self.rules) < MAX_RULES
+                    and len(source) > 2
+                    and source.casefold()
+                    not in {
+                        "the",
+                        "and",
+                        "for",
+                        "are",
+                        "you",
+                        "can",
+                        "with",
+                        "that",
+                        "this",
+                        "was",
+                        "have",
+                        "not",
+                        "from",
+                        "his",
+                        "her",
+                        "our",
+                        "she",
+                        "your",
+                        "they",
+                        "their",
+                        "its",
+                        "has",
+                    }
+                    and _find(line, [source], re.IGNORECASE)
+                ):
                     self.rules[source] = target
                     self.added[source] = target
         return translation.strip() if joint and isinstance(translation, str) else ""
