@@ -37,7 +37,7 @@ export class Controller {
   private listeners = new Set<() => void>();
   private state = idle;
   private revision = 0;
-  private pending = false;
+  private pending: "start" | "heartbeat" | null = null;
   private hidden = true;
   private app: number | null = null;
   settings: Settings = { band: "bottom", position: "top", delay: START_DELAY };
@@ -64,7 +64,7 @@ export class Controller {
   }
   stop(message = "") {
     const token = ++this.revision;
-    this.pending = false;
+    this.pending = null;
     this.app = null;
     this.publish({ ...idle, message });
     void timed(this.backend.stop()).catch((error) => {
@@ -79,7 +79,7 @@ export class Controller {
     this.app = id;
     this.hidden = true;
     const token = ++this.revision;
-    this.pending = true;
+    this.pending = "start";
     this.publish({ active: true, message: "Avvio…", text: "" });
     try {
       const next = await timed(this.backend.start(id, offline, config));
@@ -88,7 +88,7 @@ export class Controller {
       report("start", error);
       if (token === this.revision) this.stop("Avvio non riuscito");
     } finally {
-      if (token === this.revision) this.pending = false;
+      if (token === this.revision) this.pending = null;
     }
   }
   async tick(id: number | null, hidden: boolean) {
@@ -96,14 +96,14 @@ export class Controller {
     if (id !== this.app) return this.stop("Gioco cambiato");
     // A menu opening supersedes even an in-flight reply. Tell the backend
     // immediately and do not let an older response undo the pause.
-    if (hidden && !this.hidden && this.pending) {
+    if (hidden && !this.hidden && this.pending === "heartbeat") {
       ++this.revision;
-      this.pending = false;
+      this.pending = null;
     }
     this.hidden = hidden;
     if (hidden && this.state.text) this.publish({ ...this.state, text: "" });
     if (this.pending) return;
-    this.pending = true;
+    this.pending = "heartbeat";
     const token = this.revision;
     try {
       const next = await timed(this.backend.heartbeat(id, hidden));
@@ -113,7 +113,7 @@ export class Controller {
       report("heartbeat", error);
       if (token === this.revision) this.stop("Connessione al gioco interrotta");
     } finally {
-      if (token === this.revision) this.pending = false;
+      if (token === this.revision) this.pending = null;
     }
   }
 }

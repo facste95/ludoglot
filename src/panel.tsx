@@ -95,7 +95,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             unavailable || session.message || (!ready && game.id ? "Servizio locale non disponibile" : "")
           }
           disabled={!session.active && (!game.id || !offline || !supported)}
-          onClick={() => (session.active ? controller.stop() : void start())}
+          onClick={() => (session.active ? controller.stop() : start())}
         >
           {session.active ? "Ferma" : "Avvia"}
         </ButtonItem>
