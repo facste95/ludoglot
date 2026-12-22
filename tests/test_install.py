@@ -88,6 +88,7 @@ class InstallTest(unittest.TestCase):
                 with self.assertRaises(error):
                     self.install(item, source())
                 self.assertEqual(path.read_bytes() if path.exists() else None, previous)
+                self.assertEqual(list(self.root.iterdir()), [] if previous is None else [path])
 
     def test_restart_without_network_reuses_every_verified_model(self) -> None:
         models = {data: artifact(data, f"{data.decode()}.gguf") for data in (OLD, NEW)}
@@ -147,3 +148,30 @@ class InstallTest(unittest.TestCase):
                     self.unpack(SERVER, (name, content))
                 left = {path.name for path in self.root.rglob("*")}
                 self.assertEqual(left, {"release.tar.gz", "plugin"})
+
+    def test_retry_reclaims_partial_and_reports_progress(self) -> None:
+        partial = self.root / ".model.gguf.part"
+        partial.write_bytes(OLD)
+        progress: list[int] = []
+        stream = SlowStream(lambda: None)
+        Installer(self.root, opener=lambda _: stream).install(
+            artifact(NEW), self.cancel, progress.append
+        )
+        self.assertFalse(partial.exists())
+        self.assertTrue(0 < progress[0] < progress[-1])
+        self.assertEqual(progress[-1], len(NEW))
+
+    def test_cancel_wins_over_connection_timeout(self) -> None:
+        def interrupted() -> None:
+            self.cancel.set()
+            raise TimeoutError
+
+        self.check_failure(InterruptedError, artifact(NEW), lambda: SlowStream(interrupted))
+
+    def test_damaged_gzip_checksum_is_rejected(self) -> None:
+        archive = self.root / "broken.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.addfile(tarfile.TarInfo(SERVER[0]))
+        archive.write_bytes(archive.read_bytes()[:-6])
+        with self.assertRaises(ValueError):
+            unpack_runtime(archive, self.root / "runtime")
