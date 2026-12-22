@@ -25,6 +25,7 @@ import SwiftUI
     precondition(state.needsConsent && state.translation.valid)
     state.analysis.provider = "joint"
     precondition(state.analysis.valid && !state.analysis.remote)
+    state.extras.display = "adaptive"
     state.graphics.provider = "claude-code"
     state.graphics.model = "sonnet"
     state.imageConsent = true
@@ -35,8 +36,8 @@ import SwiftUI
     state.graphics.provider = "off"
     state.analysis.provider = "off"
     state.translation.provider = "local"
-    let pages = TextPages.split(String(repeating:"A short line ",count:120))
-    precondition(pages.count > 2 && pages.allSatisfy{$0.count <= 400})
+    let pages = TextPages.split(String(repeating: "A short line ", count: 120))
+    precondition(pages.count > 2 && pages.allSatisfy { $0.count <= 400 })
     let rect = NSRect(x: 120, y: 180, width: 840, height: 660)
     let window = NSWindow(
       contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered,
@@ -104,6 +105,14 @@ import SwiftUI
           && (line.hasPrefix("Open")
             ? translated.lowercased().contains("cancell") : translated.contains("14"))
       )
+      let info = WindowOCR.scan(mock, band: "bottom", picture: true, timeout: 10)
+      precondition(info?.png?.hasPrefix("iVBOR") == true && info?.box.count == 4)
+      state.overlay.show(
+        translated, on: rect, position: "top",
+        style: [
+          "box": [0.05, 0.65, 0.9, 0.3], "confidence": 0.95, "font": "serif", "color": "#ffffff",
+          "background": "#141416",
+        ], band: "whole", mode: "replace")
       state.overlay.show(translated, on: rect, position: "top")
       try await Task.sleep(nanoseconds: 200_000_000)
       state.overlay.hide()

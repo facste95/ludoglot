@@ -2,22 +2,27 @@ import SwiftUI
 
 struct MacChoice {
   var provider: String
+  var effort = ""
   var model = ""
   var token = ""
   var base = ""
   var models: [String] = []
-  var remote: Bool { provider != "off" && provider != "local" }
+  var remote: Bool { !["off", "local", "joint"].contains(provider) }
   var valid: Bool {
-    if provider == "off" { return true }
+    if ["off", "joint"].contains(provider) { return true }
     return !model.isEmpty
-      && (!remote || (provider == "compatible" ? !base.isEmpty : !token.isEmpty))
+      && (!remote || ["codex", "claude-code"].contains(provider)
+        || (provider == "compatible" ? !base.isEmpty : !token.isEmpty))
   }
   var json: [String: String] {
-    ["provider": provider, "model": model, "token": token, "base": base]
+    ["provider": provider, "model": model, "token": token, "base": base, "effort": effort]
   }
   mutating func changed(from old: Self, local: String) {
     if provider != old.provider {
       self = MacChoice(provider: provider, model: provider == "local" ? local : "")
+      if provider == "codex" { models = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] }
+      if provider == "claude-code" { models = ["sonnet", "opus", "haiku", "claude-fable-5-2"] }
+      if !models.isEmpty { model = models[0] }
     } else if base != old.base {
       token = ""
       model = ""
@@ -46,6 +51,7 @@ struct Term: Identifiable {
     didSet {
       guard oldValue != selected else { return }
       mode = game?.automatic.isEmpty == false ? "auto" : "none"
+      band = mode == "none" ? "whole" : "bottom"
       profileName = ""
       reload()
     }
@@ -62,12 +68,42 @@ struct Term: Identifiable {
   @Published var consent = false
   @Published private var translator = MacChoice(provider: "local", model: "hy-mt3")
   @Published private var analyst = MacChoice(provider: "off")
+  @Published var extras = Extras() { didSet { revoke() } }
+  @Published var imageConsent = false
+  @Published var regions: [Message] = []
+  @Published var layout = ""
+  @Published var suggestions: [String: String] = [:]
+  @Published private var visualModel = MacChoice(provider: "off")
+  var graphics: MacChoice {
+    get { visualModel }
+    set {
+      var c = newValue
+      c.changed(from: visualModel, local: "gemma4-e2b")
+      visualModel = c
+      revoke()
+    }
+  }
+  var canJoin: Bool { translation.remote || translation.model != "hy-mt3" }
+  var visualEnabled: Bool { extras.display != "classic" && graphics.provider != "off" }
+  var needsImages: Bool { visualEnabled && graphics.remote }
+  var required: Set<String> {
+    var models = Set([translation, analysis].filter { $0.provider == "local" }.map { $0.model })
+    if visualEnabled && graphics.provider == "local" {
+      models.remove("gemma4-e2b")
+      models.insert("gemma-vision")
+    }
+    return models
+  }
   var translation: MacChoice {
     get { translator }
     set {
       var choice = newValue
       choice.changed(from: translator, local: "hy-mt3")
+      if translator.remote != choice.remote {
+        extras.timing["translation"] = choice.remote ? [1000, 60] : [0, 25]
+      }
       translator = choice
+      if !canJoin && analyst.provider == "joint" { analyst = MacChoice(provider: "off") }
       revoke()
     }
   }
@@ -119,14 +155,49 @@ struct Term: Identifiable {
       !needsConsent || consent, translation.valid, analysis.valid,
       mode != "manual" || !profile.isEmpty
     else { return false }
-    if analysis.provider == "local" && (analysis.model == "hy-mt3" || analysis.model != managed) {
-      return false
-    }
-    return managed.isEmpty || models.contains { $0.id == managed && $0.installed }
+    if visualEnabled && (!graphics.valid || (graphics.remote && !imageConsent)) { return false }
+    if analysis.provider == "joint" && !canJoin { return false }
+    return required.isSubset(of: Set(models.filter { $0.installed }.map { $0.id }))
   }
   private func revoke() {
+    imageConsent = false
     offline = false
     consent = false
+  }
+  private var sendPicture = false
+  private var lastSource = ""
+  private var page = 0
+  private var pageShown: Date?
+  private var nextRead = Date.distantPast
+  func analyze() {
+    guard active, visualEnabled else { return }
+    engine.send("analyze")
+    status = "Analisi richiesta. Torna alla finestra scelta."
+  }
+  func correct(_ items: [Message]) {
+    guard active else { return }
+    engine.send("correct", ["layout": layout, "regions": items]) { reply in
+      self.status =
+        reply["ok"] as? Bool == true ? "Stili aggiornati." : "Verifica i valori dello stile."
+      if reply["ok"] as? Bool == true { self.regions = items }
+    }
+  }
+  private func restore(_ data: Message) {
+    func choice(_ name: String, _ fallback: MacChoice) -> MacChoice {
+      guard let c = data[name] as? [String: String], let provider = c["provider"] else {
+        return fallback
+      }
+      var v = MacChoice(provider: provider)
+      v.changed(from: MacChoice(provider: ""), local: "")
+      v.model = c["model"] ?? ""
+      v.effort = c["effort"] ?? ""
+      return v
+    }
+    translator = choice("translation", MacChoice(provider: "local", model: "hy-mt3"))
+    analyst = choice("analysis", MacChoice(provider: "off"))
+    visualModel = choice("graphics", MacChoice(provider: "off"))
+    extras = Extras()
+    extras.restore(data)
   }
 
   func open() {
@@ -180,7 +251,10 @@ struct Term: Identifiable {
   private func catalog() {
     engine.send("catalog") { [weak self] reply in
       guard let self, let items = reply["models"] as? [Message] else { return }
-      let names = ["hy-mt3": "Hy-MT3 1.8B", "qwen3": "Qwen3 0.6B", "gemma4-e2b": "Gemma 4 E2B"]
+      let names = [
+        "hy-mt3": "Hy-MT3 1.8B", "qwen3": "Qwen3 0.6B", "gemma4-e2b": "Gemma 4 E2B",
+        "gemma-vision": "Gemma 4 E2B + visione",
+      ]
       self.models = items.compactMap { row in
         guard let id = row["id"] as? String, let size = row["size"] as? Int else { return nil }
         return MacModel(
@@ -196,37 +270,51 @@ struct Term: Identifiable {
       if self.busy { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.catalog() } }
     }
   }
-  func install() {
-    guard !busy, !managed.isEmpty, !active else { return }
+  func install(_ model: String) {
+    guard !busy, required.contains(model), !active else { return }
     busy = true
     progress = 0
-    engine.send("install", ["model": managed]) { _ in self.catalog() }
+    engine.send("install", ["model": model]) { _ in self.catalog() }
   }
   func cancelInstall() { engine.send("cancel") }
-  func loadModels(analysis isAnalysis: Bool) {
+  func loadModels(analysis isAnalysis: Bool, visual: Bool = false) {
     guard !listing, !active else { return }
-    let choice = isAnalysis ? analysis : translation
+    let choice = visual ? graphics : isAnalysis ? analysis : translation
     listing = true
     status = "Lettura dei modelli…"
     engine.send("models", ["choice": choice.json]) { reply in
       self.listing = false
-      guard (isAnalysis ? self.analysis : self.translation).json == choice.json else {
+      guard
+        (visual ? self.graphics : isAnalysis ? self.analysis : self.translation).json == choice.json
+      else {
         self.status = ""
         return
       }
       let list = (reply["models"] as? [String]) ?? []
-      if isAnalysis { self.analysis.models = list } else { self.translation.models = list }
+      if visual {
+        self.graphics.models = list
+      } else if isAnalysis {
+        self.analysis.models = list
+      } else {
+        self.translation.models = list
+      }
       self.status =
         list.isEmpty
         ? "Nessun modello disponibile. Verifica la chiave o inserisci l’ID." : "Elenco aggiornato."
     }
   }
 
+  private var lastProfile = ""
   private func reload() {
     profileVersion += 1
     let version = profileVersion
     revoke()
     terms = []
+    suggestions = [:]
+    if lastProfile != profile {
+      lastProfile = profile
+      restore([:])
+    }
     loadingProfile = !profile.isEmpty
     guard loadingProfile else { return }
     engine.send("profile", ["profile": profile, "target": target]) { reply in
@@ -236,6 +324,7 @@ struct Term: Identifiable {
         self.status = "Glossario non leggibile."
         return
       }
+      if let saved = reply["options"] as? Message, !saved.isEmpty { self.restore(saved) }
       self.terms = rules.keys.sorted().map { Term(source: $0, target: rules[$0] ?? "") }
     }
   }
@@ -266,9 +355,18 @@ struct Term: Identifiable {
 
   func start() {
     guard canStart, let game else { return }
-    let ai: Message = [
+    var ai: Message = [
       "translation": translation.json, "analysis": analysis.json, "consent": consent,
     ]
+    ai.merge(extras.json) { _, v in v }
+    ai["graphics"] = visualEnabled ? graphics.json : MacChoice(provider: "off").json
+    ai["imageConsent"] = imageConsent
+    sendPicture = false
+    lastSource = ""
+    page = 0
+    pageShown = nil
+    regions = []
+    layout = ""
     let payload: Message = [
       "profile": profile, "offline": offline, "target": target,
       "model": managed.isEmpty ? "hy-mt3" : managed, "ai": ai,
@@ -284,7 +382,7 @@ struct Term: Identifiable {
       guard self.generation == version else { return }
       self.handle(reply)
       guard self.active else { return }
-      let timer = Timer(timeInterval: 0.23, repeats: true) { [weak self] _ in
+      let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
         Task { @MainActor in self?.tick() }
       }
       self.timer = timer
@@ -301,13 +399,22 @@ struct Term: Identifiable {
     paused = true
     ready = false
     sessionWindow = nil
+    lastSource = ""
+    pageShown = nil
     overlay.hide()
     revoke()
   }
   func stop(_ message: String = "Traduzione fermata.") {
     reset()
     status = message
-    engine.send("stop")
+    engine.send("stop") { [weak self] reply in
+      guard let self, !self.active else { return }
+      if let rules = reply["rules"] as? [String: String] {
+        self.terms = rules.keys.sorted().map { Term(source: $0, target: rules[$0] ?? "") }
+      }
+    }
+    regions = []
+    layout = ""
   }
 
   private func current() -> (GameWindow, Bool)? {
@@ -329,6 +436,12 @@ struct Term: Identifiable {
       stop(reply["message"] as? String ?? "Servizio interrotto.")
       return
     }
+    if let items = reply["regions"] as? [Message] {
+      regions = items
+      layout = reply["layout"] as? String ?? ""
+    }
+    if let picks = reply["suggestions"] as? [String: String] { suggestions = picks }
+    sendPicture = reply["picture"] as? Bool == true
     ready = reply["loading"] as? Bool != true
     let message = reply["message"] as? String ?? ""
     if !message.isEmpty { status = message } else { status = "Lettura della finestra selezionata." }
@@ -336,7 +449,11 @@ struct Term: Identifiable {
       overlay.hide()
       return
     }
-    overlay.show(reply["text"] as? String ?? "", on: window.frame, position: position)
+    let output = reply["text"] as? String ?? ""
+    if !output.isEmpty && pageShown == nil { pageShown = Date() }
+    overlay.show(
+      output, on: window.frame, position: position, style: reply["style"] as? Message, band: band,
+      mode: extras.display)
   }
 
   private func request(_ command: String, _ data: Message = [:]) {
@@ -376,20 +493,43 @@ struct Term: Identifiable {
     }
     paused = false
     guard !reading, !pending else { return }
+    if Date() < nextRead {
+      request("status")
+      return
+    }
+    let timing = extras.timing["ocr"] ?? [250, 4]
+    nextRead = Date().addingTimeInterval(Double(timing[0]) / 1000)
     let version = generation
     let region = band
+    let withPicture = sendPicture && visualEnabled
     reading = true
     Task {
-      let text = await Task.detached(priority: .userInitiated) {
-        WindowOCR.read(window, band: region)
+      let result = await Task.detached(priority: .userInitiated) {
+        WindowOCR.scan(window, band: region, picture: withPicture, timeout: timing[1])
       }.value
       reading = false
       guard version == generation, active, !paused, current()?.1 == true else { return }
-      guard let text else {
+      guard let result else {
         stop("Finestra non leggibile. Verifica il permesso di registrazione.")
         return
       }
-      request("feed", ["text": text])
+      if result.timedOut {
+        status = "OCR lento. Aumenta il tempo massimo."
+        overlay.hide()
+        return
+      }
+      let pages = TextPages.split(result.text)
+      if result.text != lastSource {
+        lastSource = result.text
+        page = 0
+        pageShown = nil
+      } else if pages.count > 1, let since = pageShown, Date().timeIntervalSince(since) > 10 {
+        page = (page + 1) % pages.count
+        pageShown = nil
+      }
+      var payload: Message = ["text": pages[page], "band": region, "box": result.box]
+      if let png = result.png { payload["image"] = png }
+      request("feed", payload)
     }
   }
 }

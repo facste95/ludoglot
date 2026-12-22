@@ -15,7 +15,7 @@ struct GameWindow: Identifiable {
     let name = (label + bundle).lowercased().filter { $0.isLetter || $0.isNumber }
     let unknown = title.isEmpty && (name.contains("pathofexile") || name.contains("wine"))
     return unknown || name.contains("pathofexile2") || name.contains("2694490")
-      || (label + " " + bundle).range(of: #"(?i)\bpoe\s*2(?!\d)"#, options: .regularExpression)
+      || (label + " " + bundle).range(of: #"(?i)\bpoe[\s_-]*2(?!\d)"#, options: .regularExpression)
         != nil
   }
   var automatic: String {
@@ -38,7 +38,9 @@ struct GameWindow: Identifiable {
         as? [[String: Any]]
     else { return nil }
     return rows.first {
-      $0["kCGWindowOwnerPID"] as? pid_t == pid && $0["kCGWindowLayer"] as? Int == 0
+      guard let bounds = $0["kCGWindowBounds"] as? [String: CGFloat] else { return false }
+      return $0["kCGWindowOwnerPID"] as? pid_t == pid && $0["kCGWindowLayer"] as? Int == 0
+        && (bounds["Width"] ?? 0) > 220 && (bounds["Height"] ?? 0) > 110
     }?["kCGWindowNumber"] as? UInt32
   }
   static func visible() -> [GameWindow] {
@@ -69,6 +71,15 @@ struct GameWindow: Identifiable {
 
 enum WindowOCR {
   static func read(_ window: GameWindow, band: String) -> String? {
+    scan(window, band: band, picture: false, timeout: 60)?.text
+  }
+  struct Result {
+    var text = ""
+    var box: [Double] = []
+    var png: String?
+    var timedOut = false
+  }
+  static func scan(_ window: GameWindow, band: String, picture: Bool, timeout: Int) -> Result? {
     autoreleasepool {
       guard let image = selectedFrame(window.id) else { return nil }
       let height = image.height
@@ -81,11 +92,43 @@ enum WindowOCR {
       request.recognitionLevel = .accurate
       request.recognitionLanguages = ["en-US"]
       request.usesLanguageCorrection = true
-      do { try VNImageRequestHandler(cgImage: area).perform([request]) } catch { return nil }
-      return (request.results ?? []).compactMap { row in
-        guard let hit = row.topCandidates(1).first, hit.confidence >= 0.7 else { return nil }
-        return hit.string
-      }.joined(separator: " ")
+      let started = ProcessInfo.processInfo.systemUptime
+      let timer = DispatchWorkItem { request.cancel() }
+      DispatchQueue.global().asyncAfter(deadline: .now() + Double(timeout), execute: timer)
+      defer { timer.cancel() }
+      do { try VNImageRequestHandler(cgImage: area).perform([request]) } catch {
+        return Result(timedOut: true)
+      }
+      if ProcessInfo.processInfo.systemUptime - started > Double(timeout) {
+        return Result(timedOut: true)
+      }
+      var result = Result()
+      var frame = CGRect.null
+      for row in request.results ?? [] {
+        guard let hit = row.topCandidates(1).first, hit.confidence >= 0.7 else { continue }
+        frame = frame.union(row.boundingBox)
+        result.text += (result.text.isEmpty ? "" : " ") + hit.string
+      }
+      if !frame.isNull {
+        result.box = [frame.minX, 1 - frame.maxY, frame.width, frame.height]
+      }
+      if picture {
+        let scale = min(1, 900.0 / Double(max(area.width, area.height)))
+        let w = max(1, Int(Double(area.width) * scale))
+        let h = max(1, Int(Double(area.height) * scale))
+        if let ctx = CGContext(
+          data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        {
+          ctx.draw(area, in: CGRect(x: 0, y: 0, width: w, height: h))
+          if let img = ctx.makeImage(),
+            let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+          {
+            result.png = png.base64EncodedString()
+          }
+        }
+      }
+      return result
     }
   }
 }
@@ -117,11 +160,18 @@ enum WindowOCR {
     panel.orderOut(nil)
     field.stringValue = ""
   }
-  func show(_ text: String, on frame: CGRect, position: String) {
+  func show(
+    _ text: String, on frame: CGRect, position: String, style: Message? = nil,
+    band: String = "whole", mode: String = "classic"
+  ) {
     guard !text.isEmpty, let main = NSScreen.screens.first else {
       hide()
       return
     }
+    field.textColor = .white
+    field.alignment = .center
+    panel.contentView?.layer?.backgroundColor = NSColor(calibratedWhite: 0.065, alpha: 0.94).cgColor
+    if mode != "classic", let style, apply(text, style, frame, band, main, mode) { return }
     let width = min(970, frame.width * 0.84)
     field.font = NSFont.systemFont(ofSize: max(16, min(25, frame.width / 49)), weight: .semibold)
     field.stringValue = text
@@ -136,6 +186,67 @@ enum WindowOCR {
     field.frame = NSRect(x: 18, y: 13, width: width - 36, height: height - 26)
     panel.orderFrontRegardless()
   }
+  private func apply(
+    _ text: String, _ style: Message, _ window: CGRect, _ band: String, _ screen: NSScreen,
+    _ mode: String
+  ) -> Bool {
+    guard let box = style["box"] as? [CGFloat], box.count == 4 else { return false }
+    let zone = band == "whole" ? window.height : window.height / 3
+    let offset = band == "bottom" ? 2 * zone : band == "middle" ? zone : 0
+    let size = max(15, min(34, (style["size"] as? CGFloat ?? 24) * window.height / 800))
+    let base = NSFont.systemFont(ofSize: size, weight: .medium)
+    let design: NSFontDescriptor.SystemDesign =
+      style["font"] as? String == "serif"
+      ? .serif : style["font"] as? String == "mono" ? .monospaced : .default
+    let font =
+      NSFont(descriptor: base.fontDescriptor.withDesign(design) ?? base.fontDescriptor, size: size)
+      ?? base
+    let w = window.width * box[2]
+    let h = zone * box[3]
+    let replace = mode == "replace" && (style["confidence"] as? Double ?? 0) >= 0.9
+    let width = replace ? w : min(window.width * 0.9, max(340, w))
+    let inner = width - 24
+    guard inner > 100 else { return false }
+    let bounds = (text as NSString).boundingRect(
+      with: NSSize(width: inner, height: 10000),
+      options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+    let height = replace ? h : ceil(bounds.height) + 24
+    guard height < window.height * 0.65, height >= ceil(bounds.height) + 8,
+      bounds.width <= inner + 1
+    else { return false }
+    let x =
+      window.minX
+      + min(window.width - width, max(0, window.width * (box[0] + box[2] / 2) - width / 2))
+    let top = offset + box[1] * zone
+    let y = replace ? top : (top > height + 10 ? top - height - 6 : top + h + 6)
+    guard y >= 0, y + height <= window.height else { return false }
+    func color(_ key: String, _ fallback: NSColor) -> NSColor {
+      guard let hex = style[key] as? String, let v = UInt32(hex.dropFirst(), radix: 16) else {
+        return fallback
+      }
+      return NSColor(
+        srgbRed: CGFloat(v >> 16) / 255, green: CGFloat((v >> 8) & 255) / 255,
+        blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
+    let bg = color("background", .black)
+    let fg = color("color", .white)
+    field.textColor =
+      abs(fg.brightnessComponent - bg.brightnessComponent) > 0.42
+      ? fg : (bg.brightnessComponent > 0.52 ? .black : .white)
+    field.alignment =
+      style["align"] as? String == "right"
+      ? .right : style["align"] as? String == "left" ? .left : .center
+    field.font = font
+    field.stringValue = text
+    panel.contentView?.layer?.backgroundColor = bg.cgColor
+    panel.setFrame(
+      NSRect(x: x, y: screen.frame.maxY - window.minY - y - height, width: width, height: height),
+      display: true)
+    field.frame = NSRect(x: 12, y: 4, width: inner, height: height - 8)
+    panel.orderFrontRegardless()
+    return true
+  }
+
 }
 
 final class Shortcut {
