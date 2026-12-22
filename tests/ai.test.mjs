@@ -152,3 +152,13 @@ test("a compatible server needs a safe explicit address", () => {
     for (const ai of inEachRole({ ...COMPATIBLE, base, token }, true)) assertCanSend(ai, expected);
   }
 });
+test("remote vision needs its own permission, including CLI sessions",()=>{
+ const ai={translation: LOCAL,analysis:choice("joint"),graphics:choice("codex","gpt-6.3-astra"),consent:false,display:"adaptive"};
+ assertCanSend(ai,false);
+ assertCanSend({...ai,consent:true},false);
+ assertCanSend({...ai,imageConsent:true},true);
+ assertCanSend({...ai,imageConsent:true,translation:local("hy-mt3")},false);
+ assertCanSend({...ai,imageConsent:true,translation:choice("claude-code","sonnet")},false);
+ assertCanSend({...ai,imageConsent:true,translation:choice("claude-code","sonnet"),consent:true},true);
+ assertCanSend({...ai,translation:local("hy-mt3"),analysis:local("qwen3"),graphics:local("gemma4-e2b")},true);
+});
