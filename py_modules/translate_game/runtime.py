@@ -9,11 +9,17 @@ from asyncio.subprocess import DEVNULL, Process
 from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
+
+from .catalog import VISION_MODEL
+from .providers import _encoded
 
 LOAD_TIMEOUT = 120
 HEALTH_TIMEOUT = 2
 HEALTH_INTERVAL = 0.1
-REASONING_MODELS = {"qwen3", "gemma4-e2b"}
+REASONING_MODELS = {"qwen3", "gemma4-e2b", VISION_MODEL}
+TEXT_CONTEXT = 2048
+VISION_CONTEXT = 4096  # An image takes far more tokens than a subtitle.
 HTTP_OK = (b"HTTP/1.0 200", b"HTTP/1.1 200")
 # The kernel kills the server if the plugin dies without closing it. Linux only.
 DIE_WITH_PARENT = ["/usr/bin/setpriv", "--pdeathsig", "KILL"]
@@ -30,6 +36,16 @@ def prompt(text: str, language: str, glossary: dict[str, str] | None) -> str:
     )
 
 
+def _content(instruction: str, image: bytes | None) -> str | list[dict[str, Any]]:
+    if image is None:
+        return instruction
+    url = f"data:image/png;base64,{_encoded(image)}"
+    return [
+        {"type": "image_url", "image_url": {"url": url}},
+        {"type": "text", "text": instruction},
+    ]
+
+
 def _answer(body: bytes) -> str:
     try:
         content = json.loads(body)["choices"][0]["message"]["content"]
@@ -44,10 +60,13 @@ def _answer(body: bytes) -> str:
 class LocalRuntime:
     """Closing is final: use a new instance to load a model again."""
 
-    def __init__(self, server: Path, model: Path, model_id: str) -> None:
+    def __init__(
+        self, server: Path, model: Path, model_id: str, projector: Path | None = None
+    ) -> None:
         self._server = server.absolute()
         self._model = model.absolute()
         self._model_id = model_id
+        self._projector = projector.absolute() if projector else None
         self._key = secrets.token_urlsafe(32)
         self._process: Process | None = None
         self._private: TemporaryDirectory[str] | None = None
@@ -72,10 +91,12 @@ class LocalRuntime:
     ) -> str:
         return await self.generate(prompt(text, language, glossary))
 
-    async def generate(self, instruction: str) -> str:
+    async def generate(self, instruction: str, image: bytes | None = None) -> str:
         if not self._running():
             raise RuntimeError("Modello non avviato")
-        message = {"role": "user", "content": instruction}
+        if image is not None and self._projector is None:
+            raise ValueError("Il modello non accetta immagini")
+        message = {"role": "user", "content": _content(instruction, image)}
         payload = json.dumps({"messages": [message]}).encode()
         try:
             body = await self._request("POST", "/v1/chat/completions", payload)
@@ -122,7 +143,10 @@ class LocalRuntime:
         command += [str(self._server), "-m", str(self._model)]
         command += ["--host", str(self._socket), "--api-key-file", str(key_file)]
         command += ["--offline", "--no-ui", "--no-slots", "--log-disable"]
-        command += ["-c", "2048", "-np", "1", "-t", "3", "--cache-ram", "0"]
+        context = VISION_CONTEXT if self._projector else TEXT_CONTEXT
+        command += ["-c", str(context), "-np", "1", "-t", "3", "--cache-ram", "0"]
+        if self._projector:
+            command += ["--mmproj", str(self._projector)]
         if self._model_id in REASONING_MODELS:
             command += ["--reasoning", "off"]
         return command
