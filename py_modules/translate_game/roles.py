@@ -140,7 +140,10 @@ class Roles:
         if self.managed != OCR_ONLY:
             if paths.server is None or paths.model is None:
                 raise ValueError("Manca il modello locale")
-            for name, path in {self.managed: paths.model, **(paths.extra or {})}.items():
+            for name, path in {
+                self.managed: paths.model,
+                **((paths.extra or {}) if self.extra else {}),
+            }.items():
                 if name == VISION_MODEL:
                     if not paths.projector:
                         raise ValueError("Proiettore assente")
