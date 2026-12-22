@@ -29,8 +29,10 @@ import SwiftUI
     let id = CGWindowID(window.windowNumber)
     let second = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
     second.orderFrontRegardless()
+    try await Task.sleep(nanoseconds: 300_000_000)
     precondition(GameWindow.front(pid: getpid()) == CGWindowID(second.windowNumber))
     second.orderOut(nil)
+    try await Task.sleep(nanoseconds: 300_000_000)
     precondition(GameWindow.front(pid: getpid()) == id)
     precondition(
       GameWindow(
