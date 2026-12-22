@@ -16,16 +16,20 @@ const backend = (overrides) => ({
 });
 
 // Leaves a subtitle on screen and the next heartbeat unanswered.
-async function withPendingHeartbeat() {
+async function withPendingHeartbeat(overrides) {
   const pending = Promise.withResolvers();
   const replies = [SUBTITLE, pending.promise];
-  const controller = new Controller(
-    backend({ heartbeat: async (_id, hidden) => (hidden ? LISTENING : replies.shift()) }),
-  );
+  const hiddenSent = [];
+  const heartbeat = async (_id, hidden) => {
+    hiddenSent.push(hidden);
+    return hidden ? LISTENING : (replies.shift() ?? LISTENING);
+  };
+  const controller = new Controller(backend({ heartbeat, ...overrides }));
   await controller.start(GAME, true, CONFIG);
   await controller.tick(GAME, false);
   assert.equal(controller.snapshot().text, SUBTITLE.text);
-  return { controller, answer: pending.resolve, pendingTick: controller.tick(GAME, false) };
+  const pendingTick = controller.tick(GAME, false);
+  return { controller, hiddenSent, answer: pending.resolve, pendingTick };
 }
 
 test("opening a menu hides the subtitle while a heartbeat is still pending", async () => {
@@ -41,6 +45,34 @@ test("a heartbeat answered after the menu opened does not show its subtitle", as
   answer({ ...SUBTITLE, text: "Battuta precedente al menu" });
   await Promise.all([pendingTick, menuTick]);
   assert.equal(controller.snapshot().text, "");
+});
+
+test("a menu opened and closed during a pending heartbeat never brings its subtitle back", async () => {
+  const { controller, answer, pendingTick } = await withPendingHeartbeat();
+  const shown = [];
+  const menuTicks = [controller.tick(GAME, true), controller.tick(GAME, false)];
+  controller.subscribe(() => shown.push(controller.snapshot().text));
+  answer({ ...SUBTITLE, text: "Battuta precedente al menu" });
+  await Promise.all([pendingTick, ...menuTicks]);
+  await settle();
+  assert.deepEqual(shown.filter(Boolean), []);
+});
+
+test("opening a menu tells the backend at once while a heartbeat is still pending", async () => {
+  const { controller, hiddenSent } = await withPendingHeartbeat();
+  void controller.tick(GAME, true);
+  await settle();
+  assert.equal(hiddenSent.at(-1), true);
+});
+
+test("a heartbeat unanswered for 1.5 s stops the session", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stop = t.mock.fn(async () => {});
+  const { controller } = await withPendingHeartbeat({ stop });
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.equal(controller.snapshot().active, false);
+  assert.equal(stop.mock.callCount(), 1);
 });
 
 test("a stop that fails late leaves the next session running", async () => {
