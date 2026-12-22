@@ -12,6 +12,7 @@ BAND_HEIGHT = 240
 TOP = {"top": 0, "middle": 280, "bottom": 560}
 HEADER = f"P5\n{WIDTH} {BAND_HEIGHT}\n255\n".encode()
 FRAME_BYTES = WIDTH * BAND_HEIGHT
+RGB_BYTES = FRAME_BYTES * 3
 EXIT_TIMEOUT = 1.5
 PROBE_TIMEOUT = 3
 RESUME_DISCARD_FRAMES = 2
@@ -83,11 +84,17 @@ async def _probe() -> str:
 
 
 class Capture:
-    """One reader per session. Pausing keeps the PipeWire client connected."""
+    """One reader per session. Pausing keeps the PipeWire client connected.
 
-    def __init__(self, band: str) -> None:
+    With color, rgb holds the pixels of the frame that read() returned last.
+    """
+
+    def __init__(self, band: str, *, color: bool = False) -> None:
         if band not in TOP:
             raise ValueError("Area non valida")
+        self.rgb = b""
+        self._color = color
+        self._frame_bytes = RGB_BYTES if color else FRAME_BYTES
         self._top = TOP[band]
         self._process: Process | None = None
         self._paused = False
@@ -100,11 +107,12 @@ class Capture:
     async def _open(self) -> Process:
         serial = await _source()
         bottom = HEIGHT - self._top - BAND_HEIGHT
+        pixel_format = "RGB" if self._color else "GRAY8"
         pipeline = (
             f"pipewiresrc target-object={serial} keepalive-time=250 do-timestamp=true "
             "stream-properties=p,node.dont-fallback=(string)true ! videorate drop-only=true ! video/x-raw,framerate=4/1 "
             "! videoscale add-borders=false ! videoconvert "
-            f"! video/x-raw,format=GRAY8,width={WIDTH},height={HEIGHT},pixel-aspect-ratio=1/1 "
+            f"! video/x-raw,format={pixel_format},width={WIDTH},height={HEIGHT},pixel-aspect-ratio=1/1 "
             f"! videocrop top={self._top} bottom={bottom} "
             "! fdsink fd=1 sync=false"
         )
@@ -118,14 +126,14 @@ class Capture:
             env=child_env(),
             stdout=PIPE,
             stderr=DEVNULL,
-            limit=FRAME_BYTES,
+            limit=self._frame_bytes,
         )
 
     async def _drain(self, stream: asyncio.StreamReader) -> None:
         # Keep draining while OCR works. Store only the newest complete frame.
         try:
             while True:
-                pixels = await stream.readexactly(FRAME_BYTES)
+                pixels = await stream.readexactly(self._frame_bytes)
                 if self._paused:
                     continue
                 if self._skip:
@@ -166,10 +174,14 @@ class Capture:
             raise RuntimeError("Cattura interrotta")
         self._available.clear()
         pixels, self._latest = self._latest, None
+        if self._color:
+            self.rgb = pixels
+            pixels = pixels[1::3]  # Green carries most of the luminance.
         return HEADER + pixels
 
     async def pause(self) -> None:
         async with self._lock:
+            self.rgb = b""
             if self._process and self._process.returncode is None and not self._paused:
                 self._process.send_signal(signal.SIGSTOP)
                 self._paused = True
@@ -185,6 +197,7 @@ class Capture:
                 self._pump.cancel()
                 await asyncio.gather(self._pump, return_exceptions=True)
             self._latest = None
+            self.rgb = b""
             self._available.set()
             try:
                 if self._paused and proc.returncode is None:
