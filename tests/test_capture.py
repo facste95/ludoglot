@@ -19,15 +19,26 @@ while True:
     sys.stdout.buffer.flush()
     time.sleep(1 / 30)
 """
+# Stamps each frame when it starts, then takes 0.3 s to finish writing it.
+SLOW_SOURCE = f"""
+import struct, sys, time
+while True:
+    half = struct.pack("d", time.monotonic()) * ({FRAME_BYTES} // 16)
+    for delay in (0.3, 0):
+        sys.stdout.buffer.write(half)
+        sys.stdout.buffer.flush()
+        time.sleep(delay)
+"""
 
 
 class CaptureTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.children: list[Process] = []
+        self.source = SOURCE
 
         async def open_source(_: Capture) -> Process:
             child = await asyncio.create_subprocess_exec(
-                sys.executable, "-c", SOURCE, stdout=PIPE, stderr=DEVNULL, limit=FRAME_BYTES
+                sys.executable, "-c", self.source, stdout=PIPE, stderr=DEVNULL, limit=FRAME_BYTES
             )
             self.children.append(child)
             return child
@@ -67,6 +78,46 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(capture.read(), TIMEOUT)
         await capture.pause()
         await asyncio.wait_for(capture.close(), TIMEOUT)
+        self.assertIsNotNone(self.children[0].returncode)
+
+    async def test_resume_discards_a_frame_half_written_before_the_pause(self) -> None:
+        self.source = SLOW_SOURCE
+        capture = Capture("bottom")
+        try:
+            await asyncio.wait_for(capture.read(), TIMEOUT)
+            await asyncio.sleep(0.1)  # The next frame is now half written.
+            await capture.pause()
+            resumed_at = time.monotonic()
+            frame = await asyncio.wait_for(capture.read(), TIMEOUT)
+        finally:
+            await asyncio.wait_for(capture.close(), TIMEOUT)
+        stamps = struct.unpack(f"{FRAME_BYTES // 8}d", frame[-FRAME_BYTES:])
+        self.assertGreaterEqual(min(stamps), resumed_at, "stale frame")
+
+    async def test_every_read_fails_when_the_source_died_during_the_pause(self) -> None:
+        capture = Capture("bottom")
+        try:
+            await asyncio.wait_for(capture.read(), TIMEOUT)
+            await capture.pause()
+            self.children[0].kill()
+            await asyncio.wait_for(self.children[0].wait(), TIMEOUT)
+            for attempt in ("first", "second"):
+                try:
+                    with self.assertRaises(RuntimeError):
+                        await asyncio.wait_for(capture.read(), TIMEOUT)
+                except TimeoutError:
+                    self.fail(f"{attempt} read() after the source died hung for {TIMEOUT} s")
+        finally:
+            await asyncio.wait_for(capture.close(), TIMEOUT)
+
+    async def test_a_cancelled_close_still_ends_the_child_process(self) -> None:
+        capture = Capture("bottom")
+        await asyncio.wait_for(capture.read(), TIMEOUT)
+        closing = asyncio.create_task(capture.close())
+        await asyncio.sleep(0)  # Let close() start.
+        closing.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(closing, TIMEOUT)
         self.assertIsNotNone(self.children[0].returncode)
 
 
