@@ -19,6 +19,24 @@ import SwiftUI
     precondition(state.translation.token.isEmpty && !state.consent)
     state.translation.provider = "local"
     precondition(state.managed == "hy-mt3")
+    state.translation.provider = "codex"
+    state.translation.model = "gpt-6.3-astra"
+    state.translation.effort = "medium"
+    precondition(state.needsConsent && state.translation.valid)
+    state.analysis.provider = "joint"
+    precondition(state.analysis.valid && !state.analysis.remote)
+    state.graphics.provider = "claude-code"
+    state.graphics.model = "sonnet"
+    state.imageConsent = true
+    state.graphics.model = "opus"
+    precondition(!state.imageConsent && state.graphics.valid)
+    state.graphics.provider = "local"
+    precondition(state.graphics.model == "gemma4-e2b" && state.required.contains("gemma-vision"))
+    state.graphics.provider = "off"
+    state.analysis.provider = "off"
+    state.translation.provider = "local"
+    let pages = TextPages.split(String(repeating:"A short line ",count:120))
+    precondition(pages.count > 2 && pages.allSatisfy{$0.count <= 400})
     let rect = NSRect(x: 120, y: 180, width: 840, height: 660)
     let window = NSWindow(
       contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered,
