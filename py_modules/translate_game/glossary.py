@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 from .catalog import TARGETS
 from .session import valid_game
+from .storage import save_private
 
 MAX_RULES = 100
 MAX_LENGTH = 160
@@ -57,14 +58,7 @@ class Glossary:
         path = self._path(app_id, target)
         content = json.dumps(_validated(rules))
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        partial = path.with_suffix(".part")
-        partial.unlink(missing_ok=True)  # Left by an interrupted save.
-        try:
-            partial.touch(mode=0o600, exist_ok=False)
-            partial.write_text(content, encoding="utf-8")
-            partial.replace(path)
-        finally:
-            partial.unlink(missing_ok=True)
+        save_private(path, content)
 
     def _path(self, app_id: int, target: str) -> Path:
         if not valid_game(app_id) or not isinstance(target, str) or target not in TARGETS:
