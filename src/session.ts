@@ -1,7 +1,9 @@
+import type { AI } from "./ai";
 import type { Band, Position } from "./display";
 
 export type Status = { active: boolean; message: string; text: string };
 export type Settings = {
+  ai?: AI;
   source: string;
   target: string;
   model: string;
@@ -20,13 +22,13 @@ const idle = { active: false, text: "", message: "" };
 export const START_DELAY = 5;
 const RPC_TIMEOUT_MS = 1500;
 
-export async function timed<T>(request: Promise<T>): Promise<T> {
+export async function timed<T>(request: Promise<T>, timeout = RPC_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       request,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new DOMException("Timeout", "TimeoutError")), RPC_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new DOMException("Timeout", "TimeoutError")), timeout);
       }),
     ]);
   } finally {
@@ -91,7 +93,7 @@ export class Controller {
   }
   async start(id: number, offline: boolean, config: Settings) {
     if (this.state.active || !offline) return;
-    this.settings = config;
+    this.settings = { ...config, ai: undefined };
     this.app = id;
     this.hidden = true;
     const token = ++this.revision;

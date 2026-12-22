@@ -1,3 +1,5 @@
+import { choice, canSend, localModel, needsConsent, recipient, type AI, type Choice } from "./ai";
+import { Provider } from "./provider";
 import { rpc } from "./rpc";
 import { useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
@@ -89,29 +91,83 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => {
     setOffline(false);
   }, [game.id, visible]);
+  const [translation, setTranslation] = useState(() => choice("local"));
+  const [analysis, setAnalysis] = useState(() => choice("off"));
+  const [consent, setConsent] = useState(false);
+  useEffect(() => {
+    setTranslation(choice("local"));
+    setAnalysis(choice("off"));
+    setConsent(false);
+  }, [game.id]);
+  useEffect(() => {
+    setConsent(false);
+  }, [visible]);
+  const ai: AI = {
+    translation: translation.provider === "local" ? choice("local", config.model) : translation,
+    analysis,
+    consent,
+  };
+  function updateRole(set: (v: Choice) => void, value: Choice) {
+    setOffline(false);
+    setConsent(false);
+    set(value);
+  }
+  let managed = config.model;
+  let conflict = "";
+  try {
+    managed = localModel(ai);
+  } catch {
+    conflict = "Scegli lo stesso Qwen3 o Gemma per entrambi i ruoli locali.";
+  }
   const unavailable = issue || (!menuAvailable() ? "Menu Steam non rilevabile" : "");
-  const supported = !unavailable && !failure && profile && catalog && canStart(catalog, config.model);
+  const installed =
+    catalog &&
+    (managed === "ocr-only" ? catalog.ocr?.installed && !catalog.busy : canStart(catalog, managed));
+  const ready = !unavailable && !failure && profile && installed;
+  const supported = ready && canSend(ai);
   function status() {
     if (session.active) return session.message || "Traduzione in corso";
     if (unavailable || error || failure) return unavailable || error || failure;
     if (catalog?.busy) return "Installazione in corso";
     if (!game.id) return "Apri un gioco offline.";
     if (!profile || !catalog) return "Caricamento…";
-    return session.message || (supported ? "" : "Installa il modello selezionato.");
+    if (conflict) return conflict;
+    if (!installed)
+      return managed === "ocr-only" ? "Installa l’OCR." : "Installa il modello selezionato.";
+    if (!canSend({ ...ai, consent: true })) return "Verifica provider, modello e chiave.";
+    if (needsConsent(ai) && !consent) return "Conferma l’invio del testo.";
+    return session.message;
   }
   function start() {
     if (!game.id || currentGame().id !== game.id || !offline || !supported) return;
     setOffline(false);
-    void controller.start(game.id, offline, config);
+    setConsent(false);
+    void controller.start(game.id, offline, { ...config, ai });
   }
   return (
     <>
       <PanelSection title={game.name}>
+        {!session.active && profile && needsConsent(ai) && (
+          <PanelSectionRow>
+            <ToggleField
+              label="Autorizzo l’invio per questa sessione"
+              description={
+                "Traduzione · " +
+                recipient(ai.translation) +
+                " · Analisi · " +
+                recipient(analysis) +
+                ". Testo, termini e contesto possono essere inviati ai servizi scelti. Possibili costi API."
+              }
+              checked={consent}
+              onChange={setConsent}
+            />
+          </PanelSectionRow>
+        )}
         {!session.active && (
           <PanelSectionRow>
             <ToggleField
               label="Confermo la partita offline"
-              disabled={!game.id || !supported}
+              disabled={!game.id || !ready}
               checked={offline}
               onChange={setOffline}
             />
@@ -136,7 +192,8 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 <ButtonItem
                   layout="below"
                   onClick={() => {
-                    controller.drafts.delete(game.id!);
+                    if (game.id) controller.drafts.delete(game.id);
+                    setConsent(false);
                     retry();
                   }}
                 >
@@ -145,7 +202,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               </PanelSectionRow>
             </PanelSection>
           ) : null}
-          <PanelSection title={profile ? "Lingue e modello" : "Modelli locali"}>
+          <PanelSection title={profile ? "Lingue" : undefined}>
             {profile && (
               <>
                 <PanelSectionRow>
@@ -163,20 +220,45 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                     rgOptions={languageOptions(catalog.targets)}
                     onChange={(choice) => {
                       setOffline(false);
+                      setConsent(false);
                       change({ target: choice.data });
                     }}
                   />
                 </PanelSectionRow>
               </>
             )}
+          </PanelSection>
+          {profile && (
+            <>
+              <Provider
+                value={ai.translation}
+                catalog={catalog}
+                local={config.model}
+                change={(v) => updateRole(setTranslation, v)}
+              />
+              <Provider
+                analysis
+                value={analysis}
+                catalog={catalog}
+                local={config.model}
+                change={(v) => updateRole(setAnalysis, v)}
+              />
+            </>
+          )}
+          <PanelSection title="Installazione sul Deck">
             <Models
               catalog={catalog}
-              model={catalog.busy || (profile ? config.model : downloadModel)}
-              change={(model) => {
-                setOffline(false);
-                setDownloadModel(model);
-                if (profile) change({ model });
-              }}
+              model={catalog.busy || (profile ? managed : downloadModel)}
+              change={
+                !profile || translation.provider === "local"
+                  ? (model) => {
+                      setOffline(false);
+                      setConsent(false);
+                      setDownloadModel(model);
+                      if (profile) change({ model });
+                    }
+                  : undefined
+              }
               refresh={refresh}
             />
           </PanelSection>
