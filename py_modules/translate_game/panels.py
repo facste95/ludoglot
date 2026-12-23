@@ -8,7 +8,7 @@ strips. Labels of a menu stay separate, because each of them belongs to its butt
 from typing import Any
 
 from .colors import distance, legible, middle
-from .grouping import PROSE, Line
+from .grouping import PROSE, Line, union
 
 GAP = 2.8  # Line heights between two paragraphs of a column.
 INSIDE = 0.8  # Share of a unit that must lie in the column.
@@ -37,13 +37,6 @@ def _belongs(line: Line, unit: Line) -> bool:
     x, y, width, height = line["box"]
     left, top, across, down = unit["box"]
     return bool(left <= x + width / 2 <= left + across and top <= y + height / 2 <= top + down)
-
-
-def _union(units: list[Line]) -> list[float]:
-    boxes = [unit["box"] for unit in units]
-    left, top = min(box[0] for box in boxes), min(box[1] for box in boxes)
-    right, bottom = max(box[0] + box[2] for box in boxes), max(box[1] + box[3] for box in boxes)
-    return [left, top, right - left, bottom - top]
 
 
 def _is_prose(unit: Line) -> bool:
@@ -78,7 +71,7 @@ class _Column:
 
     def add(self, unit: Line) -> None:
         self.units.append(unit)
-        self.box = _union(self.units)
+        self.box = union([item["box"] for item in self.units])
 
     def is_panel(self) -> bool:
         prose = sum(len(unit["text"]) for unit in self.units if _is_prose(unit))
@@ -89,6 +82,8 @@ class _Column:
 
         A title can stay with the paragraph below or above it, so both ways are tried.
         """
+        if len(self.units) == 1 or not any(map(_is_prose, self.units)):
+            return [self]
         foreign = [
             other["box"]
             for other in others
@@ -102,7 +97,7 @@ class _Column:
         for step in (1, -1):
             parts: list[list[Line]] = []
             for unit in self.units[::step]:
-                box = _union([*parts[-1], unit]) if parts else []
+                box = union([item["box"] for item in parts[-1]] + [unit["box"]]) if parts else []
                 if parts and not any(_hides(box, other) for other in foreign):
                     parts[-1].append(unit)
                 else:
@@ -238,12 +233,14 @@ def _sides(unit: Line, others: list[Line], area: list[float]) -> list[float]:
     before, after = min(growth, x - area[0]), min(growth, area[0] + area[2] - x - width)
     for other in others:
         near = other["box"]
+        if other is unit or near[1] >= box[1] + height or near[1] + near[3] <= box[1]:
+            continue
         vertical = _shared(box, near, 1)
         gap = -_shared(box, near, 0)
         # Diagonal neighbours may share a fraction of a pixel vertically.
         # Divide the gap even then, without penalizing aligned rows whose
         # original OCR masks already touch along their horizontal edges.
-        if vertical <= 0 or (gap < 0 and vertical <= TOUCHING * min(height, near[3])):
+        if gap < 0 and vertical <= TOUCHING * min(height, near[3]):
             continue
         # A tall adjacent panel needs a margin proportional to a row, not
         # a quarter of the entire column, which can swallow a short button.
@@ -267,12 +264,11 @@ def _reach(item: Line) -> list[float]:
     return [left, y, right - left, height]
 
 
-def _room(item: Line, others: list[Line], bottom: float) -> float:
+def _room(item: Line, others: list[list[float]], bottom: float) -> float:
     """Height that a longer translation can take before it covers another text or its space."""
     reach = _reach(item)
     _, y, _, height = reach
-    for other in others:
-        near = _reach(other)
+    for near in others:
         if y + height <= near[1] + near[3] / 2 and _shared(reach, near, 0) > 0:
             bottom = min(bottom, near[1])
     return float(max(height, bottom - y))
@@ -287,7 +283,7 @@ def spread(units: list[Line], panels: list[Panel], lines: list[Line], area: list
     others = [*units, *panels, *kept]
     for unit in units:
         if unit["rows"] == 1 and "panel" not in unit:
-            left, right = _sides(unit, [o for o in others if o is not unit], area)
+            left, right = _sides(unit, others, area)
             # Icons and button borders have no OCR box. Keep the original mask
             # even if a shadow at the edge looked like a new background.
             x, _, width, _ = unit["box"]
@@ -296,9 +292,13 @@ def spread(units: list[Line], panels: list[Panel], lines: list[Line], area: list
                     start, end = line["clearance"]
                     left, right = max(left, min(start, x)), min(right, max(end, x + width))
             unit["sides"] = [left, right]
+    # Side limits are final now, so each neighbour has the same reach for every comparison.
+    reaches = [(other, _reach(other)) for other in others]
     bottom = area[1] + area[3]
     for unit in units:
         own = panels[unit["panel"]] if "panel" in unit else None
-        unit["room"] = _room(unit, [o for o in others if o is not unit and o is not own], bottom)
+        unit["room"] = _room(
+            unit, [box for o, box in reaches if o is not unit and o is not own], bottom
+        )
     for i, panel in enumerate(panels):
-        panel["room"] = _room(panel, [o for o in others if o.get("panel") != i], bottom)
+        panel["room"] = _room(panel, [box for o, box in reaches if o.get("panel") != i], bottom)

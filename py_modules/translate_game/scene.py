@@ -157,8 +157,10 @@ def _covers(line: Line, other: Line) -> bool:
     """Tell whether a line takes at least half of the place of another one."""
     x, y, width, height = other["box"]
     left, top, across, down = line["box"]
-    shared = max(0.0, min(x + width, left + across) - max(x, left))
-    shared *= max(0.0, min(y + height, top + down) - max(y, top))
+    if y >= top + down or top >= y + height or x >= left + across or left >= x + width:
+        return False
+    shared = min(x + width, left + across) - max(x, left)
+    shared *= min(y + height, top + down) - max(y, top)
     return bool(shared >= width * height / 2)
 
 

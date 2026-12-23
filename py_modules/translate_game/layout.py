@@ -25,6 +25,7 @@ from .grouping import (
     marker,
     paragraphs,
     readable,
+    union,
 )
 from .storage import save_private
 
@@ -93,12 +94,6 @@ def _gap(above: Line, below: Line) -> float:
     return float((below["box"][1] - above["box"][1] - above["box"][3]) / height)
 
 
-def _union(boxes: list[list[float]]) -> list[float]:
-    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    right, bottom = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
-    return [left, top, right - left, bottom - top]
-
-
 def _side(box: list[float], align: str) -> float:
     """The side of a box that stays still when its text changes."""
     return box[0] + box[2] * {"left": 0.0, "center": 0.5, "right": 1.0}[align]
@@ -147,19 +142,20 @@ def _place(line: Line, layout: Layout) -> Zone | None:
 def _split(lines: list[Line], layout: Layout) -> tuple[list[tuple[Zone, list[Line]]], list[Line]]:
     """Lines of each zone from top to bottom, and the lines outside every zone."""
     placed: list[tuple[Zone, list[Line]]] = [(zone, []) for zone in layout]
+    by_zone = {id(zone): found for zone, found in placed}
     rest = []
     for line in sorted(lines, key=lambda line: (line["box"][1], line["box"][0])):
         zone = _place(line, layout)
         if zone is None:
             rest.append(line)
         else:
-            next(found for candidate, found in placed if candidate is zone).append(line)
+            by_zone[id(zone)].append(line)
     return placed, rest
 
 
 def _in_column(found: list[Line], zone: Zone) -> bool:
     """Tell whether these lines start where the column of a zone does."""
-    box = _union([line["box"] for line in found])
+    box = union([line["box"] for line in found])
     shift = abs(_side(box, zone["align"]) - _side(zone["box"], zone["align"]))
     # A short answer such as "Yes." only has its side to show that it belongs there.
     return shift <= (EDGE if box[2] >= MIN_SPAN * zone["box"][2] else SAME_EDGE)
@@ -167,11 +163,14 @@ def _in_column(found: list[Line], zone: Zone) -> bool:
 
 def fit(lines: list[Line], layout: Layout) -> float:
     """Share of the text on screen that the layout explains, 0 when it looks like another one."""
-    placed, rest = _split([line for line in lines if readable(line["text"])], layout)
+    return _fit(*_split([line for line in lines if readable(line["text"])], layout))
+
+
+def _fit(placed: list[tuple[Zone, list[Line]]], rest: list[Line]) -> float:
     covered = ignored = 0
     labels = present = 0
     # Two pages can share a menu. The long text beside it tells them apart, even when it is gone.
-    learned = sum(zone.get("rows", 0) for zone in layout)
+    learned = sum(zone.get("rows", 0) for zone, _ in placed)
     if any(
         zone["unit"] == "paragraph" and not found and zone.get("rows", 0) > MAX_LOST * learned
         for zone, found in placed
@@ -206,10 +205,10 @@ def fit(lines: list[Line], layout: Layout) -> float:
     return max(0.0, covered / (covered + other) - ABSENT * missing)
 
 
-def _tint(lines: list[Line], layout: Layout) -> float:
+def _tint(placed: list[tuple[Zone, list[Line]]]) -> float:
     """Share of the lines whose background is the one that their zone was learned with."""
     same = known = 0
-    for zone, found in _split(lines, layout)[0]:
+    for zone, found in placed:
         for line in found:
             if zone.get("background") and "background" in line:
                 known += 1
@@ -379,7 +378,7 @@ def _zone(value: dict[str, Any], groups: list[list[Line]], lines: list[Line]) ->
     heights = sorted(row["box"][3] for row in rows)
     return {
         "name": _name(value.get("name"), lines),
-        "box": _union([row["box"] for row in rows]),
+        "box": union([row["box"] for row in rows]),
         "unit": value["unit"],
         "role": value["role"] if value.get("role") in ROLES else "other",
         "align": _alignment([row["box"] for row in rows], value.get("align")),
@@ -426,7 +425,7 @@ def _merged(zones: list[Zone]) -> Layout:
             other["parts"] = list(parts.values())[:MAX_PARTS]
         elif zone["role"] == "title":
             other["name"] = "Titles"
-        other["box"] = _union([zone["box"], other["box"]])
+        other["box"] = union([zone["box"], other["box"]])
         # Numbered choices need no gap, so they do not erase the one of the dialogue.
         known = [z["gap"] for z in (zone, other) if not z["marked"]]
         other["gap"] = None if None in known else min(known, default=None)
@@ -648,12 +647,19 @@ class Layouts:
 
     def _recognize(self, lines: list[Line]) -> Screen | None:
         """The screen that explains the text best. Colours only tell similar ones apart."""
+        if not self._known:
+            return None
         best, found = 0.0, None
+        labels = [line for line in lines if readable(line["text"])]
         for screen in self._known:
-            explained = fit(lines, screen["zones"])
+            placed, rest = _split(labels, screen["zones"])
+            explained = _fit(placed, rest)
             if explained < MIN_FIT:
                 continue
-            score = explained + TINT * _tint(lines, screen["zones"])
+            # Tint also includes prices and other unreadable rows.
+            if len(labels) != len(lines):
+                placed, _ = _split(lines, screen["zones"])
+            score = explained + TINT * _tint(placed)
             score += STAY if screen is self.current else 0
             if score >= best:  # The newest of two equal ones is the last learned.
                 best, found = score, screen

@@ -228,8 +228,7 @@ def _joined(lines: list[Line]) -> str:
     return text
 
 
-def _box(lines: list[Line]) -> list[float]:
-    boxes = [line["box"] for line in lines]
+def union(boxes: list[list[float]]) -> list[float]:
     left, top = min(box[0] for box in boxes), min(box[1] for box in boxes)
     right, bottom = max(box[0] + box[2] for box in boxes), max(box[1] + box[3] for box in boxes)
     return [left, top, right - left, bottom - top]
@@ -242,7 +241,7 @@ def block(lines: list[Line]) -> Line:
     heights = sorted(line["box"][3] for line in lines)
     result = {
         "text": text[len(lead) :],
-        "box": _box(lines),
+        "box": union([line["box"] for line in lines]),
         "line": heights[len(heights) // 2],
         "rows": len(lines),
     }
@@ -271,10 +270,18 @@ def paragraphs(lines: list[Line]) -> list[Line]:
     # Only lines of the same column share an edge. A title in between keeps the plain rules.
     edges = {id(line): edge for column, edge in _columns(ordered) for line in column}
     groups: list[list[Line]] = []
+    active: list[list[Line]] = []
     for line in ordered:
         edge = edges.get(id(line))
-        # The most recent group is the closest one above.
-        for group in reversed(groups):
+        # The lines are in reading order. Even the tallest compatible next line
+        # can no longer join a group past this gap. Keep output order separately.
+        top = line["box"][1]
+        active = [
+            group
+            for group in active
+            if top - (box := group[-1]["box"])[1] - box[3] <= MAX_GAP * (box[3] * MAX_HEIGHT_RATIO)
+        ]
+        for group in reversed(active):
             size = sum(len(row["text"]) + 1 for row in group) + len(line["text"])
             last = group[-1]
             shared = edge if edge is not None and edges.get(id(last)) == edge else None
@@ -287,4 +294,5 @@ def paragraphs(lines: list[Line]) -> list[Line]:
                 break
         else:
             groups.append([line])
+            active.append(groups[-1])
     return [unit for unit in map(block, groups) if readable(unit["text"])]
