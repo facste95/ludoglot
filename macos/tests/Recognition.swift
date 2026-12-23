@@ -11,7 +11,8 @@ extension Check {
     }
     precondition(
       fast?.text == "LOAD GAME" && fast?.lines.count == 1 && fast?.box == [0.1, 0.55, 0.4, 0.25])
-    let small = WindowOCR.recognize(timeout: 2, accurate: true) { request in
+    let small = WindowOCR.recognize(timeout: 2, accurate: true, vocabulary: ["Revachol"]) { request in
+      precondition(request.customWords == ["Revachol"])
       precondition(request.recognitionLevel == .accurate)
       return [("Small print", 0.8, box), ("Noise", 0.5, box)]
     }
@@ -21,6 +22,44 @@ extension Check {
       return [("Late result", 1, box)]
     }
     precondition(expired?.timedOut == true)
+  }
+
+  /// Small print on a frame without Retina pixels. Its boxes must still refer to that frame.
+  static func checkSmallPrint() {
+    checkSmallPrint("The merchant refuses to trade", points: 16, accurate: false)
+    // Fast Vision can confuse "rn" with "m" even on a larger image.
+    checkSmallPrint("Return to the village elder", points: 14, accurate: true)
+  }
+
+  private static func checkSmallPrint(_ phrase: String, points: CGFloat, accurate: Bool) {
+    let size = CGSize(width: 1280, height: 800)
+    func blank(_ width: Int, _ height: Int) -> CGContext {
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    }
+    let context = blank(Int(size.width), Int(size.height))
+    context.setFillColor(CGColor(red: 0.09, green: 0.11, blue: 0.14, alpha: 1))
+    context.fill(CGRect(origin: .zero, size: size))
+    let rows = 20
+    for i in 0..<rows {
+      context.textPosition = CGPoint(x: 100, y: size.height - 40 - CGFloat(i) * 36)
+      CTLineDraw(
+        CTLineCreateWithAttributedString(
+          NSAttributedString(
+            string: phrase,
+            attributes: [
+              .font: NSFont(name: "Helvetica", size: points)!, .foregroundColor: NSColor.white,
+            ])), context)
+    }
+    let result = WindowOCR.read(context.makeImage()!, picture: false, timeout: accurate ? 90 : 10, accurate: accurate)
+    let found = (result?.lines ?? []).filter { $0["text"] as? String == phrase }
+    print("Small print", points, accurate ? "accurate" : "fast", found.count, "of", rows)
+    precondition(found.count >= rows * 3 / 4, "small text on a frame without Retina pixels")
+    let box = found.first?["box"] as? [Double] ?? [0, 0, 0, 0]
+    precondition(abs(box[0] - 100 / 1280) < 0.01 && box[3] < 0.04, "position \(box)")
+    let large = blank(2560, 1600).makeImage()!
+    precondition(WindowOCR.enlarged(large) === large, "do not slow down a frame with enough pixels")
   }
 
   @MainActor static func checkDenseMenu() async throws {
@@ -142,8 +181,11 @@ extension Check {
     let entry = fit("Impostazioni avanzate della partita online", rows: 1, height: 20, room: 60)
     precondition(entry.size < 18 && entry.height == 20, "one line first \(entry)")
     let text = String(repeating: sentence, count: 20)
+    let paragraph = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 10)])
+    let pages = TranslationCanvas.split(paragraph, width: 120, height: 45)
+    precondition(pages.count > 1 && pages.map { paragraph.attributedSubstring(from: $0).string }.joined() == text)
     let long = fit(text, rows: 2, height: 30, room: 60)
-    precondition(long.pages.count > 1 && long.height <= 60)
+    precondition(long.pages.count > 1 && long.height <= 60 && long.size >= 13)
     precondition(
       long.pages.map { (text as NSString).substring(with: $0) }.joined() == text, "nothing lost")
   }

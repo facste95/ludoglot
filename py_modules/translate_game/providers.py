@@ -16,7 +16,13 @@ from threading import Event
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+
+class TranslationError(RuntimeError):
+    """A safe message for the UI. Do not retry a rejected batch as individual requests."""
+
+
 ROOTS = {
+    "google": "https://translation.googleapis.com/language/translate/v2",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
     "claude": "https://api.anthropic.com/v1",
     "openai": "https://api.openai.com/v1",
@@ -189,7 +195,7 @@ def _root(provider: str, token: str, base: str) -> str:
 
 
 def _headers(provider: str, token: str) -> dict[str, str]:
-    if provider == "gemini":
+    if provider in ("google", "gemini"):
         return {"x-goog-api-key": token}
     if provider == "claude":
         return {"x-api-key": token, "anthropic-version": CLAUDE_VERSION}
@@ -236,6 +242,10 @@ class Remote:
             effort and provider not in ("openai", "claude")
         ):
             raise ValueError("Invalid effort")
+        # Session-local upper bound. Count attempted characters, including failed sends.
+        self.character_limit = 0
+        self.characters = 0
+        self.limit_hit = False
         self._effort = effort
         self._root = _root(provider, token, base)
         self._provider = provider
@@ -243,6 +253,8 @@ class Remote:
         self._request = request or partial(_request, timeout=timeout)
 
     async def models(self) -> list[str]:
+        if self._provider == "google":
+            return ["nmt"]
         reply = await self._send("/models" + MODELS_QUERY.get(self._provider, ""))
         try:
             if self._provider == "gemini":
@@ -259,6 +271,8 @@ class Remote:
         return [name for name in names if self.accepts(name)]
 
     async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
+        if self._provider == "google":
+            raise ValueError("Google Translate only accepts plain text")
         if not self.accepts(model):
             raise ValueError("Invalid model")
         if not isinstance(prompt, str) or not prompt.strip():
@@ -276,8 +290,41 @@ class Remote:
         return text.strip()
 
     def accepts(self, model: object) -> bool:
+        if self._provider == "google":
+            return model == "nmt"
         pattern = MODEL_PATH if self._provider == COMPATIBLE else MODEL_NAME
         return isinstance(model, str) and pattern.fullmatch(model) is not None
+
+    async def translate_texts(self, texts: list[str], target: str) -> list[str]:
+        """Cloud Translation Basic returns one plain-text result per input, in order."""
+        if self._provider != "google":
+            raise ValueError("Not a translation service")
+        # Test the whole page before any await. Reserve a batch before yielding to a
+        # concurrent translation. Never send a partial page because of the ceiling.
+        total = sum(map(len, texts))
+        if self.character_limit and self.characters + total > self.character_limit:
+            self.limit_hit = True
+            raise TranslationError("Google session limit reached. Stop to change the limit.")
+        self.characters += total
+        translated: list[str] = []
+        for start in range(0, len(texts), 128):
+            batch = texts[start : start + 128]
+            body = {"q": batch, "source": "en", "target": target, "format": "text", "model": "nmt"}
+            try:
+                reply = await self._send("", body)
+                items = reply["data"]["translations"]
+                if not isinstance(items, list) or len(items) != len(batch):
+                    raise ValueError
+                for item in items:
+                    value = item["translatedText"]
+                    if not isinstance(value, str) or not value.strip():
+                        raise ValueError
+                    translated.append(value.strip())
+            except (RuntimeError, LookupError, TypeError, ValueError):
+                raise TranslationError(
+                    "Google Translate failed. Check the Cloud Translation API, key, quota and connection."
+                ) from None
+        return translated
 
     def _generation(self, model: str, prompt: str, image: str | None) -> tuple[str, dict[str, Any]]:
         if self._provider == "gemini":

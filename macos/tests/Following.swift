@@ -47,7 +47,7 @@ extension Check {
     precondition(state.onInput && !state.manual && state.reading == "input" && !state.offline)
     state.offline = true
     engine.loading = false
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.start()
     try await expect("the first page needs no input", within: 3) { overlay() != nil }
     engine.reading = ["unchanged": true]
@@ -93,7 +93,7 @@ extension Check {
       state.offline = true
       state.inputs = { 0 }
       engine.loading = false
-      state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+      state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
       state.start()
       try await pause(0.3)
       if reading == "manual" { fire(.g) }
@@ -131,6 +131,19 @@ extension Check {
       rows.map { $0.offsetBy(dx: 0, dy: 60) }, top: 0, limit: 190, smallest: 0.5
     ) { _, _ in 50 }
     precondition(raised.scale == 1 && raised.tops == [20, 80, 140], "pushed up \(raised)")
+    let compact = stack(36, limit: 114)
+    precondition(compact.scale == 1 && compact.tops == [0, 39, 78], "compress gaps before type")
+    let core = CGRect(x: 100, y: 30, width: 120, height: 100)
+    let below = CGRect(x: 120, y: 130, width: 90, height: 50)
+    let right = CGRect(x: 224, y: 30, width: 100, height: 100)
+    let screen = CGRect(x: 0, y: 0, width: 400, height: 200)
+    let frame = TranslationCanvas.panelFrame(core, beside: [below, right], in: screen)
+    let next = TranslationCanvas.panelFrame(below, beside: [core], in: screen)
+    let side = TranslationCanvas.panelFrame(right, beside: [core], in: screen)
+    precondition(frame.contains(core) && frame.maxY <= next.minY && frame.maxX <= side.minX)
+    precondition(TranslationCanvas.readingTime(20) == 3.5)
+    precondition(TranslationCanvas.readingTime(170) == 10)
+    precondition(TranslationCanvas.readingTime(1000) == 18)
     let smaller = stack(60, limit: 120)
     precondition(smaller.scale < 1 && smaller.pages.count == 1 && smaller.tops[0] >= -0.5)
     let long = stack(150, limit: 100)

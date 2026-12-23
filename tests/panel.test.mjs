@@ -843,6 +843,9 @@ test("recorded shortcuts show button names and On input ignores motion", async (
   await render();
   field("Reading preset").onChange({ data: -2 });
   await render();
+  assert.equal(field("Enhanced OCR").checked, false);
+  field("Enhanced OCR").onChange(true);
+  await render();
   field("Record shortcut").onClick();
   await render();
   view.buttonEvent(0, 4, true);
@@ -855,6 +858,7 @@ test("recorded shortcuts show button names and On input ignores motion", async (
   field("Start").onClick();
   await render();
   assert.equal(view.started.onInput, true);
+  assert.equal(view.started.enhancedOCR, true);
   view.focusEvent({ focusedApp: { appid: 123 } });
   await settle();
   const beats = () => view.calls.filter((m) => m === "heartbeat").length;
@@ -911,4 +915,27 @@ test("the automatic session can learn once and stay hidden until resumed", async
   field("Show translation").onClick();
   await render();
   assert.ok(field("Learn this screen"));
+});
+
+test("Google Translate needs no model list and cannot become the layout reader", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  field("Provider").onChange({ data: "google" });
+  await render();
+  assert.equal(field("Cloud Translation API key").bIsPassword, true);
+  assert.equal(field("Character limit per session").selectedOption, 10000);
+  field("Character limit per session").onChange({ data: 1000 });
+  await render();
+  assert.equal(field("Character limit per session").selectedOption, 1000);
+  assert.equal(field("One model for everything"), undefined);
+  assert.equal(field("Model ID"), undefined);
+  field("Cloud Translation API key").onChange({ target: { value: "fake" } });
+  await render();
+  assert.equal(field("Start").description, "Allow text sharing.");
+  field("Deep analysis").onChange(true);
+  await render();
+  assert.equal(field("Start").description, "Choose a model for Deep analysis.");
+  assert.equal(view.elements.filter(e => e.props.label === "Provider" &&
+    e.props.rgOptions.some(o => o.data === "google")).length, 1);
 });

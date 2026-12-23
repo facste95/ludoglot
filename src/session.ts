@@ -26,6 +26,7 @@ type Reading = {
 };
 export type Status = {
   diag?: Reading;
+  googleUsage?: { characters: number; limit: number; blocked: boolean };
   canSnap?: boolean;
   blocks?: Block[];
   panels?: PanelBox[];
@@ -90,6 +91,7 @@ export type Settings = {
   area?: number[];
   manual?: boolean;
   onInput?: boolean;
+  enhancedOCR?: boolean;
   shortcut?: Shortcut;
   pauseShortcut?: Shortcut;
   position: Position;

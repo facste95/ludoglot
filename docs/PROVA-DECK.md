@@ -1,6 +1,6 @@
 # Guida di prova su Steam Deck (Decky Loader)
 
-> **Stato delle verifiche.** Nessuna prova fisica su Steam Deck è stata ancora eseguita. Il plugin 0.4.0 è stato provato con Steam simulato sul bundle compilato. La suite automatica copre chiamate RPC, OCR, catture e CLI simulati. Contorno dell'area, overlay a menu chiusi e controller vanno verificati sul dispositivo. Per `Qwen3 1.7B` e `Qwen3 4B` sono stati verificati solo metadati ufficiali, licenza (`Apache-2.0`), dimensioni e SHA-256.
+> **Stato delle verifiche.** Nessuna prova fisica su Steam Deck è stata ancora eseguita. Il plugin 0.5.0 è stato provato con Steam simulato sul bundle compilato. La suite automatica copre chiamate RPC, OCR, catture e CLI simulati. Contorno dell'area, overlay a menu chiusi e controller vanno verificati sul dispositivo. Per `Qwen3 1.7B` e `Qwen3 4B` sono stati verificati solo metadati ufficiali, licenza (`Apache-2.0`), dimensioni e SHA-256.
 
 Questa guida serve per installare e verificare in Gaming Mode lo ZIP di prova `Ludoglot.zip`, senza modificare SteamOS e senza privilegi di root.
 
@@ -34,13 +34,13 @@ Se avevi già installato `TranslateGame` segui questi passi.
 
 ## 3. Installazione locale da ZIP
 
-1. Prendi `Ludoglot.zip` dalla consegna `out/Ludoglot-0.4.0/` e copialo sullo Steam Deck, per esempio in `Downloads`. Puoi confrontare `shasum -a 256 Ludoglot.zip` con la riga di `SHA256SUMS`. Se parti dal sorgente, `npm ci && npm run check` genera lo stesso pacchetto in `out/Ludoglot.zip`.
+1. Prendi `Ludoglot.zip` dalla consegna `out/Ludoglot-0.5.0/` e copialo sullo Steam Deck, per esempio in `Downloads`. Puoi confrontare `shasum -a 256 Ludoglot.zip` con la riga di `SHA256SUMS`. Se parti dal sorgente, `npm ci && npm run check` genera lo stesso pacchetto in `out/Ludoglot.zip`.
 2. Passa in **Gaming Mode** e premi il pulsante **Quick Access (`...`)**.
 3. Apri **Decky**, poi le impostazioni con l'icona dell'ingranaggio, e attiva la modalità sviluppatore (**Developer**).
 4. Nella scheda sviluppatore scegli **Install Plugin from ZIP** e seleziona `Ludoglot.zip`.
 5. Apri **Ludoglot** dall'elenco dei plugin di Decky.
 
-Con un gioco aperto il titolo del pannello riporta il nome del gioco seguito da **Ludoglot 0.4.0**. Se la versione non compare stai usando un plugin precedente.
+Con un gioco aperto il titolo del pannello riporta il nome del gioco seguito da **Ludoglot 0.5.0**. Se la versione non compare stai usando un plugin precedente.
 
 ---
 
@@ -100,6 +100,7 @@ Per la prima prova scegli una schermata ferma con una frase inglese semplice.
 
 ### Traduzione in posizione e aggiornamento automatico
 
+- **Enhanced OCR.** In **Screen** attivalo se il testo è piccolo o poco contrastato. Prima della lettura Tesseract riceve l'area con contrasto adattato per zone e dimensioni raddoppiate. Coordinate e colori restano quelli originali. Se la lettura rallenta o alcune parole scompaiono, prova **Custom** su una zona più piccola o disattiva il filtro. È spento inizialmente e si salva per gioco all'avvio della sessione con un profilo.
 - **Più blocchi sul posto senza modello visivo.** Tesseract `5.5.6` estrae testo e coordinate. Le righe di una stessa battuta o scelta diventano un blocco, fino a 96 per lettura, nella posizione dell'originale. In lettura automatica compaiono insieme. In manuale ciascuna compare appena è pronta. Numeri isolati e contatori come `FPS`, `CPU`, `GPU` e temperature vengono scartati. Ogni blocco stabile compare nella sua zona, usa lo spazio libero sotto di sé, poi riduce il carattere e infine scorre se il testo non entra.
 - **Ciclo senza rilettura.** Per non tradurre il proprio overlay, dopo aver mostrato i blocchi la cattura si ferma per circa 3,6 s. Poi l'overlay viene nascosto e la lettura riprende dopo due fotogrammi puliti. Il ciclo continua anche se la scena non cambia.
 - **Esito dell'ultima lettura.** A sessione attiva, in cima al pannello una riga dice che cosa è successo all'ultima lettura. Resta visibile quando riapri il menu e la lettura va in pausa. Mostra solo conteggi e messaggi fissi, mai il testo letto.
@@ -130,23 +131,29 @@ Per la prima prova scegli una schermata ferma con una frase inglese semplice.
 - **Due pagine dello stesso menu.** Vengono riconosciute come schermate diverse, per esempio `Pause menu - Controls` e `Pause menu - Settings`.
 - **Dove le modifichi.** A sessione ferma il pannello elenca le schermate salvate. Puoi spegnere **Translate this screen**, scegliere per ogni zona **One block**, **Separate labels** o **Do not translate** e usare **Forget this screen**. I colori per zona si scelgono solo sul Mac.
 - **Chi traduce.** La traduzione resta al modello scelto in **Translation**, anche locale.
-- **Quale modello scegliere.** Un servizio esterno o una CLI che legge le immagini. Se il modello accetta solo testo, un servizio esterno riceve le sole righe con le posizioni. In locale serve `Gemma 4 E2B + vision`. Se la traduzione usa già un servizio esterno viene proposto quello.
+- **Quale modello scegliere.** Un servizio esterno o una CLI che legge le immagini. Se il modello accetta solo testo, un servizio esterno riceve le sole righe con le posizioni. In locale serve `Gemma 4 E2B + vision`. Se la traduzione usa già un servizio generativo esterno viene proposto quello.
 - **Se il raggruppamento non va bene.** A sessione attiva premi **Learn again**, poi ripeti il comando sulla schermata da imparare. La schermata nuova sostituisce quella riconosciuta.
 - **Consenso.** Con un servizio esterno o una CLI serve un consenso separato, valido per una sessione. Vengono inviati l'immagine dell'area scelta e il testo letto. Possono esserci costi o consumo di quota.
 - **Se il modello sbaglia o non risponde.** La traduzione continua con il raggruppamento generico.
 
 Gli stili grafici automatici delle versioni precedenti non ci sono più. I vecchi file `styles.json` restano nei profili ma non vengono letti.
 
+#### Come verificare Enhanced OCR
+
+Apri un menu fermo con caratteri piccoli, seleziona **Manual** e prova prima con il filtro spento. Ferma la sessione, attiva **Enhanced OCR** e leggi di nuovo la stessa area. Confronta nomi, numeri, parole mancanti e posizione dei riquadri. Controlla anche una scena priva di testo, dove il filtro può aumentare il tempo di lettura.
+
+Nelle prove di Opus con Tesseract su 72 immagini sintetiche a 1280 × 800, la quota di parole corrette è passata dall'81% al 98%. Su altre 46 immagini con caratteri diversi è passata dall'83% al 99%. Sono prove in emulazione. Restano da misurare sul Deck la velocità, il consumo e la resa con i caratteri dei giochi reali. Il filtro riguarda le letture con coordinate, mentre i vecchi profili a banda singola continuano a usare la lettura originale.
+
 ### Sezione Modes
 
 **Modes** riunisce traduzione, contesto, aspetto e tempi.
 
 - **Base style.** Scegli carattere (**Sans serif**, **Serif**, **Monospace**), dimensione, colore del testo, sfondo e opacità. **Same as the game** segue la dimensione del testo originale. Una dimensione scelta vale per uno schermo alto 800 pixel e si adatta agli altri. Se una traduzione lunga non entra il carattere si riduce comunque. **Automatic** segue il colore di fondo del gioco. Con opacità ridotta può trasparire il testo originale. Avvia la traduzione per salvare lo stile nel profilo. Senza profilo la modifica è temporanea.
-- **Paragrafi e menu con Hy-MT3.** Ogni paragrafo e ogni scelta è una richiesta intera. Sul Deck le richieste vanno una alla volta. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
+- **Paragrafi e menu con Hy-MT3.** Di norma ogni paragrafo e ogni scelta viaggiano interi. Per conservare tasti e segnaposto, le parti di testo attorno a questi simboli vengono tradotte separatamente. Sul Deck le richieste vanno una alla volta. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
 - **Reasoning effort nelle API.** Con OpenAI `gpt-6-luna` e Claude `claude-haiku-5-5`, scegli `none` per disattivare il ragionamento. Per Haiku viene impostato anche lo sforzo minimo `low`. **Default** lascia la scelta al servizio. Usalo se il modello non supporta questo parametro.
-- **Translation.** In **Provider** scegli **On this Deck**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (Ollama incluso), **Codex CLI · OpenAI** oppure **Claude Code CLI · Anthropic**. I modelli locali sono `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` e `Gemma 4 E2B · experimental`.
-- **One model for everything.** Compare quando la traduzione usa un servizio esterno, una CLI oppure `Gemma 4 E2B` locale. Se lo attivi, lo stesso modello traduce, segue il contesto e, con **Deep analysis** attiva, impara i layout.
-- **Context analysis.** Parte da **Off**. Accetta un modello locale diverso da `Hy-MT3 1.8B`, un servizio esterno, una CLI oppure **Combine with translation**. Con `Hy-MT3 1.8B` come traduttore quest'ultima scelta non è disponibile. Traduzione e contesto locali possono usare modelli diversi, per esempio `Hy-MT3 1.8B` per la traduzione e Qwen3 per il contesto. Due modelli locali diversi usano più memoria.
+- **Translation.** In **Provider** scegli **On this Deck**, **Google Translate · Cloud API**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (Ollama incluso), **Codex CLI · OpenAI** oppure **Claude Code CLI · Anthropic**. I modelli locali sono `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` e `Gemma 4 E2B · experimental`.
+- **One model for everything.** Compare quando la traduzione usa un servizio generativo esterno, una CLI oppure `Gemma 4 E2B` locale. Se lo attivi, lo stesso modello traduce, segue il contesto e, con **Deep analysis** attiva, impara i layout.
+- **Context analysis.** Parte da **Off**. Accetta un modello locale diverso da `Hy-MT3 1.8B`, un servizio esterno, una CLI oppure **Combine with translation**. Con Google Translate o `Hy-MT3 1.8B` come traduttore quest'ultima scelta non è disponibile. Traduzione e contesto locali possono usare modelli diversi, per esempio `Hy-MT3 1.8B` per la traduzione e Qwen3 per il contesto. Due modelli locali diversi usano più memoria.
 - **Narrative analysis.** Con il contesto attivo, apri **Narrative options** e scegli quali informazioni conservare durante la sessione. **Character names and aliases** segue nomi e alias espliciti, **Places and setting** i luoghi e **Current scene** gli eventi utili a capire le battute successive. **Glossary and translation checks** raccoglie suggerimenti, inserimento automatico, terminologia, tono e controlli su numeri e negazioni. Le regole del glossario hanno sempre la precedenza.
 - **Timing.** Apri **Frequency and timeouts** per personalizzare il preset scelto in **Screen**.
 
@@ -154,9 +161,22 @@ Più modelli locali insieme usano più RAM. Se nessun ruolo è locale basta inst
 
 #### Quante richieste partono
 
-- Con **Combine with translation**, o con **One model for everything**, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi esterni due o più blocchi nuovi viaggiano insieme, nell'ordine di lettura, fino a 96 blocchi e 3.200 caratteri per richiesta. La richiesta porta le regole del glossario che servono e, a un modello diverso da `Hy-MT3 1.8B`, gli ultimi paragrafi già usciti dallo schermo. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. In questo caso l'analisi usa i tempi della traduzione.
+- Con **Combine with translation**, o con **One model for everything**, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi generativi esterni due o più blocchi nuovi viaggiano insieme, nell'ordine di lettura, fino a 96 blocchi e 3.200 caratteri per richiesta. La richiesta porta le regole del glossario che servono e, a un modello diverso da `Hy-MT3 1.8B`, gli ultimi paragrafi già usciti dallo schermo. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. In questo caso l'analisi usa i tempi della traduzione.
 - Puoi scegliere lo stesso servizio o la stessa CLI in **Translation** e in **Context analysis** come scelte separate. In quel caso le richieste di contesto restano separate dalla traduzione. Partono solo quando l'analisi è attiva e prevista dai tempi scelti. Non c'è un numero fisso di richieste per riga.
 - **Deep analysis** usa una sola richiesta per ogni schermata nuova. Le letture successive riusano la schermata salvata senza richieste. Dopo tre errori di fila smette di provare finché non premi **Learn again**.
+
+#### Google Translate · Cloud API
+
+1. Abilita la [Cloud Translation API](https://console.cloud.google.com/apis/library/translate.googleapis.com) nel tuo progetto Google Cloud. Controlla fatturazione, quote e [tariffe per carattere](https://cloud.google.com/translate/pricing). Crea una chiave limitata a questa API.
+2. In **Modes → Translation** scegli **Google Translate · Cloud API**. Inserisci la chiave in **Cloud Translation API key**. Rimane in memoria e viene trasmessa nell'intestazione HTTPS. Il profilo può ricordare il servizio, il modello fisso `nmt` e il limite scelto.
+3. Scegli **Character limit per session**. Il limite predefinito è 10.000 caratteri. Puoi scegliere anche 1.000, 50.000, 100.000 o **Unlimited**. La sessione mostra il conteggio e segnala le richieste bloccate. Se il gruppo di testi supera il residuo, Ludoglot lo ferma prima dell’invio. Il contatore include anche i tentativi falliti. Una nuova sessione riparte da zero.
+4. Scegli la lingua di arrivo e autorizza l'invio del testo per la sessione. Prova **Manual** su una pagina ferma prima di usare la lettura automatica. Per tornare offline scegli un modello locale anche per le eventuali analisi.
+
+Google richiede la [fatturazione attiva](https://docs.cloud.google.com/translate/docs/setup). Per il testo NMT, [i primi 500.000 caratteri al mese](https://cloud.google.com/translate/pricing) sono coperti da un credito mensile. Superata la soglia si paga a consumo. Ludoglot non conosce il credito residuo né il traffico di altre sessioni o applicazioni. Il limite locale non garantisce una fattura a zero.
+
+Ludoglot usa [Cloud Translation Basic v2](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate). Accorpa i frammenti uguali nella stessa richiesta e inserisce localmente i termini del glossario. Dividere una frase attorno a un termine fisso può influire sulla grammatica. Le voci composte soltanto da termini fissi non richiedono traduzione. Se la richiesta viene rifiutata, verifica chiave, API, quota e connessione.
+
+Google Translate non riceve immagini o cronologia. Per **Context analysis** o **Deep analysis** scegli un altro modello. Il modello di contesto può suggerire termini, ma il traduttore Google non usa il riassunto della scena. Un servizio di analisi esterno può ricevere dati aggiuntivi secondo i consensi indicati vicino a **Start**.
 
 #### Servizi esterni e CLI
 
@@ -207,6 +227,14 @@ Il modello non può sostituire una tua regola. I termini salvati dalle versioni 
 
 ---
 
+### Prova dei dialoghi e dei menu nella 0.5.0
+
+1. Scegli Hy-MT3, italiano e sostituzione sul posto. Entra in una conversazione e avanza di una battuta. Controlla che il prefisso `YOU` diventi `TU` e che i nomi ricorrenti rimangano riconoscibili. Prova anche con una voce del tuo glossario per il personaggio.
+2. Passa dalla pausa alle impostazioni. Se entrambe mostrano `SAVE GAME` e `LOAD GAME`, la traduzione di `QUICK SAVE` deve essere sempre `SALVATAGGIO RAPIDO`. Le voci isolate fuori da questi menu vengono affidate al modello.
+3. Prova un paragrafo che supera lo spazio disponibile. La durata delle pagine va da 3,5 a 18 secondi, calcolata a circa 17 caratteri al secondo. Ricontrolla dopo un cambio di schermata.
+
+I nomi riconosciuti automaticamente restano in memoria per la sessione. Le traduzioni possono essere salvate nella cache se attivata. Un nome riconosciuto in seguito non modifica le traduzioni già memorizzate. Hy-MT3 riceve i nomi come suggerimenti e traduce una frase alla volta, quindi può sbagliare genere e registro. Google usa il glossario esplicito senza questi suggerimenti automatici.
+
 ## 6. Console in una finestra di anteprima
 
 Ludoglot non apre un ingresso HDMI e non usa la videocamera. Su Deck legge solo l'app che Steam mostra tramite Gamescope.
@@ -224,7 +252,7 @@ Questo percorso non è stato provato su un Deck né con una scheda fisica.
 
 ### Nessuna traduzione dopo Start
 
-1. Controlla che il titolo del pannello riporti **Ludoglot 0.4.0**.
+1. Controlla che il titolo del pannello riporti **Ludoglot 0.5.0**.
 2. Chiudi sia Quick Access sia il menu Steam e aspetta gli eventuali cinque secondi.
 3. Riapri il pannello e leggi l'esito dell'ultima lettura in cima.
 
@@ -295,7 +323,7 @@ Esegui i passi in ordine su una sessione di gioco offline **senza progressi non 
 
 ### B. Installazione, offline e traduzione sul posto
 
-- [ ] Installazione di `Ludoglot.zip` riuscita. Titolo del pannello con **Ludoglot 0.4.0**. Vecchio `TranslateGame` rimosso dopo l'eventuale copia manuale.
+- [ ] Installazione di `Ludoglot.zip` riuscita. Titolo del pannello con **Ludoglot 0.5.0**. Vecchio `TranslateGame` rimosso dopo l'eventuale copia manuale.
 - [ ] Download da zero di `Hy-MT3 1.8B`. Verifica annullamento, rete interrotta, nuovo tentativo e rimozione confermata di un modello di prova senza danneggiare installazioni valide.
 - [ ] **Offline reale.** Spegni il Wi-Fi, apri un gioco offline, lascia **Entire screen** e `Italian`, premi **Start** e chiudi Quick Access.
 - [ ] **Più blocchi e composizione.** A pannello chiuso compaiono più traduzioni nei rispettivi punti senza modello visivo. Il controller continua a comandare il gioco.

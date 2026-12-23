@@ -7,6 +7,7 @@ export type Choice = {
 };
 export type AI = {
   linked?: boolean;
+  googleLimit?: number;
   translation: Choice;
   analysis: Choice;
   layout?: Choice;
@@ -29,6 +30,7 @@ export const providers: Record<string, string> = {
   joint: "Combine with translation",
   codex: "Codex CLI · OpenAI",
   "claude-code": "Claude Code CLI · Anthropic",
+  google: "Google Translate · Cloud API",
   gemini: "Google Gemini",
   claude: "Anthropic Claude",
   openai: "OpenAI",
@@ -53,6 +55,8 @@ export function needsConsent(ai: AI) {
 }
 export function connectionOk(c: Choice) {
   if (["codex", "claude-code"].includes(c.provider)) return !c.token && !c.base;
+  if (c.provider === "google")
+    return c.model === "nmt" && !!c.token.trim() && !c.base && !c.effort;
   if (c.provider !== "compatible")
     return ["gemini", "claude", "openai"].includes(c.provider) && !!c.token.trim() && !c.base;
   try {
@@ -91,7 +95,7 @@ function valid(c: Choice) {
   );
 }
 function canLearn({ layout, imageConsent }: AI) {
-  if (!layout || !valid(layout)) return false;
+  if (!layout || layout.provider === "google" || !valid(layout)) return false;
   return layout.provider === "local" ? layout.model === "gemma4-e2b" : imageConsent === true;
 }
 export function canSend(ai: AI) {
@@ -102,6 +106,8 @@ export function canSend(ai: AI) {
   }
   return (
     valid(ai.translation) &&
+    ai.analysis.provider !== "google" &&
+    (ai.translation.provider !== "google" || (!ai.linked && ai.analysis.provider !== "joint")) &&
     (ai.analysis.provider === "joint"
       ? ai.translation.provider !== "local" || ai.translation.model !== "hy-mt3"
       : ai.analysis.provider === "off" || valid(ai.analysis)) &&

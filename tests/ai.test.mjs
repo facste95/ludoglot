@@ -185,3 +185,16 @@ test("provider changes preserve user timings and switch only the preset translat
   const custom = { ...pace(500, true), translation: [123, 45] };
   assert.deepEqual(changeProvider(custom, false), custom);
 });
+
+test("Google Translate is text-only and requires a key and consent", () => {
+  const google = choice("google", "nmt", { token: "synthetic" });
+  const ai = session(google, OFF, true);
+  assertCanSend(ai, true);
+  assert.equal(localModel(ai), "ocr-only");
+  assertCanSend({ ...ai, consent: false }, false);
+  assertCanSend(session({ ...google, token: "" }, OFF, true), false);
+  assertCanSend(session(google, choice("joint"), true), false);
+  assertCanSend(session(LOCAL, google, true), false);
+  assertCanSend({ ...ai, deep: true, imageConsent: true, layout: google }, false);
+  assertCanSend({ ...ai, deep: true, imageConsent: true, layout: CLOUD[0] }, true);
+});

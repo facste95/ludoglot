@@ -60,7 +60,19 @@ import SwiftUI
       state.permission, "windows", state.windows.count)
     precondition(
       state.models.filter { $0.id != "gemma-vision" }.count >= 5 && state.languages.count == 10)
+    state.translation.provider = "google"
+    precondition(!state.translation.valid && state.translation.model == "nmt")
+    precondition(state.googleLimit == 10000)
+    state.consent = true
+    state.googleLimit = 1000
+    precondition(!state.consent)
+    state.translation.token = "synthetic"
+    precondition(state.translation.valid && state.needsConsent && !state.canJoin && !state.canLink)
+    state.deep = true
+    precondition(state.reader.provider == "off" && !state.needsImages)
+    state.deep = false
     state.translation.provider = "gemini"
+    precondition(state.translation.token.isEmpty)
     state.translation.token = "fake"
     state.consent = true
     state.translation.provider = "compatible"
@@ -89,6 +101,7 @@ import SwiftUI
     state.analysis.provider = "off"
     state.translation.provider = "local"
     checkReaderChoice()
+    checkSmallPrint()
     try await checkDenseMenu()
     try await checkModes()
     try await checkModeLanguage()
@@ -390,7 +403,7 @@ import SwiftUI
   @MainActor static func checkSecondPress(_ window: NSWindow) async throws {
     let (state, engine) = manualState(window) { true }
     engine.loading = false
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.start()
     try await pause(0.3)
     fire(.g)
@@ -416,7 +429,7 @@ import SwiftUI
     fire(.g)
     try await expect("shown again", within: 2) { overlay() != nil }
     precondition(engine.feeds.last?["again"] == nil)
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result() }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result() }
     fire(.g)
     try await expect("a page without text hides the old one", within: 2) { overlay() == nil }
     state.stop()
@@ -434,7 +447,7 @@ import SwiftUI
     let drawing = CGContext(
       data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-    state.scan = { _, _, picture, _, _, _ in
+    state.scan = { _, _, picture, _, _, _, _ in
       precondition(picture, "the page to learn is the one just read")
       return WindowOCR.Result(lines: [["text": "Test"]], picture: drawing?.makeImage())
     }
@@ -461,7 +474,7 @@ import SwiftUI
 
     state.deep = false
     state.offline = true
-    state.scan = { _, _, picture, _, _, _ in
+    state.scan = { _, _, picture, _, _, _, _ in
       precondition(!picture)
       return WindowOCR.Result(lines: [["text": "Test"]])
     }

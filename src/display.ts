@@ -7,6 +7,27 @@ export function overlayPosition(band: Band, preferred: Position): Position {
   return preferred === "top" ? "bottom" : "top";
 }
 
+/** Approximate reading time for one visible page, bounded for short and dense text. */
+export function readingTime(characters: number) {
+  return Math.round(Math.min(18000, Math.max(3500, (characters * 1000) / 17)));
+}
+
+export function scrollPage(
+  height: number,
+  content: number,
+  line: number,
+  characters: number,
+  elapsed: number,
+) {
+  if (height <= 0 || content <= height || !(line > 0)) return { top: 0, delay: 0 };
+  // Move by whole lines. The browser clamps the final step to the bottom.
+  const step = Math.max(1, Math.floor((height + 0.5) / line)) * line;
+  const pages = 1 + Math.ceil((content - height) / step);
+  const duration = readingTime((characters * height) / content);
+  const index = Math.floor(elapsed / duration) % pages;
+  return { top: Math.min(content - height, index * step), delay: duration - (elapsed % duration) };
+}
+
 export function subtitlePages(text: string, limit: number): string[] {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid limit");
   const chars = Array.from(text.trim().replace(/\s+/gu, " "));
@@ -79,7 +100,7 @@ export function widenLabel(
   node.style.fontSize = `${fontSize(view.innerHeight, label)}px`;
   node.style.whiteSpace = "nowrap";
   // A label looks better a little smaller than far outside its place.
-  const needed = node.scrollWidth * 0.85;
+  const needed = node.scrollWidth * 0.94;
   node.style.whiteSpace = "normal";
   const sides = label.sides.map((side) => side * across);
   const place = widened(x * across, w * across, needed, sides, label.align);

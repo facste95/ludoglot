@@ -828,12 +828,14 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         for bad_pair in (
             {"shortcut": "upper", "pauseShortcut": [45, 44]},
             {"manual": True, "onInput": True},
+            {"enhancedOCR": 1},
         ):
             self.assertFalse((await plugin.start(GAME, True, {**PAGE, **bad_pair}))["active"])
         config = {
             **PAGE,
             "manual": False,
             "onInput": True,
+            "enhancedOCR": True,
             "shortcut": [1, 4],
             "pauseShortcut": {"device": "evdev", "keys": [29, 36]},
         }

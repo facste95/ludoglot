@@ -38,6 +38,55 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(scene.close)
         return scene
 
+    async def test_a_changed_button_amount_or_negation_is_a_new_page(self) -> None:
+        area = [0.0, 0.0, 1.0, 1.0]
+        for first, second in [
+            ("Press [A] to unlock the door", "Press [B] to unlock the door"),
+            ('PRESS "K" TO OPEN INVENTORY', 'PRESS "L" TO OPEN INVENTORY'),
+            ("Pay 15 coins to the guard", "Pay 16 coins to the guard"),
+            ("Pay 1.5 coins to the guard", "Pay 15 coins to the guard"),
+            ("You can open the door now", "You can not open the door now"),
+            ("Enable subtitles: ON", "Enable subtitles: OFF"),
+        ]:
+            scene = await self.scene()
+            row = {"text": first, "box": [0.1, 0.1, 0.8, 0.04]}
+            scene.page([row], area, lambda: b"", snapshot=True)
+            updated = [{**row, "text": second}]
+            self.assertFalse(scene.unchanged(updated, area, exact=True), second)
+            scene.page(updated, area, lambda: b"", snapshot=True)
+            self.assertEqual(scene.texts, [second])
+
+    async def test_context_labels_stay_on_the_matching_menu(self) -> None:
+        scene = await self.scene()
+
+        async def page(*labels: str) -> list[str]:
+            lines = [
+                {"text": t, "box": [0.1, 0.1 + 0.12 * i, 0.2, 0.04]} for i, t in enumerate(labels)
+            ]
+            scene.page(lines, [0, 0, 1, 1], lambda: b"", snapshot=True)
+            await scene.blocks.wait_for_labels()
+            return [b["text"] for b in scene.info()["blocks"]]
+
+        menu = ("DIAMONDS", "250 DIAMONDS", "EXPANSION", "CELL GRID")
+        self.assertEqual((await page(*menu))[:2], ["DIAMANTI", "250 DIAMANTI"])
+        self.assertEqual(await page("DIAMONDS", "CLUBS"), ["it:DIAMONDS", "it:CLUBS"])
+        self.assertEqual((await page(*menu))[0], "DIAMANTI")
+        scene.roles.rules["Diamonds"] = "Gemme"
+        self.assertEqual((await page(*menu))[0], "it:DIAMONDS")
+        self.assertEqual((await page("CONTROLS", "MOVEMENT", "HIGHLIGHT"))[-1], "EVIDENZIA")
+
+        # The same action must keep its wording in the pause menu and settings.
+        saves = ("SAVE GAME", "LOAD GAME", "QUICK SAVE")
+        self.assertEqual((await page(*saves))[-1], "SALVATAGGIO RAPIDO")
+        settings = ("SETTINGS", "RESOLUTION", "On", *saves)
+        self.assertEqual(
+            (await page(*settings))[2:],
+            ["Attivo", "SALVA PARTITA", "CARICA PARTITA", "SALVATAGGIO RAPIDO"],
+        )
+        self.assertEqual(await page("On", "QUICK SAVE"), ["it:On", "it:QUICK SAVE"])
+        scene.roles.rules["Save"] = "Salva"
+        self.assertEqual((await page(*saves))[-1], "it:QUICK SAVE")
+
     async def test_a_label_knows_the_free_space_beside_it(self) -> None:
         scene = await self.scene()
         rows = [("OFF", 0.5, 0.05), ("SHADOWS", 0.3, 0.12), ("QUALITY", 0.8, 0.1)]

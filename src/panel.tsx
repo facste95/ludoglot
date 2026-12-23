@@ -168,12 +168,13 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const opts = config.options ?? {};
   const display = "replace";
   const translator = translation.provider === "local" ? choice("local", config.model) : translation;
-  const canLink = translator.provider !== "local" || translator.model === "gemma4-e2b";
+  const google = translator.provider === "google";
+  const canLink = !google && (translator.provider !== "local" || translator.model === "gemma4-e2b");
   const linked = canLink && opts.linked === true;
   const deep = opts.deep === true;
   const reader = linked ? translator : layout;
   const needsImages = deep && !["off", "local"].includes(reader.provider);
-  const allowJoint = translation.provider !== "local" || config.model !== "hy-mt3";
+  const allowJoint = !google && (translation.provider !== "local" || config.model !== "hy-mt3");
   const remote = translation.provider !== "local";
   const [consent, setConsent] = useState(false);
   useEffect(() => {
@@ -187,6 +188,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   }
   const ai: AI = {
     translation: translator,
+    ...(google ? { googleLimit: opts.googleLimit ?? 10000 } : {}),
     linked,
     analysis: linked ? choice("joint") : analysis,
     consent,
@@ -215,7 +217,8 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (role === "translation" && remote !== (value.provider !== "local") && ai.timing) {
       options.timing = changeProvider(ai.timing, remote);
     }
-    if (role === "translation" && value.provider === "local" && value.model !== "gemma4-e2b")
+    if (role === "translation" &&
+        (value.provider === "google" || (value.provider === "local" && value.model !== "gemma4-e2b")))
       options.linked = false;
     change({
       options,
@@ -226,7 +229,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
 
   function toggleDeep(on: boolean) {
     // The service that already translates is the simplest first choice.
-    if (on && !linked && layout.provider === "off" && remote) {
+    if (on && !linked && layout.provider === "off" && remote && canLink) {
       updateRole("layout", translation, { deep: true });
       return;
     }
@@ -272,7 +275,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (draftArea) return "Confirm or cancel the selection.";
     if (conflict) return conflict;
     if (!allowJoint && ai.analysis.provider === "joint")
-      return "Hy-MT3 only translates. Choose another model for context.";
+      return "Choose a separate context model or turn context off.";
     if (!installed) return "Install " + missing.map((m) => names[m] ?? m).join(", ") + ".";
     if (deep && reader.provider === "off") return "Choose a model for Deep analysis.";
     if (needsImages && !images) return "Allow image sharing.";
@@ -288,6 +291,16 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   return (
     <>
       <PanelSection title={`${game.name} · Ludoglot ${LUDOGLOT_VERSION}`}>
+        {session.active && session.googleUsage && (
+          <PanelSectionRow>
+            <div role="status">
+              Google · {session.googleUsage.characters.toLocaleString()}
+              {session.googleUsage.limit ? " / " + session.googleUsage.limit.toLocaleString() : ""}
+              {" characters this session"}
+              {session.googleUsage.blocked && " · Request blocked by limit"}
+            </div>
+          </PanelSectionRow>
+        )}
         {outcome && (
           <PanelSectionRow>
             <div role="status">{outcome}</div>
@@ -338,7 +351,9 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <ToggleField
               label="Allow text sharing for this session"
               description={
-                "Translation · " +
+                google && ["off", "local"].includes(ai.analysis.provider)
+                  ? "Send recognized text to Google Translate. API charges may apply."
+                  : "Translation · " +
                 recipient(ai.translation) +
                 " · Context · " +
                 recipient(ai.analysis) +
@@ -470,6 +485,22 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 local={config.model}
                 change={(v) => updateRole("translation", v)}
               />
+              {google && (
+                <PanelSectionRow>
+                  <DropdownItem
+                    label="Character limit per session"
+                    description="Counts attempted characters from Start to Stop. Google's monthly usage is separate."
+                    selectedOption={ai.googleLimit}
+                    rgOptions={[1000, 10000, 50000, 100000, 0].map((data) => ({
+                      data, label: data ? data.toLocaleString() : "Unlimited",
+                    }))}
+                    onChange={({data}) => {
+                      revoke();
+                      change({options: {...opts, googleLimit: data}});
+                    }}
+                  />
+                </PanelSectionRow>
+              )}
               {canLink && (
                 <PanelSectionRow>
                   <ToggleField
@@ -705,6 +736,14 @@ function AreaSettings({
                 : { manual: data === 0, onInput: data === -2 },
             )
           }
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField
+          label="Enhanced OCR"
+          description="Increase local contrast and enlarge small text before recognition. Uses more CPU and may slow down reading."
+          checked={config.enhancedOCR === true}
+          onChange={(enhancedOCR) => change({ enhancedOCR })}
         />
       </PanelSectionRow>
       <Shortcuts config={config} change={change} />

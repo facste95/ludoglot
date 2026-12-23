@@ -12,7 +12,8 @@ NO_FILTER = b"\0"
 TSV_COLUMNS = 12
 WORD_LEVEL = "5"  # Rows of other levels describe pages, blocks, paragraphs and lines.
 
-MIN_CONFIDENCE = 30  # Percent. Below it Tesseract reads letters in the scenery.
+MIN_CONFIDENCE = 30
+ENHANCED_CONFIDENCE = 50  # Local contrast also makes scenery more likely to resemble text.
 
 
 def _chunk(kind: bytes, body: bytes) -> bytes:
@@ -71,7 +72,32 @@ def _colors(rgb: bytes, width: int, left: int, top: int, right: int, bottom: int
     return result
 
 
-def lines(tsv: str, width: int, height: int, rgb: bytes = b"") -> list[dict[str, Any]]:
+def _clearance(rgb: bytes, width: int, box: tuple[int, int, int, int], color: str) -> list[float]:
+    """Stop at a change across the row, ignoring isolated flecks (as in WindowOCR)."""
+    left, top, right, bottom = box
+    r, g, b = bytes.fromhex(color[1:])
+    offsets = [(top + (bottom - top) * i // 8) * width * RGB_CHANNELS for i in range(1, 8)]
+
+    def edge(start: int, step: int) -> float:
+        for distance in range(min(360, max(12, 8 * (bottom - top)))):
+            x = start + step * distance
+            if not 0 <= x < width:
+                break
+            changes = 0
+            for offset in offsets:
+                pos = offset + x * RGB_CHANNELS
+                delta = max(abs(rgb[pos] - r), abs(rgb[pos + 1] - g), abs(rgb[pos + 2] - b))
+                changes += 2 if delta >= 85 else int(delta >= 36)
+                if changes >= 3:
+                    return min(width, max(0, x - step * 2)) / width
+        return 0.0 if step < 0 else 1.0
+
+    return [edge(left - 3, -1), edge(right + 2, 1)]
+
+
+def lines(
+    tsv: str, width: int, height: int, rgb: bytes = b"", *, enhanced: bool = False
+) -> list[dict[str, Any]]:
     """Join the words of a Tesseract TSV into lines, in the order of the TSV.
 
     Each line has its text and its box, [x, y, width, height] as fractions of the frame.
@@ -81,7 +107,7 @@ def lines(tsv: str, width: int, height: int, rgb: bytes = b"") -> list[dict[str,
         cells = row.split("\t", TSV_COLUMNS - 1)
         if len(cells) < TSV_COLUMNS or cells[0] != WORD_LEVEL or not cells[-1].strip():
             continue
-        if float(cells[10]) < MIN_CONFIDENCE:
+        if float(cells[10]) < (ENHANCED_CONFIDENCE if enhanced else MIN_CONFIDENCE):
             continue
         left, top, across, down = map(int, cells[6:10])
         word = (cells[-1].strip(), left, top, left + across, top + down)
@@ -98,14 +124,11 @@ def lines(tsv: str, width: int, height: int, rgb: bytes = b"") -> list[dict[str,
         ]
         result.append({"text": " ".join(texts), "box": box})
         if rgb and len(rgb) == width * height * RGB_CHANNELS:
-            result[-1].update(
-                _colors(
-                    rgb,
-                    width,
-                    max(0, left),
-                    max(0, top),
-                    min(width, max(rights)),
-                    min(height, max(bottoms)),
-                )
-            )
+            bounds = (max(0, left), max(0, top), min(width, max(rights)), min(height, max(bottoms)))
+            colors = _colors(rgb, width, *bounds)
+            result[-1].update(colors)
+            if "background" in colors and len(result) <= 96:
+                edges = _clearance(rgb, width, bounds, colors["background"])
+                if edges != [0, 1]:
+                    result[-1]["clearance"] = edges
     return result

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Block, PanelBox } from "./session";
 import type { Position } from "./display";
-import { placePanel, fitLabel, widenLabel, labelLook, labelBounds, subtitlePages } from "./display";
+import { placePanel, fitLabel, widenLabel, labelLook, labelBounds, readingTime, scrollPage, subtitlePages } from "./display";
 
 export function Outline({ box }: { box: number[] }) {
   return (
@@ -25,7 +25,7 @@ export function Outline({ box }: { box: number[] }) {
 
 const CJK_LIMIT = 54;
 const DEFAULT_LIMIT = 86;
-const PAGE_MS = 3600;
+
 const LINE_HEIGHT = 1.12;
 
 export function Subtitle({ text, position }: { text: string; position: Position }) {
@@ -36,9 +36,12 @@ export function Subtitle({ text, position }: { text: string; position: Position 
   const [page, setPage] = useState(0);
   useEffect(() => {
     if (pages.length < 2) return;
-    const timer = setInterval(() => setPage((n) => (n + 1) % pages.length), PAGE_MS);
-    return () => clearInterval(timer);
-  }, [pages.length]);
+    const timer = setTimeout(
+      () => setPage((n) => (n + 1) % pages.length),
+      readingTime(Array.from(pages[page]).length),
+    );
+    return () => clearTimeout(timer);
+  }, [page, text]);
   return (
     <div
       role="status"
@@ -74,6 +77,10 @@ export function Subtitle({ text, position }: { text: string; position: Position 
   );
 }
 
+// A Deck refresh can remount a scrolling label. Keep its clock only across
+// that short gap, so a new reading starts on the first page.
+const recentlyHidden = new Map<string, { started: number; timer: ReturnType<typeof setTimeout> }>();
+
 function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
   const ref = useRef<HTMLDivElement>(null);
   const { text, style, line, rows = 1, room } = block;
@@ -94,20 +101,38 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
     return () => view.removeEventListener("resize", fit);
   }, [panel, text, place, height, line, rows, room, style?.size, style?.font]);
   useEffect(() => {
-    // A Deck refresh unmounts every label. Use the same clock across refreshes
-    // so text longer than two pages can still be read in full.
+    const node = ref.current;
+    const view = node?.ownerDocument.defaultView;
+    if (!node || !view) return;
+    const key = JSON.stringify([place, text]);
+    const previous = recentlyHidden.get(key);
+    if (previous) {
+      clearTimeout(previous.timer);
+      recentlyHidden.delete(key);
+    }
+    const started = previous?.started ?? performance.now();
+    const length = Array.from(text).length;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const advance = () => {
-      const node = ref.current;
-      if (!node || node.scrollHeight <= node.clientHeight) return;
-      const line = Number.parseFloat(node.style.fontSize) * LINE_HEIGHT;
-      const step = Math.max(line, node.clientHeight - line);
-      const pages = 1 + Math.ceil((node.scrollHeight - node.clientHeight) / step);
-      node.scrollTop = (Math.floor(performance.now() / 3000) % pages) * step;
+      clearTimeout(timer);
+      const { top, delay } = scrollPage(
+        node.clientHeight, node.scrollHeight, Number.parseFloat(node.style.fontSize) * LINE_HEIGHT,
+        length, performance.now() - started,
+      );
+      node.scrollTop = top;
+      timer = delay ? setTimeout(advance, Math.ceil(delay)) : undefined;
     };
     advance();
-    const timer = setInterval(advance, 300);
-    return () => clearInterval(timer);
-  }, []);
+    view.addEventListener("resize", advance);
+    return () => {
+      view.removeEventListener("resize", advance);
+      clearTimeout(timer);
+      if (timer !== undefined) {
+        clearTimeout(recentlyHidden.get(key)?.timer);
+        recentlyHidden.set(key, { started, timer: setTimeout(() => recentlyHidden.delete(key), 800) });
+      }
+    };
+  }, [place, text, panel, line, rows, room, style?.size, style?.font]);
   const align = style?.align;
   const share = (x: number) => (panel ? ((x - panel.box[0]) / panel.box[2]) * 100 : 0);
   const left = align === "center" || align === "right" ? 0 : share(block.box[0]);

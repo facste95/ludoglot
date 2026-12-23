@@ -22,7 +22,7 @@ extension Check {
     state.area = original
     var present = true
     state.locate = { present ? ($0, false) : nil }
-    state.scan = { _, _, _, _, _, _ in preconditionFailure("selection must not read text") }
+    state.scan = { _, _, _, _, _, _, _ in preconditionFailure("selection must not read text") }
 
     func drag(_ picker: AreaPicker) {
       guard let window = picker.window else { preconditionFailure("missing picker") }

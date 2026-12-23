@@ -158,3 +158,22 @@ test("a readable colour of the game stays as it is", () => {
   assert.equal(labelLook({ color: "#ca3f1a", background: "#131211" }).color, "#ca3f1a");
   assert.equal(labelLook({ color: "#202020", background: "#131211" }).color, "#fff");
 });
+
+test("reading time follows visible content and remains bounded", async () => {
+  const { readingTime } = await import("../src/display.ts");
+  assert.equal(readingTime(0), 3500);
+  assert.equal(readingTime(170), 10000);
+  assert.equal(readingTime(2000), 18000);
+});
+
+test("only overflowing labels advance, in whole lines, through the last line and back", async () => {
+  const { scrollPage } = await import("../src/display.ts");
+  assert.deepEqual(scrollPage(80, 80, 12, 340, 5000), { top: 0, delay: 0 });
+  assert.deepEqual(scrollPage(0, 100, 12, 340, 5000), { top: 0, delay: 0 });
+  const page = (ms) => scrollPage(80, 200, 12, 425, ms);
+  assert.deepEqual(page(0), { top: 0, delay: 10000 });
+  assert.deepEqual(page(9999), { top: 0, delay: 1 });
+  assert.equal(page(10000).top, 72);
+  assert.equal(page(20000).top, 120);
+  assert.equal(page(30000).top, 0);
+});

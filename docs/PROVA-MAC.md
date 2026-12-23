@@ -1,6 +1,6 @@
 # Guida di prova su macOS Apple Silicon
 
-Ludoglot 0.4.0 per **Mac Apple Silicon (`arm64`) con macOS 14 o successivo** è un'app nativa locale firmata ad hoc. Usa lo stesso nucleo Python del plugin Steam Deck, collegato con pipe private. Cattura la sola finestra scelta con CoreGraphics e legge in memoria il testo inglese e le sue coordinate con Apple Vision.
+Ludoglot 0.5.0 per **Mac Apple Silicon (`arm64`) con macOS 14 o successivo** è un'app nativa locale firmata ad hoc. Usa lo stesso nucleo Python del plugin Steam Deck, collegato con pipe private. Cattura la sola finestra scelta con CoreGraphics e legge in memoria il testo inglese e le sue coordinate con Apple Vision.
 
 L'interfaccia è in inglese. Questa guida riporta i nomi dei comandi come compaiono nell'app. La lingua di arrivo predefinita è l'italiano.
 
@@ -21,11 +21,11 @@ L'interfaccia è in inglese. Questa guida riporta i nomi dei comandi come compai
 
 ## Prova con la versione pronta
 
-La consegna si trova in `out/Ludoglot-0.4.0/`. Contiene `Ludoglot.app`, `Ludoglot-macOS-arm64.zip`, `Ludoglot.zip` per Decky e `SHA256SUMS`. Per controllare l'archivio calcola `shasum -a 256 Ludoglot-macOS-arm64.zip` e confronta il risultato con la riga di `SHA256SUMS`.
+La consegna si trova in `out/Ludoglot-0.5.0/`. Contiene `Ludoglot.app`, `Ludoglot-macOS-arm64.zip`, `Ludoglot.zip` per Decky e `SHA256SUMS`. Per controllare l'archivio calcola `shasum -a 256 Ludoglot-macOS-arm64.zip` e confronta il risultato con la riga di `SHA256SUMS`.
 
 Per la prima prova usa una schermata ferma con una frase inglese semplice e resta offline.
 
-1. Apri `Ludoglot.app`. Il titolo della finestra deve essere **Ludoglot 0.4.0**. Un titolo senza versione indica una copia precedente.
+1. Apri `Ludoglot.app`. Il titolo della finestra deve essere **Ludoglot 0.5.0**. Un titolo senza versione indica una copia precedente.
 2. Se compare **Screen Recording permission required**, segui la sezione 2 e riapri l'app.
 3. In **Window** scegli la finestra in **Game or video preview**. Se l'hai aperta dopo Ludoglot premi **Refresh list**.
 4. In **Area to read** lascia **Entire window**.
@@ -117,7 +117,7 @@ La barra laterale ha tre schede, **Window**, **Modes** e **Glossary**. La barra 
 - L'app traduce più blocchi di testo nella posizione letta dall'OCR, anche senza un modello visivo.
 - Le righe di una stessa battuta o scelta diventano un blocco, fino a 96 blocchi per lettura. Ogni blocco compare appena è pronto, nella posizione dell'originale, anche con **Custom**. Numeri isolati e indicatori come `FPS`, `CPU`, `GPU`, `°C` e `ms` vengono scartati. Un contatore che cambia non impedisce la traduzione delle altre scritte.
 - I paragrafi di una stessa colonna condividono un solo riquadro e una sola dimensione. Le voci di menu restano separate e una traduzione più lunga usa lo spazio libero accanto.
-- Il Mac misura il colore dello sfondo e delle lettere di ogni riga e li riusa, salvo i colori scelti in **Base style** o in **Screens**. Un colore illeggibile viene corretto. Per coprire i bordi delle lettere riserva fino a due pixel dentro l’area scelta, solo se le righe vicine lasciano spazio. Nelle colonne riconosce i margini comuni. Se il testo non entra usa lo spazio libero sotto il blocco, poi riduce il carattere e infine mostra più pagine ogni 3,5 secondi.
+- Il Mac misura il colore dello sfondo e delle lettere di ogni riga e li riusa, salvo i colori scelti in **Base style** o in **Screens**. Un colore illeggibile viene corretto. Per coprire i bordi delle lettere riserva fino a due pixel dentro l’area scelta, solo se le righe vicine lasciano spazio. Nelle colonne riconosce i margini comuni. Se il testo non entra usa lo spazio libero sotto il blocco, poi riduce il carattere e infine mostra più pagine. Ogni pagina rimane visibile da 3,5 a 18 secondi, in base alla quantità di testo.
 
 ### Scorciatoie
 
@@ -179,22 +179,36 @@ Gli stili grafici automatici delle versioni precedenti non ci sono più. I vecch
 **Modes** riunisce traduzione, contesto, modello di **Deep analysis**, tempi e modelli installati.
 
 - **Base style.** Scegli carattere (**Sans serif**, **Serif**, **Monospace**), dimensione, colore del testo, sfondo e opacità. **Same as the game** segue la dimensione del testo originale. Una dimensione scelta vale per uno schermo alto 800 pixel e si adatta agli altri. Se una traduzione lunga non entra il carattere si riduce comunque. **Automatic** segue il colore di fondo del gioco. Con opacità ridotta può trasparire il testo originale. Avvia la traduzione per salvare lo stile nel profilo. Senza profilo la modifica è temporanea.
-- **Paragrafi e menu con Hy-MT3.** Ogni paragrafo e ogni scelta è una richiesta intera. Fino a quattro richieste vanno in parallelo. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
+- **Paragrafi e menu con Hy-MT3.** Di norma ogni paragrafo e ogni scelta viaggiano interi. Per conservare tasti e segnaposto, le parti di testo attorno a questi simboli vengono tradotte separatamente. Fino a quattro richieste vanno in parallelo. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
 - **Reasoning effort nelle API.** Con OpenAI `gpt-6-luna` e Claude `claude-haiku-5-5`, scegli **None · no reasoning** per disattivare il ragionamento. Per Haiku viene impostato anche lo sforzo minimo `low`. **Default** lascia la scelta al servizio. Usalo se il modello non supporta questo parametro.
-- **Translation.** In **Service** scegli **On this Mac**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (Ollama incluso), **Codex CLI** oppure **Claude Code CLI**. I modelli locali sono `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` e `Gemma 4 E2B`.
-- **Use this model for every task.** Compare quando il traduttore è un servizio esterno, una CLI oppure `Gemma 4 E2B` locale. Lo stesso modello traduce, segue il contesto e, con **Deep analysis** attiva, impara i layout.
-- **Context analysis.** È facoltativa e parte da **Off**. Accetta un modello locale diverso da `Hy-MT3 1.8B`, un servizio esterno, una CLI oppure **Combine with translation**. Quest'ultima scelta non è disponibile con `Hy-MT3 1.8B`, che traduce soltanto. Due modelli locali diversi usano più memoria.
+- **Translation.** In **Service** scegli **On this Mac**, **Google Translate · Cloud API**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (Ollama incluso), **Codex CLI** oppure **Claude Code CLI**. I modelli locali sono `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` e `Gemma 4 E2B`.
+- **Use this model for every task.** Compare quando il traduttore è un servizio generativo esterno, una CLI oppure `Gemma 4 E2B` locale. Lo stesso modello traduce, segue il contesto e, con **Deep analysis** attiva, impara i layout.
+- **Context analysis.** È facoltativa e parte da **Off**. Accetta un modello locale diverso da `Hy-MT3 1.8B`, un servizio esterno, una CLI oppure **Combine with translation**. Quest'ultima scelta non è disponibile con Google Translate o `Hy-MT3 1.8B`. Due modelli locali diversi usano più memoria.
 - **Narrative analysis.** Con il contesto attivo, scegli quali informazioni conservare durante la sessione. **Character names and aliases** segue nomi e alias espliciti, **Places and setting** i luoghi e **Current scene** gli eventi utili a capire le battute successive. **Glossary and translation checks** raccoglie suggerimenti, inserimento automatico, terminologia, tono e controlli su numeri e negazioni. Le regole del glossario hanno sempre la precedenza.
-- **Deep analysis.** Compare quando l'opzione è attiva in **Window**. Scegli il servizio e il modello che imparano i layout. Se la traduzione usa già un servizio esterno viene proposto quello.
+- **Deep analysis.** Compare quando l'opzione è attiva in **Window**. Scegli il servizio e il modello che imparano i layout. Se la traduzione usa già un servizio generativo esterno viene proposto quello.
+- **Testo piccolo e vocabolario OCR.** La cattura conserva i pixel Retina e le immagini fino a 2,3 megapixel vengono ingrandite prima della lettura. Apple Vision riceve come suggerimenti le voci inglesi del glossario corrente. Per un nome letto male prova a salvare la grafia originale nel glossario e attiva **Accurate OCR for small text**.
 - **Frequency and timeouts.** Contiene **Accurate OCR for small text** e **Adjust timing**. Con **Manual** e **On input** si chiama **Request limits**. I limiti tra richieste non avviano nuove letture.
 - **Models on this Mac.** Il motore `llama-server` è già nell'app. Per ogni modello vedi stato, dimensione, origine e ruoli che lo usano, con **Install** o **Verify** e **Remove**. Durante lo scaricamento la sezione si chiama **Installation on this Mac** e offre **Cancel download**. **Remove** chiede conferma con `Remove this model?`. Per `Gemma 4 E2B + vision` rimuove solo il componente visivo. La rimozione è bloccata a sessione attiva o durante un download.
 
 #### Quante richieste partono
 
 - **Cache delle traduzioni su Mac.** Quando riapri un menu durante la sessione, Ludoglot riusa le righe già tradotte e legge di nuovo le posizioni. Con un profilo, in **Window → Translation cache** puoi scegliere se conservare 500, 5.000 o 20.000 righe tra sessioni. Il database SQLite locale contiene il testo tradotto e impronte delle righe, senza immagini né chiavi API. Le voci usate meno di recente vengono rimosse prima. Lingua, modello e glossario distinguono le traduzioni. A sessione ferma, **Clear cache** svuota tutte le lingue del profilo mantenendo il limite. **Session only** (predefinito) elimina le traduzioni salvate e disattiva il salvataggio. Glossario e schermate restano invariati.
-- Con **Combine with translation**, o con **Use this model for every task**, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi esterni due o più blocchi nuovi viaggiano insieme, nell'ordine di lettura, fino a 96 blocchi e 3.200 caratteri per richiesta. La richiesta porta le regole del glossario che servono e, a un modello diverso da `Hy-MT3 1.8B`, gli ultimi paragrafi già usciti dallo schermo. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. In questo caso l'analisi usa i tempi della traduzione.
+- Con **Combine with translation**, o con **Use this model for every task**, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi generativi esterni due o più blocchi nuovi viaggiano insieme, nell'ordine di lettura, fino a 96 blocchi e 3.200 caratteri per richiesta. La richiesta porta le regole del glossario che servono e, a un modello diverso da `Hy-MT3 1.8B`, gli ultimi paragrafi già usciti dallo schermo. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. In questo caso l'analisi usa i tempi della traduzione.
 - Puoi scegliere lo stesso servizio o la stessa CLI in **Translation** e in **Context analysis** come scelte separate. In quel caso le richieste di contesto restano separate dalla traduzione. Partono solo quando l'analisi è attiva e prevista dai tempi scelti. Non c'è un numero fisso di richieste per riga.
 - **Deep analysis** usa una sola richiesta per ogni schermata nuova. Le letture successive riusano la schermata salvata senza richieste. Dopo tre errori di fila smette di provare finché non premi **Learn again**.
+
+#### Google Translate · Cloud API
+
+1. Abilita la [Cloud Translation API](https://console.cloud.google.com/apis/library/translate.googleapis.com) nel tuo progetto Google Cloud. Controlla fatturazione, quote e [tariffe per carattere](https://cloud.google.com/translate/pricing). Crea una chiave limitata a questa API.
+2. In **Modes → Translation** scegli **Google Translate · Cloud API**. Inserisci la chiave in **Cloud Translation API key**. Rimane in memoria e viene trasmessa nell'intestazione HTTPS. Il profilo può ricordare il servizio, il modello fisso `nmt` e il limite scelto.
+3. Scegli **Character limit per session**. Il limite predefinito è 10.000 caratteri. Puoi scegliere anche 1.000, 50.000, 100.000 o **Unlimited**. La sessione mostra il conteggio e segnala le richieste bloccate. Se il gruppo di testi supera il residuo, Ludoglot lo ferma prima dell’invio. Il contatore include anche i tentativi falliti. Una nuova sessione riparte da zero.
+4. Scegli la lingua di arrivo e autorizza l'invio del testo per la sessione. Prova **Manual** su una pagina ferma prima di usare la lettura automatica. Per tornare offline scegli un modello locale anche per le eventuali analisi.
+
+Google richiede la [fatturazione attiva](https://docs.cloud.google.com/translate/docs/setup). Per il testo NMT, [i primi 500.000 caratteri al mese](https://cloud.google.com/translate/pricing) sono coperti da un credito mensile. Superata la soglia si paga a consumo. Ludoglot non conosce il credito residuo né il traffico di altre sessioni o applicazioni. Il limite locale non garantisce una fattura a zero.
+
+Ludoglot usa [Cloud Translation Basic v2](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate). Accorpa i frammenti uguali nella stessa richiesta e inserisce localmente i termini del glossario. Dividere una frase attorno a un termine fisso può influire sulla grammatica. Le voci composte soltanto da termini fissi non richiedono traduzione. Se la richiesta viene rifiutata, verifica chiave, API, quota e connessione.
+
+Google Translate non riceve immagini o cronologia. Per **Context analysis** o **Deep analysis** scegli un altro modello. Il modello di contesto può suggerire termini, ma il traduttore Google non usa il riassunto della scena. Un servizio di analisi esterno può ricevere dati aggiuntivi secondo i consensi indicati vicino a **Start**.
 
 #### Servizi esterni e CLI
 
@@ -243,6 +257,14 @@ Ogni profilo e lingua ha fino a 100 regole da 160 caratteri per campo. Se il fil
 
 ---
 
+### Prova dei dialoghi e dei menu nella 0.5.0
+
+1. Scegli Hy-MT3, italiano e sostituzione sul posto. Entra in una conversazione e avanza di una battuta. Controlla che il prefisso `YOU` diventi `TU` e che i nomi ricorrenti rimangano riconoscibili. Prova anche con una voce del tuo glossario per il personaggio.
+2. Passa dalla pausa alle impostazioni. Se entrambe mostrano `SAVE GAME` e `LOAD GAME`, la traduzione di `QUICK SAVE` deve essere sempre `SALVATAGGIO RAPIDO`. Le voci isolate fuori da questi menu vengono affidate al modello.
+3. Prova un paragrafo che supera lo spazio disponibile. La durata delle pagine va da 3,5 a 18 secondi, calcolata a circa 17 caratteri al secondo. Ricontrolla dopo un cambio di schermata.
+
+I nomi riconosciuti automaticamente restano in memoria per la sessione. Le traduzioni possono essere salvate nella cache se attivata. Un nome riconosciuto in seguito non modifica le traduzioni già memorizzate. Hy-MT3 riceve i nomi come suggerimenti e traduce una frase alla volta, quindi può sbagliare genere e registro. Google usa il glossario esplicito senza questi suggerimenti automatici.
+
 ## 4. Console in una finestra di anteprima
 
 Ludoglot non apre un ingresso HDMI e non chiede il permesso per la videocamera. Legge il video che un altro programma mostra in una finestra.
@@ -261,7 +283,7 @@ La traduzione compare sul Mac, sopra la finestra dell'anteprima, e non sul telev
 
 ### Nessuna traduzione dopo Start
 
-1. Controlla che il titolo della finestra sia **Ludoglot 0.4.0**.
+1. Controlla che il titolo della finestra sia **Ludoglot 0.5.0**.
 2. Controlla che **Ludoglot** sia abilitata in **Registrazione schermo e audio di sistema**, poi riapri l'app.
 3. Porta in primo piano la finestra scelta e aspetta gli eventuali cinque secondi.
 4. Leggi lo stato e l'esito dell'ultima lettura nella barra in basso.
@@ -311,7 +333,7 @@ La traduzione compare sul Mac, sopra la finestra dell'anteprima, e non sul telev
 
 Ludoglot mantiene i percorsi e il bundle ID della versione precedente.
 
-- **App.** `out/Ludoglot.app`, `out/Ludoglot-0.4.0/Ludoglot.app` o la posizione in cui l'hai spostata.
+- **App.** `out/Ludoglot.app`, `out/Ludoglot-0.5.0/Ludoglot.app` o la posizione in cui l'hai spostata.
 - **Modelli locali.** `~/Library/Application Support/TranslateGame/models/`
 - **Profili.** `~/Library/Application Support/TranslateGame/profiles/<sha256-del-profilo>/` con `1-<lingua>.json` per il glossario, `options.json` per le preferenze e `layout.json` per le schermate. La sottocartella `origins` registra quali termini sono stati aggiunti dal modello.
 - **Nomi dei profili.** `UserDefaults` del bundle `it.translategame.desktop`, chiave `namedProfiles`.
@@ -321,6 +343,18 @@ I profili non salvano chiavi API, token, indirizzi né consensi. `layout.json` c
 ---
 
 ## 7. Che cosa è stato verificato
+
+Per le scritte molto piccole prova **Accurate OCR for small text**. Su un’immagine sintetica 1280 × 800 con Helvetica a 14 punti, la modalità rapida ha confuso più volte “rn” con “m” in “Return”. La modalità accurata ha letto correttamente tutte le 20 ripetizioni della frase. La resa dipende dal carattere e dallo sfondo.
+
+Con la 0.5.0 ho eseguito `macos/test.sh` fino a `STOP OK`. Ho acquisito nuovamente la pausa di *Disco Elysium* e la schermata Expansion di *Writ of Flight* dalle finestre dei giochi. La prova ha usato Apple Vision, Hy-MT3 in italiano e il disegno AppKit su una superficie di 1.470 × 923 punti. Ha mostrato tutti i blocchi selezionati, rispettivamente 34 e 17. Ho controllato separatamente un dialogo salvato di 7 blocchi.
+
+Ho ripetuto le letture di 16 schermate con gli stessi dati OCR per ogni versione. Ho misurato i rettangoli disegnati da AppKit, inclusi i margini. La 0.4.6 aveva un’intersezione tra i margini di due pannelli nella pausa. La 0.5.0 ha mostrato i 377 blocchi selezionati senza intersezioni fra gli sfondi. In cinque schermate di dialogo in sequenza il prefisso del giocatore è diventato `TU` in tutte le 14 occorrenze. Il nome `Whirling-in-Rags` è rimasto invariato nelle tre schermate in cui compariva. Alcune frasi si ripetono e il modello può ancora sbagliare il senso di una parola, ad esempio “Brief” nella risposta a Kim.
+
+Per la 0.4.6 ho acquisito la pausa di *Disco Elysium* e la schermata Expansion di *Writ of Flight* dalle due finestre aperte. Ho applicato Apple Vision, Hy-MT3 in italiano e il renderer dell’app alle catture, senza analisi esterna. Sono stati mostrati tutti i blocchi selezionati, 34 nella pausa e 17 in Expansion. Ho controllato anche 7 blocchi di un dialogo salvato, con 6 battute nello stesso pannello e il pulsante separato. Per la versione locale di *Writ of Flight* il profilo automatico riconosce l’app dal suo identificativo.
+
+Il controllo geometrico sulle due letture nuove e sulle 14 letture OCR archiviate non ha trovato intersezioni fra le aree massime assegnate ai pannelli e alle etichette esterne. La prova misura gli spazi assegnati. Restano possibili errori di lettura, ombre attorno ai caratteri, nomi tradotti alla lettera e righe parzialmente visibili nel gioco. Per Google ho simulato il servizio senza una chiave reale.
+
+Con la 0.4.5 ho ripetuto la prova con finestre sintetiche e Hy-MT3 e ho riletto con Apple Vision le 14 catture salvate di *Disco Elysium*. Il confronto locale ha distinto dialogo, pausa e opzioni con i tre schemi appresi in precedenza. Non è una misura della precisione di ogni parola.
 
 Con la 0.4.0, su un Mac con *Disco Elysium* in inglese a finestra intera, `Hy-MT3 1.8B` e lettura accurata.
 
@@ -339,18 +373,18 @@ Solo con la 0.2.0.
 Restano fuori da queste prove.
 
 - Un controller fisico. La registrazione dei pulsanti è coperta solo da test simulati.
-- La finestra delle impostazioni usata a mano da avvio ad arresto con la 0.4.0.
+- La finestra delle impostazioni usata a mano da avvio ad arresto con la 0.5.0.
 - Una sessione con traduzione affidata a un servizio esterno, dall'avvio all'arresto.
 - Altri giochi e altre schermate di *Disco Elysium*.
 - Scheda HDMI fisica e OBS.
-- Google Gemini e server compatibili remoti, coperti solo da test automatici con dati simulati.
+- Google Translate, Google Gemini e server compatibili remoti, coperti solo da test automatici con dati simulati.
 - `Qwen3 1.7B` e `Qwen3 4B`, per cui sono stati verificati solo metadati, licenza, dimensione e SHA-256.
 
 ---
 
 ## 8. Checklist rapida di collaudo locale
 
-- [ ] Titolo **Ludoglot 0.4.0** e nessun'altra copia aperta. Con una seconda copia compare **Another copy is open**.
+- [ ] Titolo **Ludoglot 0.5.0** e nessun'altra copia aperta. Con una seconda copia compare **Another copy is open**.
 - [ ] Permesso **Screen Recording** attivo per **Ludoglot**. Modelli e profili precedenti visibili.
 - [ ] Se compili, build riuscita con archivio `b13604` verificato e `bash macos/test.sh` chiuso da `STOP OK`.
 - [ ] Prova offline con `Hy-MT3 1.8B` su una frase ferma. **Entire window**, più scritte tradotte in posizione, pausa al cambio finestra, ripresa, **Stop** e `⌃⌥T`.

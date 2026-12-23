@@ -3,18 +3,28 @@ import AppKit
 @MainActor final class TranslationCanvas: NSView {
   override var isFlipped: Bool { true }
   private var started = ProcessInfo.processInfo.systemUptime
-  private var hasPages = false
+  private var pageDuration: TimeInterval = .infinity
+
+  static func readingTime(_ characters: Int) -> TimeInterval {
+    min(18, max(3.5, Double(characters) / 17))
+  }
+
+  private func keepVisible(_ characters: Int) {
+    let duration = Self.readingTime(characters)
+    pageDuration = pageDuration.isFinite ? max(pageDuration, duration) : duration
+  }
   private var lastPage = 0
   var blocks: [Message] = [] {
     didSet {
       if NSArray(array: oldValue).isEqual(to: blocks) {
-        let page = Int((ProcessInfo.processInfo.systemUptime - started) / 3.5)
-        if hasPages && page != lastPage { needsDisplay = true }
+        if ProcessInfo.processInfo.systemUptime - started >= pageDuration { needsDisplay = true }
         return
       }
       // Polling the same reading must not restart the first page of a long label.
       if oldValue.compactMap({ $0["text"] as? String }) != blocks.compactMap({ $0["text"] as? String }) {
         started = ProcessInfo.processInfo.systemUptime
+        pageDuration = .infinity
+        lastPage = 0
       }
       needsDisplay = true
     }
@@ -36,11 +46,17 @@ import AppKit
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    hasPages = false
-    lastPage = Int((ProcessInfo.processInfo.systemUptime - started) / 3.5)
+    let now = ProcessInfo.processInfo.systemUptime
+    if now - started >= pageDuration {
+      started = now
+      lastPage += 1
+    }
+    pageDuration = .infinity
     NSColor.clear.setFill()
     dirtyRect.fill(using: .copy)
     let zones = blocks.map { rect($0) }
+    let panelRooms = panels.map { envelope($0) }
+    let labelRooms = blocks.filter { $0["panel"] == nil }.map { envelope($0) }
     var gathered: Set<Int> = []
     for (number, panel) in panels.enumerated() {
       let members = blocks.indices.filter {
@@ -49,7 +65,9 @@ import AppKit
       }
       // Until every paragraph is ready, a whole panel would hide the original of the missing ones.
       guard members.count > 1, members.count == panel["count"] as? Int else { continue }
-      drawPanel(panel, members.sorted { zones[$0].minY < zones[$1].minY })
+      let neighbours = panelRooms.indices.filter { $0 != number }.map { panelRooms[$0] }
+      let frame = Self.panelFrame(panelRooms[number], beside: neighbours + labelRooms, in: bounds)
+      drawPanel(panel, members.sorted { zones[$0].minY < zones[$1].minY }, frame: frame)
       gathered.formUnion(members)
     }
     for (i, (block, zone)) in zip(blocks, zones).enumerated()
@@ -77,7 +95,7 @@ import AppKit
   }
 
   /// A label looks better a little smaller than far outside its place.
-  private static let slightlySmaller: CGFloat = 0.85
+  private static let slightlySmaller: CGFloat = 0.94
 
   /// A longer word takes the free space beside its label before it gets much smaller.
   static func widened(
@@ -107,6 +125,35 @@ import AppKit
     return min(max(zone.height, room), bounds.maxY - zone.minY)
   }
 
+  // Reserve the entire space a neighbour may take, including longer labels.
+  private func envelope(_ block: Message) -> CGRect {
+    var zone = rect(block)
+    zone.size.height = room(block, zone)
+    if let sides = block["sides"] as? [Double], sides.count == 2 {
+      zone.origin.x = sides[0] * bounds.width
+      zone.size.width = (sides[1] - sides[0]) * bounds.width
+    }
+    return zone
+  }
+
+  // Share even a very narrow gap. Rounding independent OCR coordinates can
+  // put nominally touching edges a fraction of a point on top of each other.
+  static func panelFrame(_ core: CGRect, beside others: [CGRect], in bounds: CGRect) -> CGRect {
+    let padded = core.insetBy(dx: -6, dy: -4).intersection(bounds)
+    var left = padded.minX, right = padded.maxX, top = padded.minY
+    for near in others where !near.isEmpty && near.insetBy(dx: -6, dy: -4).intersects(padded) {
+      if near.maxX <= core.minX + 0.001 {
+        left = max(left, (near.maxX + core.minX) / 2)
+      } else if near.minX >= core.maxX - 0.001 {
+        right = min(right, (near.minX + core.maxX) / 2)
+      } else if near.maxY <= core.minY + 0.001 {
+        top = max(top, (near.maxY + core.minY) / 2)
+      }
+    }
+    // The lower edge already includes every available point below this panel.
+    return CGRect(x: left, y: top, width: max(1, right - left), height: max(1, core.maxY - top))
+  }
+
   // MARK: Panels
 
   struct Stack {
@@ -129,15 +176,21 @@ import AppKit
     var scale: CGFloat = 1
     while true {
       let heights = wanted.indices.map { height($0, scale) }
+      // Keep the text at its intended size by using spare paragraph spacing first.
+      let gaps = wanted.indices.dropFirst().map(gap)
+      let spare = limit - top - heights.reduce(0, +) - CGFloat(gaps.count) * 2
+      let extra = gaps.reduce(0) { $0 + $1 - 2 }
+      let fraction = extra > 0 ? min(1, max(0, spare / extra)) : 1
+      func spacing(_ i: Int) -> CGFloat { 2 + (gaps[i - 1] - 2) * fraction }
       var tops: [CGFloat] = []
       for i in wanted.indices {
-        let free = i == 0 ? top : tops[i - 1] + heights[i - 1] + gap(i)
+        let free = i == 0 ? top : tops[i - 1] + heights[i - 1] + spacing(i)
         tops.append(max(wanted[i].minY, free))
       }
       var end = limit
       for i in wanted.indices.reversed() {
         tops[i] = min(tops[i], end - heights[i])
-        end = tops[i] - (i == 0 ? 0 : gap(i))
+        end = tops[i] - (i == 0 ? 0 : spacing(i))
       }
       if tops[0] >= top - 0.5 { return Stack(scale: scale, tops: tops, pages: [wanted.indices]) }
       if scale <= smallest {
@@ -151,7 +204,7 @@ import AppKit
             y = top
           }
           tops[i] = y
-          y += heights[i] + (i + 1 < wanted.count ? gap(i + 1) : 0)
+          y += heights[i] + (i + 1 < wanted.count ? spacing(i + 1) : 0)
         }
         pages.append(start..<wanted.count)
         return Stack(scale: scale, tops: tops, pages: pages)
@@ -160,10 +213,10 @@ import AppKit
     }
   }
 
-  private func drawPanel(_ panel: Message, _ members: [Int]) {
+  private func drawPanel(_ panel: Message, _ members: [Int], frame: CGRect) {
     let base = panel["style"] as? Message ?? [:]
-    let area = rect(panel).insetBy(dx: -6, dy: -4).intersection(bounds)
-    let bottom = min(bounds.maxY, max(area.maxY, rect(panel).minY + room(panel, rect(panel)) - 2))
+    let area = rect(panel).insetBy(dx: -6, dy: -4).intersection(frame)
+    let bottom = max(area.maxY, frame.maxY - 2)
     let background = color(base["background"], fallback)
     let left = area.minX + 6
     let right = area.maxX - 4
@@ -180,41 +233,62 @@ import AppKit
       // Translations are often longer, so each paragraph can use the whole width of the column.
       switch style["align"] as? String ?? "left" {
       case "center":
-        zones.append(CGRect(x: left, y: zone.minY, width: right - left, height: zone.height))
+        zones.append(CGRect(x: left, y: zone.minY, width: max(1, right - left), height: zone.height))
       case "right":
-        zones.append(CGRect(x: left, y: zone.minY, width: zone.maxX - left, height: zone.height))
+        zones.append(CGRect(x: left, y: zone.minY, width: max(1, zone.maxX - left), height: zone.height))
       default:
-        zones.append(CGRect(x: zone.minX, y: zone.minY, width: right - zone.minX, height: zone.height))
+        zones.append(CGRect(x: zone.minX, y: zone.minY, width: max(1, right - zone.minX), height: zone.height))
       }
     }
+    // A dense paragraph is easier to read on two pages than in a tiny font.
+    // Respect small originals and an explicit choice of type size.
+    let floorSize = max(Self.minimumSize, min(14, bounds.height * 0.016))
     func content(_ i: Int, _ scale: CGFloat) -> NSAttributedString {
       attributed(
         blocks[members[i]]["text"] as? String ?? "", style: styles[i], on: background,
-        size: max(Self.minimumSize, sizes[i] * scale), align: styles[i]["align"] as? String ?? "left")
+        size: min(sizes[i], max(floorSize, sizes[i] * scale)), align: styles[i]["align"] as? String ?? "left")
     }
-    let smallest = min(1, Self.minimumSize / (sizes.max() ?? Self.minimumSize))
+    let smallest = min(1, floorSize / (sizes.max() ?? floorSize))
     let stack = Self.stack(zones, top: area.minY + 2, limit: bottom, smallest: smallest) { i, scale in
       Self.height(content(i, scale), width: zones[i].width)
     }
-    if stack.pages.count > 1 { hasPages = true }
-    let page = stack.pages[lastPage % stack.pages.count]
+    // A single paragraph may already exceed the entire panel at minimum size.
+    // Show its continuation before advancing to the next group of paragraphs.
+    var pages: [(Range<Int>, NSRange?)] = []
+    for group in stack.pages {
+      let i = group.lowerBound
+      let available = max(1, bottom - stack.tops[i])
+      if group.count == 1, Self.height(content(i, stack.scale), width: zones[i].width) > available {
+        for range in Self.split(content(i, stack.scale), width: zones[i].width, height: available) {
+          pages.append((group, range))
+        }
+      } else {
+        pages.append((group, nil))
+      }
+    }
+    let (page, part) = pages[lastPage % pages.count]
     let end = page.map { stack.tops[$0] + Self.height(content($0, stack.scale), width: zones[$0].width) }
       .max() ?? area.maxY
     let filled = CGRect(
       x: area.minX, y: area.minY, width: area.width,
-      height: min(bottom + 2, max(area.maxY, end + 4)) - area.minY)
+      height: min(frame.maxY, max(area.maxY, end + 4)) - area.minY)
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     let shape = NSBezierPath(roundedRect: filled, xRadius: 4, yRadius: 4)
     shape.addClip()
     background.withAlphaComponent(opacity(base)).setFill()
     shape.fill()
+    var characters = 0
     for i in page {
-      content(i, stack.scale).draw(
+      let full = content(i, stack.scale)
+      let visible = part.map { full.attributedSubstring(from: $0) } ?? full
+      characters += visible.string.count
+      visible.draw(
         with: CGRect(
           x: zones[i].minX, y: stack.tops[i], width: zones[i].width,
           height: .greatestFiniteMagnitude), options: Self.drawing)
     }
+    if pages.count > 1 { keepVisible(characters) }
   }
 
   private static let drawing: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
@@ -308,6 +382,7 @@ import AppKit
     let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
     // A menu entry looks better slightly smaller than on two lines.
     let growing = rows > 1 ? wanted : wanted * 0.75
+    let floorSize = rows > 1 && room >= 18 ? min(wanted, 13) : minimumSize
     var size = wanted
     while true {
       let face: [NSAttributedString.Key: Any] = [.font: font(size)]
@@ -318,25 +393,25 @@ import AppKit
       let broken = words.contains { ($0 as NSString).size(withAttributes: face).width > width }
       if !broken {
         // The box of the original row can be tighter than the height of a font.
-        if needed <= height * (rows > 1 ? 1.02 : 1.3) {
+        if needed <= room && needed <= height * (rows > 1 ? 1.02 : 1.3) {
           return Fit(size: size, height: max(height, min(room, needed)), pages: [whole])
         }
         if size <= growing && needed <= room {
           return Fit(size: size, height: needed, pages: [whole])
         }
       }
-      guard size > minimumSize else {
-        let pages = needed <= room ? [whole] : split(text, face, width: width, height: room)
+      guard size > floorSize else {
+        let pages = needed <= room ? [whole] : split(NSAttributedString(string: text, attributes: face), width: width, height: room)
         return Fit(size: size, height: min(room, max(height, needed)), pages: pages)
       }
-      size = max(minimumSize, size * 0.94)
+      size = max(floorSize, size * 0.94)
     }
   }
 
-  private static func split(
-    _ text: String, _ face: [NSAttributedString.Key: Any], width: CGFloat, height: CGFloat
+  static func split(
+    _ content: NSAttributedString, width: CGFloat, height: CGFloat
   ) -> [NSRange] {
-    let content = NSAttributedString(string: text, attributes: face)
+    let text = content.string
     let setter = CTFramesetterCreateWithAttributedString(content)
     var pages: [NSRange] = []
     var offset = 0
@@ -364,9 +439,9 @@ import AppKit
     let fit = Self.fit(
       text, wanted: wanted, width: width, height: zone.height, room: room, rows: rows,
       font: { Self.font(style, $0) })
-    if fit.pages.count > 1 { hasPages = true }
     let page = (text as NSString).substring(with: fit.pages[lastPage % fit.pages.count])
 
+    if fit.pages.count > 1 { keepVisible(page.count) }
     let content = attributed(
       page, style: style, on: bg, size: fit.size,
       align: style["align"] as? String ?? (rows == 1 ? "center" : "left"))

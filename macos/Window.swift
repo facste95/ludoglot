@@ -28,6 +28,7 @@ struct GameWindow: Identifiable {
     {
       return "steam:632470"
     }
+    if bundle == "local.giocorapido.writ-of-flight" { return "game:Writ of Flight" }
     if owner == "Godot" && title.hasPrefix("Vespro") { return "game:Vespro" }
     return ""
   }
@@ -80,7 +81,7 @@ enum WindowOCR {
   typealias Candidate = (text: String, confidence: Float, box: CGRect)
 
   static func recognize(
-    timeout: Int, accurate: Bool = false,
+    timeout: Int, accurate: Bool = false, vocabulary: [String] = [],
     perform: (VNRecognizeTextRequest) throws -> [Candidate]
   ) -> Result? {
     // Starting the accurate recognizer can also block fast requests in the same process.
@@ -89,6 +90,7 @@ enum WindowOCR {
     request.recognitionLevel = accurate ? .accurate : .fast
     request.recognitionLanguages = ["en-US"]
     request.usesLanguageCorrection = true
+    request.customWords = vocabulary
     let end = ProcessInfo.processInfo.systemUptime + Double(timeout)
     let timer = DispatchWorkItem { request.cancel() }
     DispatchQueue.global().asyncAfter(deadline: .now() + Double(timeout), execute: timer)
@@ -192,7 +194,35 @@ enum WindowOCR {
     }
   }
 
-  // Keep just two flat colours per row. The pixels never leave this scan.
+  // Measure side space on the original pixels. A vertical change can be an
+  // icon, a button border or artwork even if Vision found no text there.
+  private static func clearance(
+    _ row: CGRect, _ base: [Int], _ pixels: UnsafePointer<UInt8>, _ width: Int, _ height: Int
+  ) -> [Double] {
+    let ys = (1...7).map { min(height - 1, max(0, Int(row.minY + row.height * CGFloat($0) / 8))) }
+    func edge(_ start: Int, _ step: Int) -> Double {
+      let reach = min(360, max(12, Int(8 * row.height)))
+      for distance in 0..<reach {
+        let x = start + step * distance
+        if x < 0 || x >= width { break }
+        var changes = 0
+        for y in ys {
+          let offset = 4 * (y * width + x)
+          let delta = max(abs(Int(pixels[offset]) - base[0]),
+                          abs(Int(pixels[offset + 1]) - base[1]),
+                          abs(Int(pixels[offset + 2]) - base[2]))
+          changes += delta >= 85 ? 2 : (delta >= 36 ? 1 : 0)
+          if changes >= 3 {
+            return Double(min(width, max(0, x - step * 2))) / Double(width)
+          }
+        }
+      }
+      return step < 0 ? 0 : 1
+    }
+    return [edge(Int(row.minX) - 3, -1), edge(Int(ceil(row.maxX)) + 2, 1)]
+  }
+
+  // The pixels never leave this scan.
   private static func colors(_ image: CGImage, lines: inout [Message]) {
     guard !lines.isEmpty else { return }
     let w = image.width, h = image.height
@@ -227,6 +257,7 @@ enum WindowOCR {
       else { continue }
       func hex(_ c: [Int]) -> String { String(format: "#%02x%02x%02x", c[0], c[1], c[2]) }
       lines[i]["background"] = hex(background)
+      lines[i]["clearance"] = clearance(row, background, pixels, w, h)
       if let ink = ink(in: row.intersection(bounds), on: background, pixels: pixels, width: w) {
         lines[i]["ink"] = hex(ink)
       }
@@ -235,7 +266,7 @@ enum WindowOCR {
 
   static func scan(
     _ window: GameWindow, band: String, picture: Bool, timeout: Int, area: CGRect = Selection.unit,
-    accurate: Bool = false
+    accurate: Bool = false, vocabulary: [String] = []
   ) -> Result? {
     autoreleasepool {
       guard let image = selectedFrame(window.id) else { return nil }
@@ -254,17 +285,33 @@ enum WindowOCR {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
       }
       guard let area = image.cropping(to: bounds) else { return nil }
-      return read(area, picture: picture, timeout: timeout, accurate: accurate)
+      return read(area, picture: picture, timeout: timeout, accurate: accurate, vocabulary: vocabulary)
     }
   }
 
+  /// Twice the size, for a frame without Retina pixels. Vision skips letters only a few pixels tall.
+  /// A large frame is returned as it is, so that its reading takes no more time or memory.
+  static func enlarged(_ image: CGImage) -> CGImage {
+    let w = image.width * 2, h = image.height * 2
+    guard image.width * image.height <= 1920 * 1200,
+      let ctx = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    else { return image }
+    ctx.interpolationQuality = .high
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return ctx.makeImage() ?? image
+  }
+
   /// Reads the text of an image, with its colours and an optional small copy of it.
-  static func read(_ area: CGImage, picture: Bool, timeout: Int, accurate: Bool) -> Result? {
+  static func read(
+    _ area: CGImage, picture: Bool, timeout: Int, accurate: Bool, vocabulary: [String] = []
+  ) -> Result? {
       guard
         var result = recognize(
-          timeout: timeout, accurate: accurate,
+          timeout: timeout, accurate: accurate, vocabulary: vocabulary,
           perform: { request in
-            try VNImageRequestHandler(cgImage: area).perform([request])
+            try VNImageRequestHandler(cgImage: enlarged(area)).perform([request])
             return (request.results ?? []).compactMap { row -> Candidate? in
               guard let hit = row.topCandidates(1).first else { return nil }
               return (hit.string, hit.confidence, row.boundingBox)

@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 
 COLOR = re.compile(r"#[0-9a-f]{6}", re.ASCII)
-READABLE = 3.0  # Contrast that WCAG asks for large text. Games often use a dim or a red one.
+READABLE = 4.5  # Even a title can shrink to normal text size in a narrow replacement.
 
 
 def is_color(value: object) -> bool:
@@ -44,7 +44,17 @@ def contrast(a: str, b: str) -> float:
 
 
 def legible(ink: str | None, background: str) -> str:
-    """The colour of the game when it can be read, otherwise black or white."""
+    """Retain the tint of a choice or speaker when the sampled ink is too dim."""
     if ink and contrast(ink, background) >= READABLE:
         return ink
-    return max("#ffffff", "#000000", key=lambda color: contrast(color, background))
+    target = max("#ffffff", "#000000", key=lambda color: contrast(color, background))
+    if ink:
+        channels = _channels(ink)
+        if max(channels) - min(channels) >= 20:
+            end = 255 if target == "#ffffff" else 0
+            for step in range(1, 16):
+                mixed = bytes(round(c + (end - c) * step / 16) for c in channels)
+                candidate = "#" + mixed.hex()
+                if contrast(candidate, background) >= READABLE:
+                    return candidate
+    return target

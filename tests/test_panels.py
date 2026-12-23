@@ -4,9 +4,9 @@ from typing import Any
 from translate_game.colors import contrast, distance, legible, middle
 from translate_game.grouping import paragraphs, readable
 from translate_game.layout import Layouts, Screen, _measured_gap, checked_screens, names, units
-from translate_game.panels import gather, inks
+from translate_game.panels import gather, inks, spread
 
-DARK, PALE, RED = "#131211", "#d1d6c1", "#ca3f1a"
+DARK, PALE, RED = "#131211", "#d1d6c1", "#ef5520"
 
 
 def line(text: str, y: float, x: float = 0.65, width: float = 0.24, **look: str) -> dict[str, Any]:
@@ -37,6 +37,10 @@ class ColorsTest(unittest.TestCase):
 
     def test_keeps_a_readable_colour_of_the_game_and_replaces_the_others(self) -> None:
         self.assertEqual(legible(RED, DARK), RED)
+        for bg in [DARK, "#fafafa"]:
+            corrected = legible("#ca3f1a", bg)
+            self.assertGreaterEqual(contrast(corrected, bg), 4.5)
+            self.assertNotIn(corrected, ("#000000", "#ffffff"))
         self.assertGreater(contrast(legible("#202020", DARK), DARK), 7)
         self.assertGreater(contrast(legible("#fefefe", "#ffffff"), "#ffffff"), 7)
 
@@ -69,6 +73,102 @@ class PanelsTest(unittest.TestCase):
         self.assertEqual(
             [readable(t) for t in ("11:00", "2940 x 1912", "Day 1")], [False, False, True]
         )
+
+
+def envelope(item: dict[str, Any]) -> list[float]:
+    """All the space that the overlay may fill for a block or a panel."""
+    x, y, width, _ = item["box"]
+    left, right = item.get("sides", (x, x + width))
+    return [left, y, right, y + item["room"]]
+
+
+class SpaceTest(unittest.TestCase):
+    def layout(self, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[Any]]:
+        found = paragraphs(rows)
+        panels = gather(found, [], rows)
+        spread(found, panels, rows, [0, 0, 1, 1])
+        return found, panels
+
+    def assert_apart(self, items: list[dict[str, Any]]) -> None:
+        for i, item in enumerate(items):
+            a = envelope(item)
+            x, y, width, height = item["box"]
+            self.assertLessEqual(a[0], x)
+            self.assertGreaterEqual(a[2], x + width - 1e-9)
+            self.assertGreaterEqual(a[3], y + height - 1e-9)
+            for other in items[:i]:
+                b = envelope(other)
+                across = min(a[2], b[2]) - max(a[0], b[0])
+                down = min(a[3], b[3]) - max(a[1], b[1])
+                self.assertFalse(across > 1e-9 and down > 1e-9, (item, other))
+
+    def test_two_labels_in_a_row_divide_the_space_between_them(self) -> None:
+        rows = [line("ARCHIVE", 0.9, x=0.4, width=0.06), line("CONTRACTS", 0.9, x=0.5, width=0.08)]
+        found, _ = self.layout(rows)
+        self.assert_apart(found)
+        self.assertGreater(found[0]["sides"][1], 0.46)
+        self.assertLess(found[1]["sides"][0], 0.5)
+
+    def test_diagonal_rows_with_subpixel_overlap_share_their_gap(self) -> None:
+        rows = [
+            line("QWERTY", 0.3, x=0.6, width=0.05),
+            line("VIBRATION", 0.3219, x=0.51, width=0.06),
+        ]
+        found, _ = self.layout(rows)
+        self.assert_apart(found)
+
+    def test_a_widened_label_does_not_grow_over_the_row_below(self) -> None:
+        # The second one is not under the original of the first, only under its wider translation.
+        rows = [line("HELP", 0.2, x=0.45, width=0.03), line("PAUSE MENU", 0.25, x=0.5, width=0.07)]
+        found, _ = self.layout(rows)
+        self.assertGreater(found[0]["sides"][1], found[1]["sides"][0])
+        self.assertAlmostEqual(found[0]["room"], 0.05)
+        self.assert_apart(found)
+
+    def test_a_menu_with_many_columns_never_overlaps(self) -> None:
+        words = ["OFF", "SAVE GAME", "MAP", "CHARACTER SHEET", "HELP", "ZOOM IN"]
+        rows = [
+            line(words[(i * 5 + j) % 6], 0.1 + i * 0.03, x=0.05 + j * 0.19 + i % 3 * 0.02, width=w)
+            for i in range(20)
+            for j, w in enumerate((0.03, 0.09, 0.06, 0.14, 0.04))
+        ]
+        found, panels = self.layout(rows)
+        self.assertEqual((len(found), panels), (100, []))
+        self.assert_apart(found)
+
+    def test_a_price_that_is_not_translated_keeps_its_place(self) -> None:
+        rows = [line("OLD LAMP", 0.3, x=0.3, width=0.1), line("1250", 0.3, x=0.42, width=0.04)]
+        found, _ = self.layout(rows)
+        self.assertEqual(len(found), 1)
+        self.assertLess(found[0]["sides"][1], 0.42)
+
+    def test_a_label_does_not_enter_a_panel_beside_it(self) -> None:
+        rows = [*DIALOGUE, line("GOODBYE", 0.33, x=0.58, width=0.06)]
+        found, panels = self.layout(rows)
+        self.assertEqual(len(panels), 1)
+        self.assert_apart([*panels, *(unit for unit in found if "panel" not in unit)])
+
+    def test_tall_panel_does_not_waste_the_space_beside_a_short_label(self) -> None:
+        row = line("BACK", 0.35, x=0.56, width=0.04)
+        units = paragraphs([row])
+        spread(units, [{"box": [0.72, 0.1, 0.24, 0.8]}], [row], [0, 0, 1, 1])
+        self.assertGreater(units[0]["sides"][1], 0.65)
+        self.assertLess(units[0]["sides"][1], 0.72)
+
+    def test_a_panel_does_not_hide_a_text_beside_its_title(self) -> None:
+        rows = [
+            line("WORK COMPLETE", 0.55, x=0.33, width=0.13),
+            line("TITLE / FREE", 0.55, x=0.54, width=0.1),
+            line("Your first house", 0.58, x=0.33, width=0.2),
+            line("Your title is secure. Keep on building here or", 0.62, x=0.33, width=0.3),
+            line("start a colony beyond the sea.", 0.645, x=0.33, width=0.2),
+        ]
+        found, panels = self.layout(rows)
+        self.assertEqual(len(panels), 1)
+        self.assertEqual(
+            [unit["text"][:10] for unit in found if "panel" in unit], ["Your first", "Your title"]
+        )
+        self.assert_apart([*panels, *(unit for unit in found if "panel" not in unit)])
 
 
 def zone(name: str, unit: str, box: list[float], **more: Any) -> dict[str, Any]:

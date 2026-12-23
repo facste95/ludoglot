@@ -4,6 +4,7 @@ private let startDelay = 5
 private let providerNames = [
   "joint": "Combine with translation", "codex": "Codex CLI", "claude-code": "Claude Code CLI",
   "local": "On this Mac",
+  "google": "Google Translate · Cloud API",
   "gemini": "Google Gemini",
   "claude": "Anthropic Claude",
   "openai": "OpenAI",
@@ -93,6 +94,9 @@ private struct SessionBar: View {
             .font(.callout.weight(.medium))
             .accessibilityLabel("Last scan. " + state.lastOutcome)
         }
+        if !state.googleUsage.isEmpty {
+          Text(state.googleUsage).font(.callout).monospacedDigit()
+        }
         if state.deepActive || !state.layoutScreen.isEmpty { layout }
       } else {
         Toggle(
@@ -176,7 +180,8 @@ private struct SessionBar: View {
       let services = [state.translation, state.effectiveAnalysis].filter { $0.remote }.map(
         destination)
       Text(
-        "Send text, glossary and context to "
+        (state.translation.provider == "google" && !state.effectiveAnalysis.remote
+          ? "Send recognized text to " : "Send text, glossary and context to ")
           + Array(Set(services)).sorted().joined(separator: ", ")
           + " · This session only. Charges may apply.")
     }
@@ -434,11 +439,19 @@ private struct ModesPane: View {
           RoleFields(
             choice: $state.translation,
             providers: [
-              "local", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
+              "local", "google", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
             ],
             local: state.models.filter { $0.id != "gemma-vision" },
             busy: state.busy
           ) { state.loadModels(.translation) }
+          if state.translation.provider == "google" {
+            Picker("Character limit per session", selection: $state.googleLimit) {
+              ForEach([1000, 10000, 50000, 100000], id: \.self) { Text($0.formatted()).tag($0) }
+              Text("Unlimited").tag(0)
+            }
+            Text("Counts attempted characters from Start to Stop. Google’s monthly usage is separate.")
+              .font(.callout).foregroundStyle(.secondary)
+          }
           if state.canLink {
             Toggle("Use this model for every task", isOn: $state.linked)
           }
@@ -555,6 +568,12 @@ struct RoleFields: View {
     switch choice.provider {
     case "off", "joint":
       EmptyView()
+    case "google":
+      SecureField(text: $choice.token, prompt: Text("Required")) {
+        Text("Cloud Translation API key")
+        Text("Kept in memory only. Google charges by character. Only recognized text is sent.")
+      }
+      Text("Translation only. Choose a separate model for Deep analysis.").font(.callout)
     case "codex", "claude-code":
       Text("Install the CLI and sign in first. Requests may use the network and your account quota.")
         .font(.callout)

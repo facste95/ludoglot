@@ -43,7 +43,7 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
     values = {key: config[key] for key in DEFAULTS}
     validate(values["source"], values["target"], values["model"])
     band = values["band"]
-    for key in ("manual", "onInput"):
+    for key in ("manual", "onInput", "enhancedOCR"):
         if key in config:
             if type(config[key]) is not bool or band not in ("whole", "custom"):
                 raise ValueError("Invalid mode")
@@ -89,6 +89,7 @@ class Running:
         self.scene = scene
         self.area = config.get("area", [0, 0, 1, 1])
         self.full = self.band in ("whole", "custom")
+        self.enhanced = config.get("enhancedOCR", False)
         self.manual = config.get("manual", False)
         self.on_input = config.get("onInput", False)
         self.snapshot = self.manual or self.on_input
@@ -148,11 +149,13 @@ class Running:
     async def _read_page(
         self, paths: Paths, frame: bytes, token: tuple[int, int], timeout: int
     ) -> None:
-        table = await recognize(paths.ocr, paths.data, frame, timeout=timeout, tsv=True)
+        table = await recognize(
+            paths.ocr, paths.data, frame, timeout=timeout, tsv=True, enhanced=self.enhanced
+        )
         if token != self._frame_id or not self.enabled.is_set():
             return
         size = self.capture.size
-        detected = lines(table, *size, self.capture.rgb)
+        detected = lines(table, *size, self.capture.rgb, enhanced=self.enhanced)
         if self.on_input:
             if self.scene.texts and self.scene.unchanged(detected, self.area, exact=True):
                 self.scanned = True

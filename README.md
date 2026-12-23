@@ -1,6 +1,6 @@
 # Ludoglot
 
-Ludoglot 0.4.0 è uno strumento locale di prova. Traduce sul posto il testo inglese mostrato da un gioco offline o, su macOS, da una finestra qualsiasi. Un solo nucleo Python serve due interfacce.
+Ludoglot 0.5.0 è uno strumento locale di prova. Traduce sul posto il testo inglese mostrato da un gioco offline o, su macOS, da una finestra qualsiasi. Un solo nucleo Python serve due interfacce.
 
 - **Steam Deck (Decky Loader)** in Gaming Mode, con il pacchetto ZIP locale `out/Ludoglot.zip`.
 - **macOS Apple Silicon (macOS 14+)**, con l'app nativa firmata ad hoc `out/Ludoglot.app` e l'archivio `out/Ludoglot-macOS-arm64.zip`.
@@ -9,11 +9,11 @@ Ludoglot 0.4.0 è uno strumento locale di prova. Traduce sul posto il testo ingl
 
 Le due interfacce sono in inglese. Queste guide riportano i nomi dei comandi come compaiono a schermo. La lingua di arrivo predefinita resta l'italiano.
 
-## Consegna 0.4.0
+## Consegna 0.5.0
 
 La compilazione dal sorgente scrive sempre negli stessi percorsi di `out/`. Questa consegna è copiata anche in una cartella con la versione nel nome.
 
-| File in `out/Ludoglot-0.4.0/` | Uso |
+| File in `out/Ludoglot-0.5.0/` | Uso |
 |---|---|
 | `Ludoglot.app` | App macOS pronta da aprire |
 | `Ludoglot-macOS-arm64.zip` | La stessa app in archivio |
@@ -22,7 +22,31 @@ La compilazione dal sorgente scrive sempre negli stessi percorsi di `out/`. Ques
 
 Per controllare uno dei due ZIP calcola la sua impronta con `shasum -a 256 <file>` e confrontala con la riga corrispondente di `SHA256SUMS`.
 
-Per sapere quale copia stai usando guarda il titolo. Su Mac la finestra principale si chiama **Ludoglot 0.4.0**. Su Deck il pannello mostra **Ludoglot 0.4.0** accanto al nome del gioco. Una copia senza numero di versione nel titolo è una build precedente.
+Per sapere quale copia stai usando guarda il titolo. Su Mac la finestra principale si chiama **Ludoglot 0.5.0**. Su Deck il pannello mostra **Ludoglot 0.5.0** accanto al nome del gioco. Una copia senza numero di versione nel titolo è una build precedente.
+
+## Novità della 0.5.0
+
+- Nei dialoghi Ludoglot riconosce i nomi di chi parla e alcuni luoghi composti. In italiano il giocatore indicato come `YOU` diventa `TU`. Il glossario personale ha la precedenza.
+- Hy-MT3 distribuisce le richieste locali in base alla lunghezza dei testi. In italiano alcune voci di salvataggio, caricamento e impostazioni vengono tradotte direttamente quando la schermata contiene più indizi concordanti.
+- Su Mac i pannelli si dividono lo spazio tra i bordi. Quando una traduzione si allunga, la colonna riduce prima lo spazio fra i paragrafi e poi il corpo del testo.
+- Le pagine lunghe restano visibili da 3,5 a 18 secondi secondo la quantità di testo. Su Deck le etichette scorrono per righe intere e una nuova lettura parte dall’inizio.
+- Le traduzioni in cache delle versioni precedenti vengono ricalcolate al primo utilizzo. I glossari e le schermate salvate restano disponibili.
+
+## Novità della 0.4.6
+
+- **Spazio per le traduzioni** — Prima di allargare un’etichetta, Ludoglot cerca bordi e icone ai lati del testo originale. Le etichette vicine si dividono lo spazio libero e rispettano anche prezzi e valori rimasti in lingua originale. Su Mac un paragrafo troppo lungo per il pannello prosegue a pagine.
+- **Colori** — Il testo automatico punta a un [contrasto di almeno 4,5 a 1](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) sullo sfondo stimato. Quando possibile schiarisce o scurisce la tinta originale. Trasparenza e colori manuali possono ridurre il contrasto effettivo.
+- **Qualità** — Pulizia delle letture OCR e protezione di tasti, combinazioni e segnaposto. Hy-MT3 controlla i numeri, ritenta le risposte ripetitive e usa termini italiani specifici quando riconosce le etichette dei comandi o della schermata Expansion. Il glossario personale ha la precedenza. Le traduzioni in cache precedenti alla 0.4.6 verranno ricalcolate.
+- **Google** — In **Modes → Translation → Character limit per session** scegli il limite locale. Il valore iniziale è 10.000 caratteri. Si azzera con una nuova sessione. Controlla la [quota mensile](https://cloud.google.com/translate/pricing) a parte. Per evitare servizi a consumo usa Hy-MT3 e lascia disattivate le analisi esterne.
+- **Prove** — Le [verifiche su Mac](docs/PROVA-MAC.md) includono *Disco Elysium* e *Writ of Flight*. Il [plugin Deck](docs/PROVA-DECK.md) è stato provato in simulazione.
+
+## Novità della 0.4.5
+
+- **Google Translate · Cloud API** in **Modes → Translation** su Mac e Deck. Usa [Cloud Translation Basic v2](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) con una chiave personale e il consenso per la sessione. Può comportare [costi per carattere](https://cloud.google.com/translate/pricing). Il traduttore riceve solo testo inglese. L'OCR resta locale e Hy-MT3 resta la scelta iniziale.
+- **Enhanced OCR sul Deck** in **Screen**. Aumenta il contrasto zona per zona e ingrandisce il testo per Tesseract. È facoltativo perché richiede più CPU. Le coordinate e i colori degli overlay seguono l'immagine originale.
+- **Testo piccolo su Mac.** La cattura conserva i pixel Retina. Le immagini fino a 2,3 megapixel vengono ingrandite prima della lettura. Apple Vision riceve come suggerimenti le voci inglesi del glossario del gioco, utili per nomi propri e luoghi.
+- **Comandi e dati variabili.** Google e Hy-MT3 lasciano intatti tasti come `[A]`, `[RB]` e segnaposto come `{count}`. Nel confronto delle schermate, un cambio di tasto, prezzo o negazione può rendere nuova una frase anche se il resto è identico.
+- **Verifiche.** Su Mac, prova con finestre sintetiche e Hy-MT3, più una nuova lettura di 14 catture di *Disco Elysium* con i tre schemi già salvati. Il test di Google usa risposte simulate e verifica le dieci destinazioni, le richieste multiple, gli errori e i consensi.
 
 ## Novità della 0.4.0
 
@@ -45,7 +69,7 @@ Il progetto si chiamava **TranslateGame**.
 
 Usa una schermata semplice e ferma con una frase inglese ben leggibile. Resta offline e lascia il modello locale `Hy-MT3 1.8B`.
 
-- **Su macOS.** Apri **Ludoglot.app** e controlla che il titolo riporti **0.4.0**. In **Window** scegli la finestra in **Game or video preview** e lascia **Entire window**. Controlla in **Modes** che la traduzione usi **Hy-MT3 1.8B**. Spunta **Allow reading** nella barra in basso, premi **Start** e riporta in primo piano la finestra scelta.
+- **Su macOS.** Apri **Ludoglot.app** e controlla che il titolo riporti **0.5.0**. In **Window** scegli la finestra in **Game or video preview** e lascia **Entire window**. Controlla in **Modes** che la traduzione usi **Hy-MT3 1.8B**. Spunta **Allow reading** nella barra in basso, premi **Start** e riporta in primo piano la finestra scelta.
 - **Su Steam Deck.** Installa `Ludoglot.zip` dalla modalità sviluppatore di Decky Loader e apri un gioco offline. In **Screen** lascia **Entire screen**. Attiva **Confirm offline play**, premi **Start** e chiudi subito il menu Quick Access (`...`).
 
 Se dopo **Start** non compare nulla, controlla prima la versione nel titolo e poi il permesso **Screen Recording** sul Mac. La riga con l'esito dell'ultima lettura dice se il testo non è stato trovato, è stato scartato oppure è ancora in attesa. Le due guide spiegano ogni messaggio.
@@ -54,7 +78,7 @@ Se dopo **Start** non compare nulla, controlla prima la versione nel titolo e po
 
 - **Giochi online e *Path of Exile 2*.** La lettura continua di giochi online è fuori perimetro. *Path of Exile 2* è bloccato tramite l'AppID Steam `2694490` e, su macOS, tramite i filtri su `PathOfExile`, `PoE2` e sulle finestre `Wine` senza titolo.
 - **macOS Apple Silicon.** La 0.4.0 è stata provata su *Disco Elysium* in lingua inglese con `Hy-MT3 1.8B` e Codex CLI per **Deep analysis**. Sono stati provati dialogo, menu di pausa e opzioni, **On input**, lettura a intervalli, spegnimento e ripresa. La prova completa delle funzioni con finestre sintetiche si è chiusa senza errori. Nessun controller fisico era collegato, quindi la registrazione dei suoi pulsanti è coperta solo da test simulati.
-- **Servizi esterni.** **Deep analysis** è stata provata con richieste reali a Codex CLI (`gpt-6-luna`, sforzo `low`) con risposte in 5–10 s, e con la 0.3.0 a Claude Code (Sonnet). Le API dirette di Anthropic e OpenAI sono state provate solo con la 0.2.0. Google Gemini e i server compatibili remoti sono coperti solo da test automatici con dati simulati.
+- **Servizi esterni.** **Deep analysis** è stata provata con richieste reali a Codex CLI (`gpt-6-luna`, sforzo `low`) con risposte in 5–10 s, e con la 0.3.0 a Claude Code (Sonnet). Le API dirette di Anthropic e OpenAI sono state provate solo con la 0.2.0. Google Translate, Google Gemini e i server compatibili remoti sono coperti solo da test automatici con dati simulati.
 - **Steam Deck fisico.** Non ancora provato su hardware reale. Interfaccia e motore sono coperti da test con Steam simulato. Sul dispositivo restano da verificare gioco offline, codici dei pulsanti, permessi di `/dev/input`, contorno dell'area, overlay a menu chiusi, sfarfallio, latenza, RAM e consumo.
 - **Console tramite scheda di acquisizione.** Il ritaglio del video è stato provato solo con una finestra sintetica. Non sono stati provati una scheda HDMI fisica né OBS.
 - **Modelli locali aggiuntivi.** Per `Qwen3 1.7B` e `Qwen3 4B` sono stati verificati solo metadati ufficiali Hugging Face, licenza (`Apache-2.0`), dimensioni e SHA-256. I pesi non sono inclusi nel repository. Per i modelli locali diversi da `Hy-MT3 1.8B` non ci sono prove su giochi.
@@ -74,8 +98,8 @@ Se dopo **Start** non compare nulla, controlla prima la versione nel titolo e po
 - **Scorciatoie.** Su Mac la scheda **Shortcuts** registra combinazioni di tastiera e di controller per avvio, traduzione e spegnimento. Le iniziali sono `⌃⌥T`, `⌃⌥R` e `⌃⌥H`. Su Deck **Record shortcut** registra da uno a quattro pulsanti. Le iniziali sono **L4 + R4** e **L5 + R5**. I comandi sono passivi e non inviano input al gioco, che però riceve gli stessi pulsanti.
 - **Deep analysis.** Un modello collegato, locale o esterno, impara ogni schermata nuova una volta sola. Le dà un nome e indica le zone, le righe da unire e quelle da ignorare. Il programma misura posizioni e colori. Con **Manual** e **On input** l'apprendimento è automatico, con la lettura a intervalli parte da **Learn this screen**. Le schermate si salvano nel profilo senza testo né immagini. Puoi rinominarle, escluderle o dimenticarle.
 - **Modes.** Una sola sezione riunisce traduzione, analisi del contesto, frequenza e tempi massimi. Il preset si sceglie in **Window** sul Mac e in **Screen** sul Deck. Le opzioni narrative compaiono con il contesto attivo o con il modello unico. In lettura manuale non c'è un intervallo OCR automatico.
-- **Un modello o modelli distinti.** Puoi usare la sola traduzione, un unico modello compatibile per tutto oppure scelte separate. Il modello unico si attiva con **Use this model for every task** su Mac e **One model for everything** su Deck. È disponibile con i servizi esterni, con le CLI e con `Gemma 4 E2B` locale.
-- **Quante richieste partono.** Con **Combine with translation**, o con il modello unico, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi esterni due o più blocchi nuovi viaggiano insieme, fino a 96 blocchi e 3.200 caratteri. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. Se scegli lo stesso servizio due volte in ruoli separati, le richieste di contesto restano separate dalla traduzione. **Deep analysis** fa una sola richiesta per ogni schermata nuova. Verso un servizio esterno o una CLI serve un consenso separato e possono esserci costi o consumo di quota. Con un modello locale restano richiesti solo **Allow reading** su Mac e **Confirm offline play** su Deck.
+- **Un modello o modelli distinti.** Puoi usare la sola traduzione, un unico modello compatibile per tutto oppure scelte separate. Il modello unico si attiva con **Use this model for every task** su Mac e **One model for everything** su Deck. È disponibile con i servizi esterni generativi, con le CLI e con `Gemma 4 E2B` locale.
+- **Quante richieste partono.** Con **Combine with translation**, o con il modello unico, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi generativi esterni due o più blocchi nuovi viaggiano insieme, fino a 96 blocchi e 3.200 caratteri. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. Se scegli lo stesso servizio due volte in ruoli separati, le richieste di contesto restano separate dalla traduzione. **Deep analysis** fa una sola richiesta per ogni schermata nuova. Verso un servizio esterno o una CLI serve un consenso separato e possono esserci costi o consumo di quota. Con un modello locale restano richiesti solo **Allow reading** su Mac e **Confirm offline play** su Deck.
 - **Catalogo locale.** Il motore è `llama.cpp` `b13604`. I pesi GGUF si scaricano solo su richiesta da Hugging Face, con verifica di dimensione e SHA-256.
   - `Hy-MT3 1.8B` (~1,35 GB, predefinito, solo traduzione)
   - `Qwen3 0.6B` (~639 MB)
@@ -89,7 +113,7 @@ Se dopo **Start** non compare nulla, controlla prima la versione nel titolo e po
 - **OCR su Mac.** Apple Vision parte in modalità rapida. **Accurate OCR for small text** è facoltativo e la prima lettura può richiedere più tempo. Se la lettura non risponde, disattivalo e riapri Ludoglot. Il riconoscimento accurato si prepara già all'avvio della sessione.
 - **Glossario con tre elenchi.** **My rules** contiene le regole che hai scritto o confermato. **Added by the model** contiene i termini aggiunti dal modello quando è attivo **Add suggestions automatically**. **Suggestions** contiene le proposte non ancora accettate. Il modello non può sostituire una tua regola. Per fare tua una voce del modello usa **Pin** e poi **Save** su Mac, oppure **Save as my rule** su Deck. I termini salvati dalle versioni precedenti restano tra le tue regole. Ogni profilo e lingua ha fino a 100 regole da 160 caratteri per campo.
 - **Base style.** Scegli carattere (**Sans serif**, **Serif**, **Monospace**), dimensione, colore del testo, sfondo e opacità. **Same as the game** segue la dimensione del testo originale. Una dimensione scelta vale per uno schermo alto 800 pixel e si adatta agli altri. Se una traduzione lunga non entra il carattere si riduce comunque. **Automatic** segue il colore di fondo del gioco. Con opacità ridotta può trasparire il testo originale. Avvia la traduzione per salvare lo stile nel profilo. Senza profilo la modifica è temporanea.
-- **Paragrafi e menu con Hy-MT3.** Ogni paragrafo e ogni scelta è una richiesta intera. Su Mac fino a quattro richieste vanno in parallelo. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
+- **Paragrafi e menu con Hy-MT3.** Di norma ogni paragrafo e ogni scelta viaggiano interi. Per conservare tasti e segnaposto, le parti di testo attorno a questi simboli vengono tradotte separatamente. Su Mac fino a quattro richieste vanno in parallelo. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
 - **Reasoning effort nelle API.** Con OpenAI `gpt-6-luna` e Claude `claude-haiku-5-5`, scegli `none` per disattivare il ragionamento. Per Haiku viene impostato anche lo sforzo minimo `low`. **Default** lascia la scelta al servizio. Usalo se il modello non supporta questo parametro.
 - **Cache delle traduzioni su Mac.** Quando riapri un menu durante la sessione, Ludoglot riusa le righe già tradotte e legge di nuovo le posizioni. Con un profilo, in **Window → Translation cache** puoi scegliere se conservare 500, 5.000 o 20.000 righe tra sessioni. Il database SQLite locale contiene il testo tradotto e impronte delle righe, senza immagini né chiavi API. Le voci usate meno di recente vengono rimosse prima. Lingua, modello e glossario distinguono le traduzioni. A sessione ferma, **Clear cache** svuota tutte le lingue del profilo mantenendo il limite. **Session only** (predefinito) elimina le traduzioni salvate e disattiva il salvataggio. Glossario e schermate restano invariati.
 - **Profili.** Il profilo è automatico per i giochi riconosciuti, scelto per nome su Mac oppure un profilo Steam salvato su Deck. Con **No profile** glossario e schermate restano in memoria e non vengono scritti su disco. I profili non salvano chiavi API, indirizzi né consensi.

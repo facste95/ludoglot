@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 import os
 import re
 import secrets
@@ -9,11 +10,14 @@ import sys
 from asyncio.subprocess import DEVNULL, Process
 from collections.abc import Callable
 from contextlib import suppress
+from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 from .catalog import VISION_MODEL
+from .glossary import NUMBER_TOKEN, _has_letters, _trim_fragment, has_numbers, numbers_preserved
 from .providers import _encoded
 
 LOAD_TIMEOUT = 120
@@ -23,15 +27,129 @@ REASONING_MODELS = {"qwen3", "qwen3-1.7b", "qwen3-4b", "gemma4-e2b", VISION_MODE
 TEXT_CONTEXT = 2048
 # Parallel decoding on Apple Silicon. Keep the CPU-only Deck server to one slot.
 HY_SLOTS = 4 if sys.platform == "darwin" else 1
+HY_REPEAT_PENALTY = 1.05
+HY_RETRY_PENALTY = 1.15
 GROUP_LINES = 16
 GROUP_BYTES = 640
+GROUP_TARGET = 140
+GROUP_SPLIT_MIN = 6
 VISION_CONTEXT = 8192  # An image and the list of all the lines on screen.
 HTTP_OK = (b"HTTP/1.0 200", b"HTTP/1.1 200")
 # The kernel kills the server if the plugin dies without closing it. Linux only.
 DIE_WITH_PARENT = ["/usr/bin/setpriv", "--pdeathsig", "KILL"]
 
+# Common game and hardware acronyms that should stay uppercase when normalizing all-caps menus.
+# fmt: off
+_ACRONYMS = frozenset({
+    "AI", "AOE", "API", "AR", "ATK", "BGM", "CD", "CHA", "COOP", "CPU", "CRT", "DEF", "DEX",
+    "DLC", "DLSS", "DOT", "DPI", "DPS", "DX", "EULA", "EXP", "FAQ", "FOV", "FPS", "FSR", "FXAA",
+    "GB", "GG", "GHZ", "GP", "GPU", "GSYNC", "HBAO", "HDR", "HOT", "HP", "HUD", "HZ", "ID", "INT",
+    "IP", "KB", "KHZ", "LAN", "LCD", "LED", "LUK", "LVL", "MAG", "MB", "MMO", "MOBA", "MP", "MS",
+    "MSAA", "NAT", "NG", "NPC", "OK", "OLED", "OS", "PC", "PPI", "PVE", "PVP", "PX", "QTE", "RAM",
+    "RES", "RGB", "RNG", "RPG", "RTS", "RTX", "SDK", "SDR", "SFX", "SMAA", "SP", "SPD", "SSAO",
+    "SSD", "STR", "TAA", "TB", "TOS", "TPS", "TV", "UI", "URL", "USB", "UX", "VIT", "VO", "VPN",
+    "VR", "VRAM", "VSYNC", "WAN", "WIS", "XESS", "XP",
+})
+# fmt: on
+_ROMAN = frozenset({"II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII"})
+_CAPS_WORD = re.compile(r"(?<![A-Z0-9])[A-Z]+(?:'[A-Z]+)?(?![A-Z0-9])")
+_REPEAT_PENALTY: ContextVar[float] = ContextVar("hy_repeat_penalty", default=HY_REPEAT_PENALTY)
+_THINK_TAG = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
+_REPLY_PREFIX = re.compile(
+    r"^(?:translation|translated(?:\s+text|\s+result)?|result|traduzione)\s*[:：]\s*",
+    re.IGNORECASE,
+)
+_NOTE_LINE = re.compile(r"^\(?note|^\(?nota|^\(?explanation|^\(?translator'?s note", re.IGNORECASE)
+_PROMPT_ECHO = (
+    "translate the following text into",
+    "note that you should only output",
+    "reference the following translations:",
+)
+_REPEAT_CHAR = re.compile(r"(.)\1{9,}")
+_REPEAT_WORD = re.compile(r"\b(\w{2,})(?:\s+\1){3,}\b", re.IGNORECASE)
+_REPEAT_PHRASE = re.compile(r"(\b\w+(?:\s+\w+){1,5}\b)(?:[\s,;]+\1){2,}", re.IGNORECASE)
+_QUOTE_PAIRS = (('"', '"'), ("“", "”"), ("«", "»"))
+
 
 Progress = Callable[[str], None]
+
+
+def _normalize_caps(text: str) -> tuple[str, bool]:
+    """Turn all-caps English UI labels into sentence case while keeping acronyms intact."""
+    if not text.isupper() or not text.isascii():
+        return text, False
+    changed = False
+
+    def convert(match: re.Match[str]) -> str:
+        nonlocal changed
+        word = match.group()
+        if word == "I":
+            return word
+        if word.startswith("I'"):
+            changed = True
+            return "I" + word[1:].lower()
+        if word in _ACRONYMS or (word in _ROMAN and match.start() > 0):
+            return word
+        if 2 <= len(word) <= 4 and word.isalpha() and not any(c in "AEIOUY" for c in word):
+            return word
+        changed = True
+        return word.lower()
+
+    lowered = _CAPS_WORD.sub(convert, text)
+    if not changed:
+        return text, False
+    # Restore sentence-initial capitalization and capitalize after sentence terminators.
+    result = re.sub(
+        r"(^|[.!?]\s+)([a-z])",
+        lambda m: m.group(1) + m.group(2).upper(),
+        lowered,
+    )
+    return result, True
+
+
+def _clean_reply(source: str, reply: str) -> str:
+    """Strip common small-model wrappers without altering genuine translated content."""
+    text = _THINK_TAG.sub("", reply).strip()
+    if "\n" not in source and "\n" in text:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) >= 2 and _NOTE_LINE.match(lines[1]):
+            text = lines[0]
+    match = _REPLY_PREFIX.match(text)
+    if match and not source.lower().startswith(match.group(0).strip().lower()):
+        stripped = text[match.end() :].strip()
+        if stripped:
+            text = stripped
+    for left, right in _QUOTE_PAIRS:
+        if (
+            len(text) >= 2
+            and text.startswith(left)
+            and text.endswith(right)
+            and left not in source
+            and right not in source
+            and left not in text[1:-1]
+            and right not in text[1:-1]
+        ):
+            unwrapped = text[1:-1].strip()
+            if unwrapped:
+                text = unwrapped
+                break
+    return text
+
+
+def is_degenerate(source: str, reply: str) -> bool:
+    """Detect prompt leakage, repetition loops or runaway hallucinated explanations."""
+    if not reply or not reply.strip():
+        return True
+    lowered = reply.lower()
+    if any(marker in lowered for marker in _PROMPT_ECHO):
+        return True
+    if len(reply) > max(140, len(source) * 5):
+        return True
+    if _REPEAT_CHAR.search(reply) and not _REPEAT_CHAR.search(source):
+        return True
+    if _REPEAT_WORD.search(reply) and not _REPEAT_WORD.search(source):
+        return True
+    return bool(_REPEAT_PHRASE.search(reply) and not _REPEAT_PHRASE.search(source))
 
 
 def prompt(text: str, language: str, glossary: dict[str, str] | None) -> str:
@@ -81,6 +199,68 @@ def _delta(line: bytes) -> tuple[str, str | None]:
         raise RuntimeError("Unreadable model response") from None
 
 
+def _plan_chunks(sources: list[str], slots: int, busy: int = 0) -> list[list[str]]:
+    """Pack short lines into byte-balanced, slot-aligned chunks while keeping per-chunk order."""
+    unique = list(dict.fromkeys(sources))
+    eligible = [
+        (idx, text, len(text.encode()))
+        for idx, text in enumerate(unique)
+        if len(text.encode()) <= GROUP_BYTES
+    ]
+    n = len(eligible)
+    if n < 2:
+        return []
+    total_bytes = sum(size for _, _, size in eligible)
+    min_chunks = max(math.ceil(n / GROUP_LINES), math.ceil(total_bytes / GROUP_BYTES))
+    if slots <= 1:
+        k = min(n // 2, min_chunks)
+    else:
+        active = min(max(0, busy), max(0, slots - 1))
+        waves = max(1, math.ceil((active + min_chunks) / slots))
+        free = waves * slots - active
+        if active > 0 and free > 0 and total_bytes / free > GROUP_TARGET:
+            waves += 1
+        k = min(n // 2, max(min_chunks, waves * slots - active))
+    bins: list[list[tuple[int, str, int]]] = [[] for _ in range(k)]
+    loads = [0] * k
+    # Longest-first packing minimizes max chunk byte size across parallel slots.
+    for item in sorted(eligible, key=lambda entry: entry[2], reverse=True):
+        size = item[2]
+        candidates = [
+            i
+            for i in range(len(bins))
+            if len(bins[i]) < GROUP_LINES and loads[i] + size <= GROUP_BYTES
+        ]
+        if candidates:
+            target = min(candidates, key=lambda i: (loads[i], len(bins[i])))
+            bins[target].append(item)
+            loads[target] += size
+        else:
+            bins.append([item])
+            loads.append(size)
+    # Ensure every chunk has at least 2 rows; borrow from a larger chunk if possible.
+    for bucket in bins:
+        if len(bucket) != 1:
+            continue
+        bucket_bytes = bucket[0][2]
+        for donor in sorted(bins, key=len, reverse=True):
+            if len(donor) < 3:
+                break
+            candidate = min(donor, key=lambda entry: entry[2])
+            if bucket_bytes + candidate[2] <= GROUP_BYTES:
+                donor.remove(candidate)
+                bucket.append(candidate)
+                break
+    chunks = [
+        [text for _, text, _ in sorted(bucket, key=lambda entry: entry[0])]
+        for bucket in bins
+        if len(bucket) >= 2
+    ]
+    # Dispatch heaviest chunks first so no long chunk creates a serial tail.
+    chunks.sort(key=lambda rows: sum(len(s.encode()) for s in rows), reverse=True)
+    return chunks
+
+
 class LocalRuntime:
     """Closing is final: use a new instance to load a model again."""
 
@@ -97,6 +277,7 @@ class LocalRuntime:
         self._socket = Path()
         self._closed = False
         self._lock = asyncio.Lock()
+        self._inflight = 0
 
     async def start(self) -> None:
         async with self._lock:
@@ -110,6 +291,57 @@ class LocalRuntime:
             except (OSError, TimeoutError) as exc:
                 raise RuntimeError("Could not start the model") from exc
 
+    @cached_property
+    def _slots(self) -> asyncio.Semaphore:
+        # Page chunks, individual translations and retries share one llama-server.
+        return asyncio.Semaphore(HY_SLOTS if self._model_id == "hy-mt3" else 1)
+
+    async def _translate_locked_numbers(self, text: str, language: str, *, uppercase: bool) -> str:
+        """Fallback when Hy-MT3 corrupts digits or signs: lock numeric tokens locally."""
+        raw_parts: list[tuple[bool, str]] = []
+        start = 0
+        for match in NUMBER_TOKEN.finditer(text):
+            raw_parts.append((False, text[start : match.start()]))
+            raw_parts.append((True, match.group()))
+            start = match.end()
+        raw_parts.append((False, text[start:]))
+
+        unique: dict[str, tuple[str, str]] = {}
+        for is_num, chunk in raw_parts:
+            if not is_num and _has_letters(chunk):
+                stripped = chunk.strip()
+                if stripped not in unique:
+                    prepared, _ = _normalize_caps(stripped)
+                    unique[stripped] = (prepared, prompt(prepared, language, None))
+
+        async def translate_fragment(
+            stripped: str, prepared: str, instruction: str
+        ) -> tuple[str, str]:
+            raw = await self.generate(instruction)
+            cleaned = _trim_fragment(prepared, _clean_reply(prepared, raw))
+            if is_degenerate(prepared, cleaned):
+                raise RuntimeError("Unreliable model response")
+            return stripped, (cleaned.upper() if uppercase else cleaned)
+
+        translated = dict(
+            await asyncio.gather(
+                *(
+                    translate_fragment(stripped, prepared, instruction)
+                    for stripped, (prepared, instruction) in unique.items()
+                )
+            )
+        )
+
+        parts: list[str] = []
+        for is_num, chunk in raw_parts:
+            if is_num or not _has_letters(chunk):
+                parts.append(chunk)
+            else:
+                lead = chunk[: len(chunk) - len(chunk.lstrip())]
+                tail = chunk[len(chunk.rstrip()) :]
+                parts.append(lead + translated[chunk.strip()] + tail)
+        return "".join(parts)
+
     async def translate(
         self,
         text: str,
@@ -117,64 +349,87 @@ class LocalRuntime:
         glossary: dict[str, str] | None = None,
         progress: Progress | None = None,
     ) -> str:
-        # Hy-MT3 often invents words on all-caps English UI labels. Keep short
-        # acronyms, mixed case, placeholders and glossary-controlled spelling intact.
-        if (
-            self._model_id == "hy-mt3"
-            and not glossary
-            and text.isupper()
-            and text.isascii()
-            and all(c.isalpha() or c in " /-" for c in text)
-            and any(len(word) >= 4 for word in text.split())
-        ):
-            text = " ".join(word if len(word) <= 3 else word.lower() for word in text.split())
-            text = text[:1].upper() + text[1:]
-            return (await self.generate(prompt(text, language, glossary))).upper()
-        return await self.generate(prompt(text, language, glossary), progress=progress)
+        self._inflight += 1
+        try:
+            if self._model_id != "hy-mt3":
+                raw = await self.generate(prompt(text, language, glossary), progress=progress)
+                return _clean_reply(text, raw)
+            # Hy-MT3 often invents words on all-caps English UI labels. Keep acronyms,
+            # mixed case and glossary-controlled spelling intact.
+            prepared, was_caps = _normalize_caps(text) if not glossary else (text, False)
+            # Do not stream early when casing will change or numbers may require repair.
+            stream = progress if not was_caps and not has_numbers(prepared) else None
+            raw = await self.generate(prompt(prepared, language, glossary), progress=stream)
+            reply = _clean_reply(prepared, raw)
+            if was_caps:
+                reply = reply.upper()
+            if is_degenerate(text, reply):
+                token = _REPEAT_PENALTY.set(HY_RETRY_PENALTY)
+                try:
+                    raw = await self.generate(prompt(prepared, language, glossary))
+                finally:
+                    _REPEAT_PENALTY.reset(token)
+                reply = _clean_reply(prepared, raw)
+                if was_caps:
+                    reply = reply.upper()
+                if is_degenerate(text, reply):
+                    raise RuntimeError("Unreliable model response")
+            if not glossary and has_numbers(text) and not numbers_preserved(text, reply):
+                repaired = await self._translate_locked_numbers(text, language, uppercase=was_caps)
+                if not numbers_preserved(text, repaired):
+                    raise RuntimeError("Translation changed a numeric value")
+                return repaired
+            return reply
+        finally:
+            self._inflight -= 1
 
     async def translate_page(self, sources: list[str], language: str) -> dict[str, str]:
         """Run bounded, independently validated batches through the same local server."""
-        # Keep consecutive rows together. Balance the last group to avoid a long serial tail.
-        groups = min(HY_SLOTS, max(1, len(sources) // 4))
+        slots = max(1, HY_SLOTS)
+        chunks = _plan_chunks(sources, slots, busy=self._inflight)
+        if not chunks:
+            return {}
 
-        async def batch(rows: list[str]) -> dict[str, str]:
-            # Bound the context in bytes even when the OCR result is not ASCII.
-            if len(rows) > GROUP_LINES or sum(len(s.encode()) for s in rows) > GROUP_BYTES:
-                mid = len(rows) // 2
-                if not mid:
-                    return {}
-                return await batch(rows[:mid]) | await batch(rows[mid:])
+        async def batch(rows: list[str], *, allow_split: bool = True) -> dict[str, str]:
             if len(rows) < 2:
                 return {}
-            numbered = "\n".join(
-                f"{i}. {s.capitalize() if s.isupper() and len(s) > 3 else s}"
-                for i, s in enumerate(rows, 1)
-            )
+            prepared = [_normalize_caps(" ".join(s.split())) for s in rows]
+            numbered = "\n".join(f"{i}. {text}" for i, (text, _) in enumerate(prepared, 1))
             try:
                 reply = await self.generate(prompt(numbered, language, None))
             except (RuntimeError, OSError):
                 return {}
-            lines = reply.splitlines()
+            lines = [line.strip() for line in reply.splitlines() if line.strip()]
             if len(lines) != len(rows):
+                if allow_split and len(rows) >= GROUP_SPLIT_MIN:
+                    mid = len(rows) // 2
+                    left, right = await asyncio.gather(
+                        batch(rows[:mid], allow_split=False),
+                        batch(rows[mid:], allow_split=False),
+                    )
+                    return left | right
                 return {}
             result = {}
-            for i, (source, line) in enumerate(zip(rows, lines, strict=True), 1):
-                prefix = f"{i}. "
-                if not line.startswith(prefix):
+            for i, (source, (norm, was_caps), line) in enumerate(
+                zip(rows, prepared, lines, strict=True), 1
+            ):
+                match = re.match(rf"^{i}[.．、)]\s*(.+)$", line)
+                if match is None:
+                    if allow_split and len(rows) >= GROUP_SPLIT_MIN:
+                        mid = len(rows) // 2
+                        left, right = await asyncio.gather(
+                            batch(rows[:mid], allow_split=False),
+                            batch(rows[mid:], allow_split=False),
+                        )
+                        return left | right
                     return {}
-                text = line[len(prefix) :].strip()
-                if not text or re.findall(r"\d+", source) != re.findall(r"\d+", text):
+                text = _clean_reply(norm, match.group(1).strip())
+                if not text or not numbers_preserved(source, text) or is_degenerate(source, text):
                     continue
-                result[source] = text.upper() if source.isupper() else text
+                result[source] = text.upper() if was_caps else text
             return result
 
-        count = len(sources)
-        replies = await asyncio.gather(
-            *(
-                batch(sources[i * count // groups : (i + 1) * count // groups])
-                for i in range(groups)
-            )
-        )
+        replies = await asyncio.gather(*(batch(chunk) for chunk in chunks))
         return {key: value for reply in replies for key, value in reply.items()}
 
     async def generate(
@@ -188,14 +443,17 @@ class LocalRuntime:
         message = {"role": "user", "content": _content(instruction, image)}
         request: dict[str, Any] = {"messages": [message]}
         if self._model_id == "hy-mt3":
-            # Use greedy decoding for repeatable menu translations across sessions.
+            # Use greedy decoding with Tencent's recommended repetition penalty for repeatable menus.
+            source_len = len(instruction.rpartition("\n\n")[2])
             request["temperature"] = 0
-            request["max_tokens"] = 1024
+            request["repeat_penalty"] = _REPEAT_PENALTY.get()
+            request["max_tokens"] = min(1024, max(64, source_len * 3 + 48))
         if progress:
             request["stream"] = True
         payload = json.dumps(request).encode()
         try:
-            body = await self._request("POST", "/v1/chat/completions", payload, progress)
+            async with self._slots:
+                body = await self._request("POST", "/v1/chat/completions", payload, progress)
         except OSError as exc:
             raise RuntimeError("Model unreachable") from exc
         return _answer(body)

@@ -202,6 +202,200 @@ def honored(text: str, result: str, rules: dict[str, str]) -> bool:
     return required <= Counter(span.phrase for span in _find(result, required))
 
 
+# Keep controller hints, key bindings and format placeholders intact across translators.
+_KEY_TOKEN = (
+    r"L[123]|R[123]|LB|RB|LT|RT|LS|RS|ZL|ZR|LMB|RMB|MMB|WASD|D-?Pad|"
+    r"Esc(?:ape)?|Enter|Return|Space(?:bar)?|Tab|Shift|Ctrl|Control|Alt|"
+    r"Del(?:ete)?|Backspace|Back|Start|Select|Menu|View|Options|Share|"
+    r"Home|End|PgUp|PgDn|Up|Down|Left|Right|F(?:1[0-2]|[1-9])"
+)
+CONTROL = re.compile(
+    rf"\[(?:[A-Z0-9]|(?i:{_KEY_TOKEN})(?:\s*[+/]\s*(?:[A-Za-z0-9]|(?i:{_KEY_TOKEN})))*)\]"
+    r"|\b(?:L[123]|R[123]|LT|RT|ZL|ZR|LMB|RMB|MMB|RB|(?<!\d )LB)\b"
+    r"|\{[a-zA-Z0-9_.:+-]+\}"
+    r"|(?<!\d)%(?:\d+\$)?[0+-]?\d*(?:\.\d+)?[dsifuxX]"
+)
+QUOTED_CONTROL = re.compile(
+    r"\b(?i:PRESS|TAP|HOLD|HIT|USE|PUSH)\s+(['‘’\"“][A-Z0-9]['’\"”])(?=\s|$|[.,!?:;])"
+)
+NUMBER_TOKEN = re.compile(r"(?:(?<![0-9])(\+)|(?<!\w)([−-]))?((?<!\w)\d+(?:[.,]\d+)*)(?:\s*(%))?")
+_LIGATURES = str.maketrans(
+    {"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
+)
+_INVISIBLE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad]")
+_OCR_PRONOUN_I = re.compile(
+    r"(?:^|(?<=\s))\|(?=\s+(?:am|was|have|had|will|would|can|could|should|must|do|did|"
+    r"don't|didn't|think|know|see|need|want|feel|hear|found|got|made|went|came|took|"
+    r"gave|lost|killed|cannot|can't|won't)\b)"
+)
+_TERMINAL_PUNCT = frozenset(".!?。！？…:;")
+
+
+def control_spans(text: str) -> list[Span]:
+    """Return non-overlapping spans for button prompts, key bindings and placeholders."""
+    spans: list[Span] = [Span(m.start(), m.end(), m.group()) for m in CONTROL.finditer(text)]
+    for match in QUOTED_CONTROL.finditer(text):
+        start, end = match.span(1)
+        if all(end <= s.start or start >= s.end for s in spans):
+            spans.append(Span(start, end, match.group(1)))
+    return sorted(spans)
+
+
+def has_controls(text: str) -> bool:
+    return bool(CONTROL.search(text) or QUOTED_CONTROL.search(text))
+
+
+def controls_preserved(source: str, result: str) -> bool:
+    """Tell whether every control token and quoted key binding survived translation."""
+    required = Counter(match.group() for match in CONTROL.finditer(source))
+    if required:
+        found = Counter(match.group() for match in CONTROL.finditer(result))
+        if not (required <= found):
+            return False
+    for match in QUOTED_CONTROL.finditer(source):
+        key = match.group(1)[1:-1]
+        if not re.search(rf"(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])", result):
+            return False
+    return True
+
+
+def _canonical_number(raw: str) -> str:
+    if "," in raw and "." in raw:
+        last = max(raw.rfind(","), raw.rfind("."))
+        whole = raw[:last].replace(",", "").replace(".", "")
+        return f"{whole}.{raw[last + 1 :]}"
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw) or re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
+        return raw.replace(",", "").replace(".", "")
+    if raw.count(",") == 1 and "." not in raw:
+        return raw.replace(",", ".")
+    return raw
+
+
+def _numbers(text: str) -> list[tuple[str, str, str]]:
+    stripped = CONTROL.sub(" ", text)
+    out: list[tuple[str, str, str]] = []
+    for match in NUMBER_TOKEN.finditer(stripped):
+        plus, minus, digits, percent = match.groups()
+        sign = "+" if plus else ("-" if minus else "")
+        out.append((sign, _canonical_number(digits), percent or ""))
+    return out
+
+
+def has_numbers(text: str) -> bool:
+    return bool(_numbers(text))
+
+
+def numbers_preserved(source: str, result: str) -> bool:
+    """Check that numeric values, signs and percentages match in order."""
+    return _numbers(source) == _numbers(result)
+
+
+_LIGATURE_WORD = re.compile(r"\w*[ﬁﬂﬀﬃﬄﬅﬆ]\w*")
+
+
+def _expand_ligatures(segment: str, blocked: set[str]) -> str:
+    if not blocked:
+        return segment.translate(_LIGATURES)
+
+    def replace(match: re.Match[str]) -> str:
+        word = match.group()
+        return word if word.casefold() in blocked else word.translate(_LIGATURES)
+
+    return _LIGATURE_WORD.sub(replace, segment)
+
+
+def _clean_ocr_segment(segment: str, blocked: set[str]) -> str:
+    text = _expand_ligatures(_INVISIBLE.sub("", segment), blocked)
+    text = re.sub(r"(?<=[a-z])0+(?=[a-z])", lambda m: "o" * len(m.group()), text)
+    text = re.sub(
+        r"(?<=[A-Z]{2})0+(?=[A-Z])|(?<=[A-Z])0+(?=[A-Z]{2})",
+        lambda m: "O" * len(m.group()),
+        text,
+    )
+    text = re.sub(r"(?<=[a-z])1+(?=[a-z])", lambda m: "l" * len(m.group()), text)
+    text = re.sub(r"(?<=[a-z])\|(?=[a-z])", "l", text)
+    text = re.sub(r"(?<=[A-Z])\|(?=[A-Z])", "I", text)
+    text = re.sub(r"(?:^|(?<=\s))\|(?=[a-z]+'[a-z]+\b|[a-z]{2,}\b|'[a-z]+\b)", "I", text)
+    return _OCR_PRONOUN_I.sub("I", text)
+
+
+def clean_ocr(text: str, rules: dict[str, str] | None = None) -> str:
+    """Repair common OCR confusions outside protected controls and glossary terms."""
+    blocked = {k.casefold() for k in rules} if rules else set()
+    protected = control_spans(text)
+    if rules:
+        for term in _find(text, rules, re.IGNORECASE):
+            if all(term.end <= s.start or term.start >= s.end for s in protected):
+                protected.append(term)
+        protected.sort()
+    if not protected:
+        return _clean_ocr_segment(text, blocked)
+    parts: list[str] = []
+    start = 0
+    for span in protected:
+        parts.append(_clean_ocr_segment(text[start : span.start], blocked))
+        parts.append(text[span.start : span.end])
+        start = span.end
+    parts.append(_clean_ocr_segment(text[start:], blocked))
+    return "".join(parts)
+
+
+def _trim_fragment(source: str, translated: str) -> str:
+    """Drop an unsolicited trailing period added by small models to an incomplete fragment."""
+    if (
+        source
+        and source[-1] not in _TERMINAL_PUNCT
+        and translated.endswith((".", "。"))
+        and not translated.endswith("...")
+    ):
+        trimmed = translated[:-1].rstrip()
+        if trimmed:
+            return trimmed
+    return translated
+
+
+async def render_batch(
+    texts: list[str], rules: dict[str, str], translate: Callable[[list[str]], Awaitable[list[str]]]
+) -> dict[str, str]:
+    """Lock glossary terms locally and translate each remaining phrase only once."""
+    pending: dict[str, int] = {}
+    rows: dict[str, tuple[bool, list[str | tuple[int, str]]]] = {}
+    for text in dict.fromkeys(texts):
+        parts: list[str | tuple[int, str]] = []
+        start = 0
+        terms = _find(text, rules, re.IGNORECASE)
+        for span in control_spans(text):
+            if not any(t.start < span.end and t.end > span.start for t in terms):
+                terms.append(span)
+        split = bool(terms)
+        for term in [*sorted(terms), Span(len(text), len(text), "")]:
+            free = text[start : term.start]
+            if _has_letters(free):
+                words = free.strip()
+                parts.extend(
+                    [
+                        free[: len(free) - len(free.lstrip())],
+                        (pending.setdefault(words, len(pending)), words),
+                        free[len(free.rstrip()) :],
+                    ]
+                )
+            else:
+                parts.append(free)
+            parts.append(rules.get(term.phrase, term.phrase))
+            start = term.end
+        rows[text] = (split, parts)
+    values = await translate(list(pending)) if pending else []
+    return {
+        text: "".join(
+            (_trim_fragment(p[1], values[p[0]]) if split else values[p[0]])
+            if isinstance(p, tuple)
+            else p
+            for p in parts
+        )
+        for text, (split, parts) in rows.items()
+    }
+
+
 async def render(
     text: str, rules: dict[str, str], translate: Translate, *, single: bool = False
 ) -> str:

@@ -26,6 +26,7 @@ STORY = {
 FUNCTIONS = ("translation", "analysis", "layout")
 PROVIDERS = (
     "local",
+    "google",
     "gemini",
     "claude",
     "openai",
@@ -116,6 +117,8 @@ def _public(data: dict[str, Any]) -> dict[str, Any]:
         c = data.get(key, {})
         if not isinstance(c, dict) or c.get("provider") not in PROVIDERS:
             continue
+        if c["provider"] == "google" and key != "translation":
+            continue
         model, effort = c.get("model", ""), c.get("effort", "")
         if (
             isinstance(model, str)
@@ -123,6 +126,9 @@ def _public(data: dict[str, Any]) -> dict[str, Any]:
             and effort in ("", "none", "low", "medium", "high", "xhigh", "max")
         ):
             safe[key] = {"provider": c["provider"], "model": model, "effort": effort}
+    limit = data.get("googleLimit")
+    if type(limit) is int and limit in (0, 1000, 10000, 50000, 100000):
+        safe["googleLimit"] = limit
     if style := base_style(data.get("baseStyle")):
         safe["baseStyle"] = style
     for key in ("linked", "deep"):

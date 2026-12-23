@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from .capture import child_env, terminate
 from .cli import CliError
+from .ocr_image import prepare, restore
+from .providers import TranslationError
 from .runtime import DIE_WITH_PARENT
 
 if TYPE_CHECKING:
@@ -33,11 +35,14 @@ async def recognize(
     timeout: float | None = None,
     *,
     tsv: bool = False,
+    enhanced: bool = False,
 ) -> str:
     """Return the text of the frame, or with tsv the position of every word as Tesseract TSV."""
     # Sparse text finds separate writings on a full screen. The variable replaces the
     # "tsv" config file, which is not installed.
     layout = ["11", "-c", "tessedit_create_tsv=1"] if tsv else ["6"]
+    if tsv and enhanced:
+        frame = await asyncio.to_thread(prepare, frame)
     prefix = DIE_WITH_PARENT if sys.platform == "linux" else []
     try:
         process = await asyncio.create_subprocess_exec(
@@ -63,7 +68,8 @@ async def recognize(
             await terminate(process)
         if process.returncode:
             raise RuntimeError("OCR reading failed")
-        return output.decode().strip()
+        text = output.decode().strip()
+        return restore(text) if tsv and enhanced else text
     except TimeoutError:
         raise ReadingTimeout from None
     except (OSError, UnicodeError):
@@ -206,6 +212,16 @@ def _numeric_key(text: str) -> tuple[str, ...]:
     return tuple(NUMBER.split(text))
 
 
+def _numeric_template(text: str, result: str) -> tuple[str, ...] | None:
+    """Return the template key when digits are unique, non-singular and preserved in order."""
+    if not NUMBER.search(text):
+        return None
+    digits = NUMBER.findall(text)
+    if len(set(digits)) == len(digits) and "1" not in digits and NUMBER.findall(result) == digits:
+        return _numeric_key(text)
+    return None
+
+
 class Reading(TypedDict):
     phase: Literal["empty", "filtered", "stabilizing", "translating", "ready", "retry", "failed"]
     raw: int
@@ -252,6 +268,7 @@ class Blocks:
         self._previous: set[str] = set()
         self._visible: list[Block] = []
         self._cache: dict[str, str] = {}
+        self._numeric: dict[tuple[str, ...], str] = {}
         self._shown: dict[str, str] = {}
         self._partial: dict[str, str] = {}
         # Only one-shot readings need an explicit second attempt. Automatic mode
@@ -271,22 +288,22 @@ class Blocks:
         if text in self._cache:
             value = self._cache.pop(text)
             self._cache[text] = value
+            if self._numbers and (key := _numeric_template(text, value)) is not None:
+                self._numeric[key] = text
             return value
         if self._numbers and NUMBER.search(text):
-            key = _numeric_key(text)
-            for original, result in reversed(self._cache.items()):
-                if key != _numeric_key(original):
-                    continue
-                # Do not guess if the model reordered, localized or spelled out the digits.
-                digits = NUMBER.findall(original)
-                changed = NUMBER.findall(text)
-                if (
-                    len(set(digits)) == len(digits)
-                    and "1" not in digits + changed
-                    and NUMBER.findall(result) == digits
-                ):
-                    values = iter(changed)
-                    return NUMBER.sub(lambda _: next(values), result)  # noqa: B023 - synchronous
+            changed = NUMBER.findall(text)
+            # Do not guess if the number could change grammatical agreement ("1")
+            # or if the template's digits were reordered, localized or spelled out.
+            if "1" not in changed:
+                key = _numeric_key(text)
+                original = self._numeric.get(key)
+                if original is not None:
+                    result = self._cache.get(original)
+                    if result is not None:
+                        values = iter(changed)
+                        return NUMBER.sub(lambda _: next(values), result)
+                    self._numeric.pop(key, None)
         return ""
 
     def feed(self, reading: list[Block], *, snapshot: bool = False) -> None:
@@ -297,11 +314,16 @@ class Blocks:
         self._previous = current
         self._snapshot = snapshot
         self._visible = [row for row in reading if row["text"] in confirmed]
+        # Screen-specific labels belong only to these rows. Never put them into
+        # the model cache or reuse them on the next page (even for identical text).
+        confirmed = {row["text"] for row in self._visible if "preset" not in row}
         if self.memory:
             new = confirmed - self._shown.keys()
-            hits = self.memory.read(new - self._cache.keys() - self._pending.keys())
-            for key, translation in hits.items():
-                self._remember(self._cache, key, translation)
+            missing = new - self._cache.keys() - self._pending.keys()
+            if missing:
+                hits = self.memory.read(missing)
+                for key, translation in hits.items():
+                    self._remember(self._cache, key, translation)
             self._touched.update({key: self._cache[key] for key in new if key in self._cache})
         self._shown = {text: value for text in confirmed if (value := self._lookup(text))}
         # Preserve order for stable neighbours even as a changing HUD adds new work.
@@ -338,7 +360,9 @@ class Blocks:
     def _waiting_for_page(self) -> bool:
         # Only confirmed labels participate. A changing counter must not block a stable page.
         return self._together and any(
-            row["text"] not in self._shown and row["text"] not in self._retry
+            "preset" not in row
+            and row["text"] not in self._shown
+            and row["text"] not in self._retry
             for row in self._visible
         )
 
@@ -347,9 +371,13 @@ class Blocks:
         result = Reading(phase="empty", raw=raw, kept=kept, shown=0)
         if self._failed:
             result["phase"] = "failed"
-        elif self._shown and not self._waiting_for_page():
+        elif (
+            self._shown or any("preset" in row for row in self._visible)
+        ) and not self._waiting_for_page():
             result["phase"] = "ready"
-            result["shown"] = sum(row["text"] in self._shown for row in self._visible)
+            result["shown"] = sum(
+                "preset" in row or row["text"] in self._shown for row in self._visible
+            )
         elif self._visible:
             waiting = all(row["text"] in self._retry for row in self._visible)
             result["phase"] = "translating"
@@ -375,7 +403,11 @@ class Blocks:
         return [
             {**row, "text": value}
             for row in self._visible
-            if (value := self._shown.get(row["text"]) or self._partial.get(row["text"]))
+            if (
+                value := row.get("preset")
+                or self._shown.get(row["text"])
+                or self._partial.get(row["text"])
+            )
         ]
 
     def preview(self, text: str, partial: str) -> None:
@@ -383,12 +415,25 @@ class Blocks:
         if text in self._pending:
             self._partial[text] = partial
 
-    @staticmethod
-    def _remember(cache: dict[str, str], text: str, result: str) -> None:
-        cache.pop(text, None)
-        if len(cache) >= MAX_BLOCKS * 4:
-            del cache[next(iter(cache))]
+    def _remember(self, cache: dict[str, str], text: str, result: str) -> None:
+        # Drop a stale template on replacement as well as on eviction. A new
+        # translation of the same source may no longer preserve its digits.
+        remove = (
+            text if text in cache else next(iter(cache)) if len(cache) >= MAX_BLOCKS * 4 else None
+        )
+        if remove is not None:
+            cache.pop(remove)
+            if cache is self._cache and self._numbers and NUMBER.search(remove):
+                old_key = _numeric_key(remove)
+                if self._numeric.get(old_key) == remove:
+                    self._numeric.pop(old_key)
         cache[text] = result
+        if (
+            cache is self._cache
+            and self._numbers
+            and (key := _numeric_template(text, result)) is not None
+        ):
+            self._numeric[key] = text
 
     def _publish(self, cache: dict[str, str], text: str, result: str) -> None:
         self._remember(cache, text, result)
@@ -443,11 +488,13 @@ class Blocks:
                 self._shown[text] = cached
             else:
                 waiting.append(text)
+        if not waiting:
+            return [], False
         # Even a couple of new lines on a cached page can otherwise cost two CLI launches.
         minimum = self._page_from or (2 if self._shown and len(self._visible) >= 4 else 4)
+        page: list[str] = []
         if self._translate_page:
             # Bound both the output size and the time before the first labels appear.
-            page: list[str] = []
             length = 0
             for text in waiting:
                 if text in self._singles or len(text) > self._page_text:
@@ -456,8 +503,20 @@ class Blocks:
                 if len(page) == self._batch_limit or (page and length > PAGE_CHARS):
                     break
                 page.append(text)
-            if len(page) >= minimum:
+        has_page = len(page) >= minimum
+        if self._workers > 1 and self._page_text < PAGE_CHARS:
+            # Start long unbatchable blocks before a page batch so they overlap with
+            # short batches instead of forming a serial tail at the end.
+            if has_page:
+                long_waiting = [text for text in waiting if len(text) > self._page_text]
+                if long_waiting and len(self._jobs) + 1 < self._workers:
+                    return [max(long_waiting, key=len)], False
+            if has_page:
                 return page, True
+            # Schedule longest pending single first (LPT) to minimize multi-slot makespan.
+            return [max(waiting, key=len)], False
+        if has_page:
+            return page, True
         return waiting[:1], False
 
     async def _page(self, page: list[str]) -> None:
@@ -465,7 +524,7 @@ class Blocks:
         try:
             async with asyncio.timeout(self._timeout):
                 results = await self._translate_page(page) if self._translate_page else None
-        except CliError as error:
+        except (CliError, TranslationError) as error:
             self._refused(str(error))
             return
         except (RuntimeError, ValueError, OSError):
@@ -488,7 +547,7 @@ class Blocks:
         try:
             async with asyncio.timeout(self._timeout):
                 result = await self._translate(text)
-        except CliError as error:
+        except (CliError, TranslationError) as error:
             self._refused(str(error))
         except Exception as error:  # noqa: BLE001 - prevent private text leaking from tasks
             self._partial.pop(text, None)
@@ -535,6 +594,7 @@ class Blocks:
     def clear_cache(self) -> None:
         self._flush()
         self._cache = {}
+        self._numeric = {}
 
     def pause(self) -> None:
         self._flush()

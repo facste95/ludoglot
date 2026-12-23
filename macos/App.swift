@@ -24,6 +24,7 @@ struct MacChoice {
   mutating func changed(from old: Self, local: String) {
     if provider != old.provider {
       self = MacChoice(provider: provider, model: provider == "local" ? local : "")
+      if provider == "google" { model = "nmt" }
       if provider == "codex" { models = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] }
       if provider == "claude-code" { models = ["sonnet", "opus", "haiku", "claude-fable-5-2"] }
       if !models.isEmpty { model = models[0] }
@@ -89,7 +90,7 @@ struct Term: Identifiable {
     didSet {
       guard deep != oldValue else { return }
       // The service that already translates is the simplest first choice.
-      if deep && !linked && layoutModel.provider == "off" && translator.remote {
+      if deep && !linked && layoutModel.provider == "off" && translator.remote && canLink {
         layoutModel = translator
       }
       revoke()
@@ -100,6 +101,8 @@ struct Term: Identifiable {
   /// Off for a while: no reading and no translation in view, with the session still open.
   @Published private(set) var suspended = false
   @Published var offline = false
+  @Published var googleLimit = 10000 { didSet { revoke() } }
+  @Published private(set) var googleUsage = ""
   @Published var consent = false
   @Published private var translator = MacChoice(provider: "local", model: "hy-mt3")
   @Published private var analyst = MacChoice(provider: "off")
@@ -122,10 +125,10 @@ struct Term: Identifiable {
     }
   }
   @Published var linked = false { didSet { revoke() } }
-  var canLink: Bool { translation.remote || translation.model == "gemma4-e2b" }
+  var canLink: Bool { translation.provider != "google" && (translation.remote || translation.model == "gemma4-e2b") }
   var effectiveReader: MacChoice { linked ? translation : reader }
   var effectiveAnalysis: MacChoice { linked ? MacChoice(provider: "joint") : analysis }
-  var canJoin: Bool { translation.remote || translation.model != "hy-mt3" }
+  var canJoin: Bool { translation.provider != "google" && (translation.remote || translation.model != "hy-mt3") }
   var deepActive: Bool { deep }
   var needsImages: Bool { deepActive && effectiveReader.remote }
   var required: Set<String> {
@@ -260,7 +263,7 @@ struct Term: Identifiable {
     if mode == "manual" && profile.isEmpty { return "Enter a profile name." }
     if glossaryAccess != .ready { return "Check the glossary or choose another profile." }
     if effectiveAnalysis.provider == "joint" && !canJoin {
-      return "Hy-MT3 only translates. Choose another model for context."
+      return "Choose a separate context model or turn context off."
     }
     if deepActive && effectiveReader.provider == "off" {
       return "Choose the Deep analysis model in Modes."
@@ -396,6 +399,7 @@ struct Term: Identifiable {
       v.effort = c["effort"] ?? ""
       return v
     }
+    googleLimit = data["googleLimit"] as? Int ?? 10000
     translator = choice("translation", MacChoice(provider: "local", model: "hy-mt3"))
     analyst = choice("analysis", MacChoice(provider: "off"))
     layoutModel = choice("layout", MacChoice(provider: "off"))
@@ -632,6 +636,7 @@ struct Term: Identifiable {
     ] {
       data[name] = ["provider": value.provider, "model": value.model, "effort": value.effort]
     }
+    data["googleLimit"] = googleLimit
     data["linked"] = linked
     data["deep"] = deep
     var reading: Message = ["manual": manual, "accurate": accurateOCR, "input": onInput]
@@ -773,6 +778,8 @@ struct Term: Identifiable {
       "translation": translation.json, "analysis": effectiveAnalysis.json, "consent": consent,
     ]
     ai.merge(extras.json) { _, v in v }
+    googleUsage = ""
+    if translation.provider == "google" { ai["googleLimit"] = googleLimit }
     ai["layout"] = effectiveReader.json
     ai["deep"] = deepActive
     ai["imageConsent"] = imageConsent
@@ -918,6 +925,11 @@ struct Term: Identifiable {
       catalog()
       stop(reply["message"] as? String ?? "Service stopped.")
       return
+    }
+    if let usage = reply["googleUsage"] as? Message, let count = usage["characters"] as? Int {
+      let cap = googleLimit == 0 ? "" : " / " + googleLimit.formatted()
+      let blocked = usage["blocked"] as? Bool == true ? " · Request blocked by limit" : ""
+      googleUsage = "Google · " + count.formatted() + cap + " characters this session" + blocked
     }
     if reply["unchanged"] as? Bool == true {
       if onInput {
@@ -1187,6 +1199,8 @@ struct Term: Identifiable {
     scanVersion = version
     let scan = self.scan
     let accurate = accurateOCR
+    // Vision should favour the spelling on screen, never the translated names.
+    let vocabulary = terms.map(\.source).filter { !$0.isEmpty }
     // Vision may finish long after cancel(). Invalidate the result at the deadline,
     // keeping the single scan slot occupied until the request actually returns.
     let watchdog = Task {
@@ -1197,7 +1211,7 @@ struct Term: Identifiable {
     }
     Task {
       let result = await Task.detached(priority: .userInitiated) {
-        scan(window, region, withPicture, timing[1], crop, accurate)
+        scan(window, region, withPicture, timing[1], crop, accurate, vocabulary)
       }.value
       watchdog.cancel()
       scanVersion = nil

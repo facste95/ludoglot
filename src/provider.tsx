@@ -23,9 +23,11 @@ type Props = {
 export function Provider({ analysis, layout, allowJoint, value, change, catalog, local }: Props) {
   const options = Object.entries(providers).filter(
     ([id]) =>
+      (id !== "google" || (!analysis && !layout)) &&
       (id !== "off" || analysis || layout) && (id !== "joint" || (analysis && allowJoint)),
   );
   const select = (provider: string) => {
+    if (provider === "google") return change(choice(provider, "nmt"));
     const model = layout ? "gemma4-e2b" : analysis && local === "hy-mt3" ? "qwen3" : local;
     change(
       choice(
@@ -66,7 +68,20 @@ export function Provider({ analysis, layout, allowJoint, value, change, catalog,
           />
         </Row>
       )}
-      {!["off", "local", "joint"].includes(value.provider) && (
+      {value.provider === "google" && (
+        <Row>
+          <TextField
+            label="Cloud Translation API key"
+            bIsPassword
+            bShowCopyAction={false}
+            bShowClearAction
+            description="Key held in memory only. Google charges by character. Text only. Deep analysis needs a separate model."
+            value={value.token}
+            onChange={(e) => change({ ...value, token: e.target.value.trim() })}
+          />
+        </Row>
+      )}
+      {!["off", "local", "joint", "google"].includes(value.provider) && (
         <Connection key={value.provider} value={value} change={change} />
       )}
     </PanelSection>

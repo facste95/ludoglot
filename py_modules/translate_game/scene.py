@@ -10,11 +10,13 @@ from typing import Any
 from .assets import Assets, Paths
 from .cli import Cli
 from .colors import is_color, legible
-from .glossary import Entries, fixed
+from .glossary import CONTROL, Entries
 from .grouping import MAX_BLOCK, Line, paragraphs
+from .labels import menu_labels, speaker_label
 from .layout import Layouts
 from .live import MAX_BLOCKS, Blocks, Live, Reading
-from .panels import Panel, gather, inks
+from .panels import Panel, gather, inks, spread
+from .providers import Remote
 from .roles import Roles
 from .runtime import HY_SLOTS
 
@@ -22,6 +24,7 @@ KEY_ACTION = re.compile(r"\b(?:PRESS|TAP|HOLD|HIT|USE|PUSH)\b")
 QUOTED_KEY = re.compile(r"""['‘’"“]([A-Z])["”](?=\s|$|[.,!?])""")
 # Vision reads a closing quote as letters that no English text has, such as "Ạạ".
 NOISE = re.compile(r"[iIl]?[\u1ea0-\u1ef9]+[iIl]?")
+DASHES = re.compile(r"[-–—]+")  # The same dash of a dialogue is read as "-", "--" or "—".
 SAME_TEXT = 0.85  # OCR can read the same paragraph in slightly different ways.
 MISREAD = 0.93  # Of the characters. Stricter, because it compares one place with itself.
 MIN_MISREAD = 12
@@ -34,8 +37,6 @@ CLI_WORKERS = 2  # Each one is a whole program to start.
 # one by one. Lists only pay off with the many short labels of a menu.
 LABEL = 80
 LABELS = 9
-WIDER = 0.6  # How much wider than its original a label can be, or how many letters.
-WIDER_LETTERS = 8
 
 
 def _is_box(value: object) -> bool:
@@ -57,7 +58,24 @@ def _clean(text: str) -> str:
 
 def _key(text: str) -> str:
     """What must be equal for two readings of a text to share a translation."""
-    return "".join(character for character in text if character.isalnum() or character in "?!%+-")
+    text = DASHES.sub("-", text)
+    return "".join(
+        c
+        for i, c in enumerate(text)
+        if c.isalnum()
+        or c in "?!%+-−[]{}"
+        or (c in ",." and i > 0 and text[i - 1].isdigit() and text[i + 1 : i + 2].isdigit())
+    )
+
+
+# A one-character change can reverse a choice or change a price or a key binding.
+SIGNIFICANT = re.compile(r"[+−-]?\d+(?:[.,]\d+)*%?|\b(?:no|not|never|off|on)\b|n['’]t\b")
+
+
+def _details(text: str) -> tuple[list[str], list[str], list[str]]:
+    # Vision sometimes reads an O in the middle of a word as zero (harb0ur).
+    words = re.sub(r"(?<=[a-z])0(?=[a-z])", "o", text.lower())
+    return SIGNIFICANT.findall(words), CONTROL.findall(text), QUOTED_KEY.findall(text)
 
 
 def _misread(old: str, new: str) -> bool:
@@ -68,7 +86,7 @@ def _misread(old: str, new: str) -> bool:
     a, b = _key(old), _key(new)
     if min(len(a), len(b)) < MIN_MISREAD or abs(len(a) - len(b)) > 2 or a[-3:] != b[-3:]:
         return False
-    if [c for c in a if c.isdigit()] != [c for c in b if c.isdigit()]:
+    if _details(old) != _details(new):
         return False
     match = SequenceMatcher(None, a, b, autojunk=False)
     return match.quick_ratio() >= MISREAD and match.ratio() >= MISREAD
@@ -94,6 +112,14 @@ def _lines(values: list[dict[str, Any]], area: list[float]) -> list[Line]:
         if 0 < len(text) <= MAX_BLOCK and width > 0 and height > 0:
             placed = [area[0] + left * across, area[1] + top * down, width * across, height * down]
             lines.append({"text": text, "box": placed})
+            edges = value.get("clearance")
+            if (
+                isinstance(edges, list)
+                and len(edges) == 2
+                and all(type(n) in (float, int) and 0 <= n <= 1 for n in edges)
+                and edges[0] <= edges[1]
+            ):
+                lines[-1]["clearance"] = [area[0] + n * across for n in edges]
             colors = {key: value.get(key) for key in ("background", "ink")}
             lines[-1] |= {key: color for key, color in colors.items() if is_color(color)}
     return lines
@@ -122,33 +148,6 @@ def _missed(old: list[Line], new: list[Line]) -> list[Line]:
         elif found["text"] == line["text"] or _misread(line["text"], found["text"]):
             same += 1
     return lost if same >= SAME_PAGE * len(old) else []
-
-
-def _room(unit: Line, lines: list[Line], bottom: float) -> float:
-    """Height that a longer translation can take before it covers other text."""
-    x, y, width, height = unit["box"]
-    for line in lines:
-        left, top, across, down = line["box"]
-        if y + height <= top + down / 2 and left < x + width and x < left + across:
-            bottom = min(bottom, top)
-    return float(max(height, bottom - y))
-
-
-def _sides(unit: Line, lines: list[Line], area: list[float]) -> list[float]:
-    """The left and right edges that the translation of a label can reach beside its original."""
-    x, y, width, height = unit["box"]
-    # A longer word needs a few letters more, not the whole row.
-    growth = width * max(WIDER, WIDER_LETTERS / len(unit["text"]))
-    left, right = max(area[0], x - growth), min(area[0] + area[2], x + width + growth)
-    for line in lines:
-        start, top, across, down = line["box"]
-        if min(y + height, top + down) - max(y, top) <= height / 5:
-            continue
-        if start >= x + width / 2:
-            right = min(right, start - height / 4)
-        elif start + across <= x + width / 2:
-            left = max(left, start + across + height / 4)
-    return [min(left, x), max(right, x + width)]
 
 
 class Scene:
@@ -290,7 +289,12 @@ class Scene:
         """
 
         def known(text: str) -> bool:
+            if text in self.texts:
+                return True
+            details = _details(text)
             for old in self.texts:
+                if details != _details(old):
+                    continue
                 match = SequenceMatcher(None, old, text, autojunk=False)
                 if match.quick_ratio() >= SAME_TEXT and match.ratio() >= SAME_TEXT:
                     return True
@@ -331,19 +335,24 @@ class Scene:
         self.snapshot = snapshot
         units = self._units(self.lines)
         zones = self.layouts.current["zones"] if self.layouts.current else []
-        bottom = self.area[1] + self.area[3]
-        self.panels = gather(units, zones)
+        self.panels = gather(units, zones, self.lines)
         inks(units, zones)
-        for item in (*units, *self.panels):
-            item["room"] = _room(item, self.lines, bottom)
-        for unit in units:
-            if unit["rows"] == 1 and "panel" not in unit:
-                unit["sides"] = _sides(unit, self.lines, self.area)
+        spread(units, self.panels, self.lines, self.area)
         self.kept = len(units)
         self.texts = [unit["text"] for unit in units]
         self._shown = [(unit["text"], unit["box"]) for unit in units]
+        self.roles.meet([(unit.get("lead", ""), unit["text"]) for unit in units])
         if snapshot:
             self.roles.follow(self.texts)
+        if (
+            self.roles.language == "Italian"
+            and not self.roles.translation.remote
+            and self.roles.translation.model == "hy-mt3"
+        ):
+            labels = menu_labels(self.texts, self.roles.rules)
+            for unit in units:
+                if not unit.get("lead") and unit["text"] in labels:
+                    unit["preset"] = labels[unit["text"]]
         self.blocks.feed(units, snapshot=snapshot)
         return bool(units)
 
@@ -386,7 +395,7 @@ class Scene:
         lead = block.get("lead", "")
         if lead:
             name = lead.rstrip(" –—-")
-            lead = lead.replace(name, fixed(name, self.roles.rules) or name)
+            lead = speaker_label(name, self.roles.language, self.roles.rules) + lead[len(name) :]
         # A model can break a line where the screen did. The overlay wraps the text by itself.
         placed = {"text": lead + " ".join(block["text"].split()), "box": block["box"]}
         placed |= {
@@ -408,6 +417,13 @@ class Scene:
     def info(self) -> dict[str, Any]:
         self.sync()
         out: dict[str, Any] = {}
+        service = self.roles.translation.remote
+        if self.roles.google and isinstance(service, Remote):
+            out["googleUsage"] = {
+                "characters": service.characters,
+                "limit": service.character_limit,
+                "blocked": service.limit_hit,
+            }
         if self.roles.suggestions:
             out["suggestions"] = {
                 k: v for k, v in self.roles.suggestions.items() if k not in self.roles.rules
