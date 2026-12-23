@@ -68,3 +68,18 @@ class PackageTest(unittest.TestCase):
         subprocess.run([sys.executable, self.plugin / "scripts" / "build_zip.py"], check=True)
         rebuilt = self.plugin / "out" / "Ludoglot.zip"
         self.assertEqual(rebuilt.read_bytes(), ARCHIVE.read_bytes())
+
+    def test_failed_build_preserves_the_previous_archive(self) -> None:
+        shutil.copytree(ROOT / "scripts", self.plugin / "scripts")
+        output = self.plugin / "out" / ARCHIVE.name
+        output.parent.mkdir()
+        shutil.copyfile(ARCHIVE, output)
+        (self.plugin / "dist" / "index.js").unlink()
+        result = subprocess.run(
+            [sys.executable, self.plugin / "scripts" / "build_zip.py"],
+            check=False,
+            capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output.read_bytes(), ARCHIVE.read_bytes())
+        self.assertEqual(list(output.parent.iterdir()), [output])
