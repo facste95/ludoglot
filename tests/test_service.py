@@ -249,6 +249,14 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(BEAT)
         self.fail(f"Still open: {self.deck.open}")
 
+    async def assert_closed(self, plugin: Plugin) -> None:
+        """Wait for the shutdown itself, including any late cleanup of held work."""
+        assert plugin.running is not None
+        async with asyncio.timeout(5):
+            while not plugin.running.closing:
+                await asyncio.sleep(0)
+            await asyncio.shield(plugin.running.closing)
+
     async def test_manual_reads_exactly_once_per_request_and_reuses_the_result(self) -> None:
         plugin = await self.plugin()
         await plugin.start(GAME, True, {**PAGE, "manual": True})
@@ -507,12 +515,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                     # What was in progress completes late and must not revive the session.
                     self.deck.held.clear()
                     reads = self.deck.reads
-                    # Wait for the shutdown itself, including any late cleanup of held work.
-                    assert plugin.running is not None
-                    async with asyncio.timeout(5):
-                        while not plugin.running.closing:
-                            await asyncio.sleep(0)
-                        await asyncio.shield(plugin.running.closing)
+                    await self.assert_closed(plugin)
                     self.assertEqual((self.deck.open, self.deck.reads), ([], reads))
                     if ending != "unload":
                         status = await plugin.heartbeat(GAME, False)
@@ -534,6 +537,8 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                 await self.beat_until(plugin, lambda status: not status["active"])
                 self.assertTrue((await plugin.heartbeat(GAME, False))["message"])
                 await self.assert_released()
+                # A new session is refused until the old one has finished closing.
+                await self.assert_closed(plugin)
                 self.deck.failing.clear()
                 await plugin.start(GAME, True, CONFIG)
                 await self.beat_until_shown(plugin, f"Italian: {FIRST}")
