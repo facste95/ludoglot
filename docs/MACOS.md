@@ -94,7 +94,7 @@ Isolation guarantees.
 
 ## 3. Using the app
 
-The sidebar has three tabs, **Window**, **Modes** and **Glossary**. The session bar at the bottom is always visible.
+The sidebar has five tabs: **Window**, **Modes**, **Screens**, **Shortcuts** and **Glossary**. The session bar at the bottom is always visible.
 
 ### Window tab
 
