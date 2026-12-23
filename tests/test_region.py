@@ -8,8 +8,7 @@ from typing import Any
 from unittest import mock
 
 from translate_game.capture import BAND_HEIGHT, FRAME_BYTES, HEADER, WIDTH, Capture
-from translate_game.region import geometry, picture
-from translate_game.styles import corrected
+from translate_game.region import lines, picture
 
 TIMEOUT = 3
 RGB_PIXEL = b"\x0a\x80\xf0"
@@ -23,17 +22,6 @@ while True:
     sys.stdout.buffer.flush()
     time.sleep(1 / 30)
 """
-STROKE, GLYPH, TEXT_HEIGHT, LINE_HEIGHT = 3, 9, 16, 28
-
-
-def draw_text(band: bytearray, left: int, top: int, width: int, lines: int) -> None:
-    """Draw vertical strokes with the size and spacing of small white text."""
-    glyph = b"\xff" * STROKE + bytes(GLYPH - STROKE)
-    ink = glyph * (width // GLYPH)
-    for line in range(lines):
-        for row in range(TEXT_HEIGHT):
-            start = (top + line * LINE_HEIGHT + row) * WIDTH + left
-            band[start : start + len(ink)] = ink
 
 
 class ColorCaptureTest(unittest.IsolatedAsyncioTestCase):
@@ -104,29 +92,8 @@ class PictureTest(unittest.TestCase):
         self.assertEqual(zlib.decompress(chunks[b"IDAT"]), rows)
 
 
-class GeometryTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.band = bytearray(FRAME_BYTES)
-
-    def test_finds_the_main_text_next_to_a_small_label(self) -> None:
-        draw_text(self.band, left=640, top=150, width=640, lines=3)
-        draw_text(self.band, left=40, top=20, width=90, lines=1)
-        box = geometry(bytes(self.band))
-        for found, drawn in zip(box, (0.5, 150 / 240, 0.5, 72 / 240), strict=True):
-            self.assertAlmostEqual(found, drawn, delta=0.07)
-        corrected([{"box": box}])  # Styles accept it, so it stays inside the image.
-
-    def test_two_equal_texts_are_ambiguous(self) -> None:
-        draw_text(self.band, left=80, top=80, width=360, lines=2)
-        draw_text(self.band, left=840, top=80, width=360, lines=2)
-        self.assertEqual(geometry(bytes(self.band)), [])
-
-    def test_contrast_everywhere_is_ambiguous(self) -> None:
-        draw_text(self.band, left=0, top=0, width=WIDTH, lines=8)
-        self.assertEqual(geometry(bytes(self.band)), [])
-
-    def test_refuses_data_that_is_not_one_frame(self) -> None:
-        draw_text(self.band, left=80, top=80, width=360, lines=2)
-        for data in (b"", bytes(self.band[:-1]), HEADER + self.band):
-            with self.subTest(size=len(data)):
-                self.assertEqual(geometry(data), [])
+class LinesTest(unittest.TestCase):
+    def test_letters_read_in_the_scenery_are_left_out(self) -> None:
+        row = "5\t1\t{}\t1\t1\t1\t64\t80\t180\t32\t{}\t{}"
+        table = "\n".join((row.format(1, 96.5, "Open"), row.format(2, 12.1, "Wx~")))
+        self.assertEqual([line["text"] for line in lines(table, 1280, 800)], ["Open"])

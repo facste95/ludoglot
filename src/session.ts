@@ -1,16 +1,13 @@
 import type { AI } from "./ai";
 import type { Band, Position, Shortcut } from "./display";
 
-export type Block = { text: string; box: number[]; style?: Record<string, unknown> };
-export type Region = {
-  kind: string;
-  font: string;
-  align: string;
-  color: string;
-  background: string;
-  size: number;
-  confidence: number;
+export type Block = {
+  text: string;
   box: number[];
+  line?: number;
+  rows?: number;
+  room?: number;
+  style?: Record<string, unknown>;
 };
 type Reading = {
   phase: "empty" | "filtered" | "stabilizing" | "translating" | "ready" | "retry" | "failed";
@@ -22,13 +19,10 @@ export type Status = {
   diag?: Reading;
   canSnap?: boolean;
   blocks?: Block[];
-  replace?: Band;
   active: boolean;
   message: string;
   text: string;
-  layout?: string;
-  regions?: Region[];
-  style?: Record<string, unknown>;
+  layout?: { state: "off" | "new" | "learning" | "ready" | "failed"; count: number };
   suggestions?: Record<string, string>;
 };
 // The menu pauses capture. Describe the last read separately from the current action.
@@ -51,6 +45,20 @@ export function lastReading({ phase, raw, kept, shown }: Reading) {
       return "Translation failed. Check the service and model.";
     default:
       return "";
+  }
+}
+
+export function layoutStatus({ state, count }: NonNullable<Status["layout"]>) {
+  const saved = count === 1 ? "1 layout saved" : `${count} layouts saved`;
+  switch (state) {
+    case "learning":
+      return "Learning this layout. The text is already being translated.";
+    case "ready":
+      return `Layout recognized · ${saved}`;
+    case "failed":
+      return "Could not learn this layout. The text is grouped automatically.";
+    default:
+      return `A new screen will be learned at the next command · ${saved}`;
   }
 }
 
@@ -124,7 +132,6 @@ export class Controller {
     delay: START_DELAY,
   };
 
-  canAnalyze = false;
   connections?: Omit<AI, "consent">;
   gameKey?: number;
   picks?: { game: number; target: string; terms: Record<string, string> };
@@ -162,7 +169,6 @@ export class Controller {
     this.pending = null;
     this.request = null;
     this.app = null;
-    this.canAnalyze = false;
     this.publish({ ...idle, message });
     void timed(this.backend.stop()).catch((error) => {
       report("stop", error);
@@ -172,7 +178,6 @@ export class Controller {
   }
   async start(id: number, offline: boolean, config: Settings) {
     if (this.state.active || !offline) return;
-    this.canAnalyze = !!config.ai?.graphics && config.ai.graphics.provider !== "off";
     this.settings = { ...config, ai: undefined };
     this.request = null;
     this.app = id;

@@ -41,7 +41,7 @@ TIMING: dict[str, list[Any]] = {
     "ocr": [250, 4],
     "translation": [0, 60],
     "analysis": [3000, 60],
-    "graphics": [30000, 90],
+    "layout": [0, 90],
 }
 
 
@@ -49,11 +49,10 @@ def ai(translation: Choice, analysis: Choice = OFF, **options: object) -> dict[s
     return {
         "translation": translation,
         "analysis": analysis,
-        "graphics": OFF,
+        "layout": OFF,
         "consent": True,
         "imageConsent": False,
         "story": ["context"],
-        "visual": [],
         "display": "classic",
         "timing": TIMING,
         **options,
@@ -216,13 +215,18 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.roles(ai(given)).managed, "ocr-only")
 
     def test_images_and_text_need_separate_consents(self) -> None:
-        self.roles(ai(HY, graphics=CLAUDE, consent=False, imageConsent=True))
+        deep = partial(ai, layout=CLAUDE, deep=True)
+        self.roles(deep(HY, consent=False, imageConsent=True))
         self.refused(
-            text_consent_only=ai(CLAUDE, graphics=CLAUDE),
-            assistant_with_text_consent_only=ai(CLAUDE, graphics=CODEX),
-            truthy_image_consent=ai(CLAUDE, graphics=CLAUDE, imageConsent=1),
-            image_consent_only=ai(CLAUDE, graphics=CLAUDE, consent=False, imageConsent=True),
+            text_consent_only=deep(CLAUDE),
+            assistant_with_text_consent_only=ai(CLAUDE, layout=CODEX, deep=True),
+            truthy_image_consent=deep(CLAUDE, imageConsent=1),
+            image_consent_only=deep(CLAUDE, consent=False, imageConsent=True),
+            deep_analysis_without_a_model=ai(HY, deep=True),
+            translation_only_model=ai(HY, layout=HY, deep=True),
         )
+        # An idle layout model needs no consent, because it receives nothing.
+        self.assertFalse(self.roles(ai(HY, layout=CLAUDE, consent=False)).layout.model)
 
     # AC20: analysis in the same reply as the translation, or on its own.
 

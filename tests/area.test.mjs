@@ -74,13 +74,10 @@ test("a reply to the menu heartbeat cannot show blocks", async () => {
   assert.deepEqual(controller.snapshot().blocks ?? [], []);
 });
 
-test("two long neighbours never share the gap between them", () => {
-  const a = { box: [0.1, 0.2, 0.2, 0.05] },
-    b = { box: [0.4, 0.2, 0.2, 0.05] };
-  const left = display.labelWidths(a, [a, b]).at(-1);
-  const right = display.labelWidths(b, [a, b]).at(-1);
-  assert.ok(left.right <= right.left);
-  assert.ok(left.right > 0.3 && right.left < 0.4);
+test("even long translations keep the original bounds inside a custom area", () => {
+  assert.deepEqual(display.labelBounds([0.25, 0.1, 0.5, 0.04]), {
+    left: "25%", top: "10%", width: "50%", height: "4%",
+  });
 });
 test("the overlay acknowledges two paints and cancels a late paint", () => {
   const frames = new Map();
@@ -158,4 +155,14 @@ test("a button chord must be released before another request and cannot mix cont
   assert.equal(chord(0, 45, false), false);
   assert.equal(chord(0, 34, true), false);
   assert.equal(chord(0, 45, true), false);
+});
+
+test("custom ink and opacity apply only to the selected part of the overlay", () => {
+  const appearance = { background: "#ffffff", color: "#fefefe", opacity: 40, customInk: true };
+  const look = display.labelLook(appearance);
+  assert.equal(look.color, "#fefefe");
+  assert.equal(look.background, "#ffffff66");
+  assert.equal(look.opacity, undefined);
+  assert.equal(display.labelLook({ opacity: 0 }).background, "#0c111a00");
+  assert.equal(display.labelLook({ opacity: 101 }).background, "#0c111a");
 });

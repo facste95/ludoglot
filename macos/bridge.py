@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import signal
+import sqlite3
 import sys
 from functools import partial
 from pathlib import Path
@@ -18,11 +19,12 @@ from translate_game.assets import Assets, Paths
 from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
 from translate_game.cli import Cli, CliError
 from translate_game.glossary import Entries, Glossary
+from translate_game.layout import read_layouts
 from translate_game.live import Live
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
 from translate_game.scene import Scene
-from translate_game.styles import save_styles, style_profile
+from translate_game.translation_cache import TranslationCache, configure
 
 Message = dict[str, Any]
 
@@ -87,7 +89,7 @@ class Bridge:
             roles.translation.remote.check_installed()
         folder = self._folder(msg)
         ai = msg.get("ai", {})
-        if "graphics" in ai and folder:
+        if "layout" in ai and folder:
             options = msg.get("options", ai)
             if not isinstance(options, dict):
                 raise ValueError
@@ -96,10 +98,18 @@ class Bridge:
 
         self.scene = Scene(
             roles,
-            folder / "styles.json" if folder else None,
+            folder / "layout.json" if folder else None,
             partial(Glossary(folder).learn, 1, target) if folder else None,
             entries.get("automatic"),
+            # The capture never includes the overlay, so every translation can show at once.
+            together=False,
         )
+        if folder:
+            try:
+                if configure(folder)["cacheLimit"]:
+                    self.scene.blocks.memory = TranslationCache(folder, target, ai, roles.rules)
+            except (OSError, sqlite3.Error):
+                self.scene.warning = "Translation cache unavailable."
         self.cancel.clear()
         self.roles = roles
         self.live = self.scene.live
@@ -162,20 +172,29 @@ class Bridge:
         if op == "models" and not self.roles:
             async with asyncio.timeout(18):
                 return {"models": await connection(msg["choice"]).models()}
+        if op == "cache" and not self.roles:
+            folder = self._folder(msg)
+            if not folder:
+                raise ValueError
+            try:
+                return configure(folder, msg.get("limit"), clear=msg.get("clear") is True)
+            except (OSError, sqlite3.Error):
+                raise ValueError("Cache unavailable") from None
         if op == "profile" or (op == "save" and not self.roles):
             entries = self._profile(msg, op == "save")
             folder = self._folder(msg)
+            cache = {}
+            if folder:
+                try:
+                    cache = configure(folder)
+                except (OSError, sqlite3.Error):
+                    cache = {"cacheCount": -1}
             return {
+                **cache,
                 **entries,
                 "options": recall(folder / "options.json" if folder else None),
-                **(style_profile(folder) if op == "profile" else {}),
+                "layouts": len(read_layouts(folder / "layout.json" if folder else None)),
             }
-        if op == "save_styles" and not self.roles:
-            folder = self._folder(msg)
-            if folder is None:
-                raise ValueError("Choose a profile")
-            save_styles(folder, msg["layout"], msg["regions"], msg.get("previous"))
-            return style_profile(folder)
         if op == "stop":
             changes: Message = {}
             if self.scene and self.roles and self.roles.story.added:
@@ -186,17 +205,8 @@ class Bridge:
                 }
             await self._stop()
             return changes
-        if (
-            op == "analyze"
-            and self.scene
-            and self.roles
-            and self.roles.graphics.model
-            and self.roles.display != "classic"
-        ):
-            self.scene.styles.request()
-            return {}
-        if op == "correct" and self.scene and self.scene.styles.layout == msg.get("layout"):
-            self.scene.styles.replace(msg["regions"], msg.get("previous"))
+        if op == "learn" and self.scene and self.roles and self.roles.deep:
+            self.scene.layouts.request()
             return {}
         if op == "start":
             await self._start(msg)
@@ -205,21 +215,21 @@ class Bridge:
                 self.scene.pause()
         elif op == "feed" and self.scene and isinstance(msg.get("blocks"), list):
             if not self.load or self.load.done():
+                if msg.get("again") is True and self.scene.unchanged(msg["blocks"], msg["area"]):
+                    return {"unchanged": True, "active": True}
                 self.scene.page(
                     msg["blocks"],
                     msg["area"],
                     lambda: self._picture(msg),
                     snapshot=msg.get("snapshot") is True,
                 )
+        elif op == "picture" and self.scene:
+            self.scene.learn(self._picture(msg))
         elif op == "feed" and self.live and isinstance(msg.get("text"), str):
             if not self.load or self.load.done():
                 try:
                     if self.scene:
-                        self.scene.frame(
-                            msg.get("band", "whole"),
-                            msg.get("box", []),
-                            lambda: self._picture(msg),
-                        )
+                        self.scene.sync()
                     self.live.feed(msg["text"])
                 except ValueError:
                     return {

@@ -143,7 +143,11 @@ class FakeRuntime:
         await self._deck.step("load", lambda: self.closed)
 
     async def translate(
-        self, text: str, language: str, glossary: dict[str, str] | None = None
+        self,
+        text: str,
+        language: str,
+        glossary: dict[str, str] | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> str:
         self._deck.translated.append(text)
         await self._deck.step("translate", lambda: self.closed)
@@ -190,7 +194,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         asyncio.get_running_loop().slow_callback_duration = float("inf")
 
     def open_capture(
-        self, band: str, *, area: list[float] | None = None, color: bool = False
+        self, band: str, *, area: list[float] | None = None, color: bool = False, rate: int = 4
     ) -> FakeCapture:
         self.deck.captures.append(FakeCapture(self.deck, band))
         return self.deck.captures[-1]
@@ -229,6 +233,9 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
     async def beat_until_shown(self, plugin: Plugin, text: str) -> set[str]:
         return await self.beat_until(plugin, lambda status: status["text"] == text)
 
+    async def beat_until_read(self, plugin: Plugin, times: int) -> None:
+        await self.beat_until(plugin, lambda _: self.deck.reads == times)
+
     async def beat_until_reached(self, plugin: Plugin, stage: str) -> None:
         await self.beat_until(plugin, lambda _: stage in self.deck.reached)
 
@@ -244,27 +251,33 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         await plugin.start(GAME, True, {**PAGE, "manual": True})
         await self.beat(plugin, times=5)
         self.assertEqual(self.deck.reads, 0)
-        for count in (1, 2):
-            await plugin.heartbeat(GAME, False, True, True)
-            await self.beat_until(plugin, lambda status: bool(status.get("blocks")))
-            for _ in range(5):
-                self.clock.advance(1)
-                self.assertTrue((await plugin.heartbeat(GAME, False)).get("blocks"))
-            self.assertEqual(self.deck.reads, count)
-            self.assertEqual(self.deck.translated, [FIRST])
-            self.assertFalse((await plugin.heartbeat(GAME, False, False, True)).get("blocks"))
-            await self.beat(plugin, times=3)
-            self.assertEqual(self.deck.reads, count)
-        await plugin.heartbeat(GAME, True, True, True)
-        await self.beat(plugin, times=3)
-        self.assertEqual(self.deck.reads, 2)
-        self.deck.screen = SECOND
         await plugin.heartbeat(GAME, False, True, True)
         await self.beat_until(plugin, lambda status: bool(status.get("blocks")))
-        self.assertEqual(self.deck.translated, [FIRST, SECOND])
+        for _ in range(5):
+            self.clock.advance(1)
+            self.assertTrue((await plugin.heartbeat(GAME, False)).get("blocks"))
+        self.assertEqual((self.deck.reads, self.deck.translated), (1, [FIRST]))
+        # The labels must leave the screen before it is read again.
+        self.assertFalse((await plugin.heartbeat(GAME, False, False, True)).get("blocks"))
+        await self.beat(plugin, times=3)
+        self.assertEqual(self.deck.reads, 1)
+        # The same page stays hidden, and returns from memory with one more command.
+        for reads in (2, 3):
+            await plugin.heartbeat(GAME, False, True, reads == 3)
+            await self.beat_until_read(plugin, reads)
+            await self.beat(plugin, times=3)
+            status = await plugin.heartbeat(GAME, False)
+            self.assertEqual(bool(status.get("blocks")), reads == 3)
+        self.assertEqual(self.deck.translated, [FIRST])
+        # A new dialogue replaces the old translation with a single command.
+        self.deck.screen = SECOND
+        self.assertFalse((await plugin.heartbeat(GAME, False, False, True)).get("blocks"))
+        await plugin.heartbeat(GAME, False, True)
+        await self.beat_until(plugin, lambda status: bool(status.get("blocks")))
+        self.assertEqual((self.deck.reads, self.deck.translated), (4, [FIRST, SECOND]))
         self.assertFalse((await plugin.heartbeat(GAME, True)).get("blocks"))
         await self.beat(plugin, times=4)
-        self.assertEqual(self.deck.reads, 3)
+        self.assertEqual(self.deck.reads, 4)
 
     async def test_manual_recovery_ignores_automatic_interval(self) -> None:
         plugin = await self.plugin()
@@ -276,7 +289,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                 "ocr": [60000, 4],
                 "translation": [0, 60],
                 "analysis": [3000, 60],
-                "graphics": [30000, 90],
+                "layout": [0, 90],
             },
         }
         await plugin.start(GAME, True, {**PAGE, "manual": True, "ai": ai})
@@ -592,9 +605,9 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         await plugin.start(GAME, True, choices)
         await plugin._unload()
         plugin = await self.plugin()
-        remembered = {"settings": {**choices, "band": "whole"}, "rules": rules}
+        remembered = {"settings": {**choices, "band": "whole"}, "rules": rules, "layouts": 0}
         self.assertEqual(await plugin.profile(GAME, ""), remembered)
-        unknown = {"settings": DEFAULTS, "rules": {}}
+        unknown = {"settings": DEFAULTS, "rules": {}, "layouts": 0}
         self.assertEqual(await plugin.profile(OTHER_GAME, ""), unknown)
 
     async def test_rules_are_kept_only_for_their_game_and_language(self) -> None:
@@ -697,7 +710,8 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         await plugin.save_rules(GAME, "it", {"Sword": "Spada"})
         (self.settings / f"{GAME}.json").write_text("")
         self.assertEqual(
-            await plugin.profile(GAME, ""), {"settings": DEFAULTS, "rules": {"Sword": "Spada"}}
+            await plugin.profile(GAME, ""),
+            {"settings": DEFAULTS, "rules": {"Sword": "Spada"}, "layouts": 0},
         )
 
     async def test_unavailable_service_can_be_unloaded(self) -> None:

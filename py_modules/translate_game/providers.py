@@ -226,11 +226,17 @@ class Remote:
         token: str,
         base: str = "",
         *,
+        effort: str = "",
         request: Request | None = None,
         timeout: float = REPLY_TIMEOUT,
     ) -> None:
         if type(timeout) not in (int, float) or not 0 < timeout <= MAX_TIMEOUT:
             raise ValueError("Invalid timeout")
+        if effort not in ("", "none", "low", "medium", "high", "xhigh", "max") or (
+            effort and provider not in ("openai", "claude")
+        ):
+            raise ValueError("Invalid effort")
+        self._effort = effort
         self._root = _root(provider, token, base)
         self._provider = provider
         self._headers = _headers(provider, token)
@@ -282,6 +288,20 @@ class Remote:
             return f"/models/{quote(model, safe='')}:generateContent", {"contents": contents}
         content = prompt if image is None else self._content(prompt, image)
         body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": content}]}
+        if self._effort:
+            if self._effort in ("none", "max") and (self._provider, model) not in {
+                ("openai", "gpt-6-luna"),
+                ("claude", "claude-haiku-5-5"),
+            }:
+                raise ValueError("Unsupported model effort")
+            if self._provider == "claude":
+                if self._effort == "none":
+                    body["thinking"] = {"type": "disabled"}
+                    body["output_config"] = {"effort": "low"}
+                else:
+                    body["output_config"] = {"effort": self._effort}
+            else:
+                body["reasoning_effort"] = self._effort
         if self._provider == "claude":
             return "/messages", {**body, "max_tokens": CLAUDE_MAX_TOKENS}
         return "/chat/completions", body

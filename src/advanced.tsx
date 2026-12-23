@@ -1,44 +1,36 @@
 import { DropdownItem, PanelSection, PanelSectionRow as Row, ToggleField } from "@decky/ui";
-import { useState, type ReactNode } from "react";
-import { type AI, BALANCED, PRESETS, pace } from "./ai";
+import { useState } from "react";
+import { type AI, PRESETS, pace } from "./ai";
+import { labelLook } from "./display";
 
 const story = {
-  characters: "Characters",
-  setting: "Setting",
-  context: "Update context",
+  characters: "Character names and aliases",
+  setting: "Places and setting",
+  context: "Current scene",
+};
+const terminology = {
   glossary: "Analyze glossary",
   suggest: "Suggest terms",
   autoAdd: "Add suggestions automatically",
   consistency: "Consistent terminology",
   tone: "Tone",
-  review: "Review",
+  review: "Check numbers and negations",
 };
-const visual = {
-  auto: "Analyze new layouts automatically",
-  areas: "Text regions",
-  types: "Text types",
-  font: "Match font family",
-  size: "Size",
-  color: "Text color",
-  align: "Alignment",
-  position: "Position",
-  background: "Background",
-  save: "Save styles to profile",
-  reuse: "Reuse styles",
+const fonts = { sans: "Sans serif", serif: "Serif", mono: "Monospace" };
+const sizes = [14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48];
+const colors = {
+  "": "Automatic",
+  "#ffffff": "White",
+  "#000000": "Black",
+  "#142237": "Midnight",
+  "#34383f": "Charcoal",
+  "#ffe8ac": "Ivory",
+  "#ffca54": "Gold",
+  "#7be8f9": "Sky blue",
+  "#91f5b2": "Mint",
 };
-export const defaultVisual = [
-  "auto",
-  "font",
-  "save",
-  "areas",
-  "types",
-  "size",
-  "color",
-  "align",
-  "position",
-  "background",
-  "reuse",
-];
+const list = (values: Record<string, string>) =>
+  Object.entries(values).map(([data, label]) => ({ data, label }));
 function timingOptions(value: number, timeout: boolean) {
   const values = timeout
     ? [1, 2, 4, 8, 15, 25, 30, 45, 60, 90, 120, 180]
@@ -47,64 +39,61 @@ function timingOptions(value: number, timeout: boolean) {
   return values.sort((a, b) => a - b).map((data) => ({ data, label: String(data) }));
 }
 
-export function Options({
-  ai,
-  change,
-  anonymous,
-  manual,
-  graphicsProvider,
-}: {
-  ai: AI;
-  manual: boolean;
-  graphicsProvider: ReactNode;
-  change: (patch: Partial<AI>) => void;
-  anonymous: boolean;
-}) {
+function timingRows(ai: AI, manual: boolean) {
   const separateAnalysis =
     !["off", "joint"].includes(ai.analysis.provider) && ai.story?.some((key) => key !== "autoAdd");
-  const [expanded, setExpanded] = useState(false);
-  const [narrative, setNarrative] = useState(false);
-  const [appearance, setAppearance] = useState(false);
-  const rows = [
+  return [
     { key: "ocr", title: "OCR", fields: manual ? [1] : [0, 1] },
     { key: "translation", title: "Translation", fields: [0, 1] },
     ...(separateAnalysis ? [{ key: "analysis", title: "Narrative", fields: [0, 1] }] : []),
-    ...(ai.graphics?.provider !== "off"
-      ? [{ key: "graphics", title: "Graphics", fields: [0, 1] }]
-      : []),
   ];
-  const matches = PRESETS.map((o) => o.data).filter((ms) => {
+}
+
+export function readingPreset(ai: AI) {
+  const rows = timingRows(ai, false);
+  return PRESETS.map((o) => o.data).find((ms) => {
     const defaults: Record<string, number[]> = pace(ms, ai.translation.provider === "local");
     return rows.every(({ key, fields }) =>
       fields.every((i) => ai.timing?.[key]?.[i] === defaults[key][i]),
     );
   });
-  const preset =
-    matches.find((ms) => ms === ai.timing?.ocr[0]) ??
-    (matches.includes(BALANCED) ? BALANCED : matches[0]);
-  const checks = (key: "story" | "visual", labels: Record<string, string>) => {
-    const selected = ai[key] ?? [];
-    return Object.entries(labels)
-      .filter(([id]) => !ai.linked || id !== "auto")
-      .map(([id, label]) => {
-        const unavailable = id === "save" && anonymous;
-        return (
-          <Row key={key + id}>
-            <ToggleField
-              label={label}
-              checked={selected.includes(id) && !unavailable}
-              disabled={(id === "autoAdd" && !selected.includes("suggest")) || unavailable}
-              onChange={(on) =>
-                change({
-                  [key]: on
-                    ? [...selected, id]
-                    : selected.filter((v) => v !== id && (id !== "suggest" || v !== "autoAdd")),
-                })
-              }
-            />
-          </Row>
-        );
-      });
+}
+
+export function Options({
+  ai,
+  change,
+  anonymous,
+  manual,
+}: {
+  ai: AI;
+  manual: boolean;
+  change: (patch: Partial<AI>) => void;
+  anonymous: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [narrative, setNarrative] = useState(false);
+  const [baseOpen, setBaseOpen] = useState(false);
+  const base = ai.baseStyle ?? {};
+  const [details, setDetails] = useState(false);
+  const rows = timingRows(ai, manual);
+  const checks = (labels: Record<string, string>) => {
+    const selected = ai.story ?? [];
+    return Object.entries(labels).map(([id, label]) => (
+      <Row key={id}>
+        <ToggleField
+          label={label}
+          checked={selected.includes(id)}
+          disabled={id === "autoAdd" && !selected.includes("suggest")}
+          onChange={(on) =>
+            change({
+              story: on
+                ? [...selected, id]
+                : selected.filter((v) => v !== id && (id !== "suggest" || v !== "autoAdd")),
+            })
+          }
+        />
+      </Row>
+    ));
   };
   return (
     <>
@@ -122,30 +111,80 @@ export function Options({
               onChange={setNarrative}
             />
           </Row>
-          {narrative && checks("story", story)}
+          {narrative && (
+            <>
+              {checks(story)}
+              <Row>
+                <ToggleField
+                  label="Glossary and translation checks"
+                  checked={details}
+                  onChange={setDetails}
+                />
+              </Row>
+              {details && checks(terminology)}
+            </>
+          )}
         </PanelSection>
       )}
-      {graphicsProvider}
-      {ai.graphics?.provider !== "off" && (
-        <PanelSection title={ai.linked ? "Graphics analysis" : "Appearance"}>
-          <Row>
-            <ToggleField label="Style options" checked={appearance} onChange={setAppearance} />
-          </Row>
-          {appearance && checks("visual", visual)}
-        </PanelSection>
-      )}
-      <PanelSection title="Timing">
+      <PanelSection title="Base style">
         <Row>
-          <DropdownItem
-            label="Reading preset"
-            description="This also changes timing for inactive models."
-            selectedOption={preset ?? -1}
-            rgOptions={[...(!preset ? [{ data: -1, label: "Custom" }] : []), ...PRESETS]}
-            onChange={({ data }) => {
-              if (data > 0) change({ timing: pace(data, ai.translation.provider === "local") });
-            }}
+          <ToggleField
+            label="Font, colors and opacity"
+            checked={baseOpen}
+            description={anonymous ? "Temporary for this session." : "Saved for this game when translation starts."}
+            onChange={setBaseOpen}
           />
         </Row>
+        {baseOpen && (
+          <>
+            <Row>
+              <div style={{ ...labelLook({ ...base, customInk: !!base.color }), padding: "8px" }}>
+                Sample text
+              </div>
+            </Row>
+            <Row>
+              <DropdownItem
+                label="Font"
+                selectedOption={base.font ?? "sans"}
+                rgOptions={list(fonts)}
+                onChange={(o) => change({ baseStyle: { ...base, font: o.data } })}
+              />
+            </Row>
+            <Row>
+              <DropdownItem
+                label="Text size"
+                description="Long translations may still use smaller text."
+                selectedOption={base.size ?? 0}
+                rgOptions={[
+                  { data: 0, label: "Same as the game" },
+                  ...sizes.map((data) => ({ data, label: String(data) })),
+                ]}
+                onChange={(o) => change({ baseStyle: { ...base, size: o.data || undefined } })}
+              />
+            </Row>
+            {(["color", "background"] as const).map((key) => (
+              <Row key={key}>
+                <DropdownItem
+                  label={key === "color" ? "Text color" : "Background"}
+                  selectedOption={base[key] ?? ""}
+                  rgOptions={list(colors)}
+                  onChange={(o) => change({ baseStyle: { ...base, [key]: o.data || undefined } })}
+                />
+              </Row>
+            ))}
+            <Row>
+              <DropdownItem
+                label="Background opacity"
+                selectedOption={base.opacity ?? 100}
+                rgOptions={Array.from({ length: 11 }, (_, i) => ({ data: i * 10, label: i * 10 + "%" }))}
+                onChange={(o) => change({ baseStyle: { ...base, opacity: o.data } })}
+              />
+            </Row>
+            {(base.opacity ?? 100) < 80 && <Row>The original text may show through.</Row>}
+          </>
+        )}
+      </PanelSection>
+      <PanelSection title="Timing">
         <Row>
           <ToggleField label="Frequency and timeouts" checked={expanded} onChange={setExpanded} />
         </Row>

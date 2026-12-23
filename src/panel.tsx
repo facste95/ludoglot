@@ -1,9 +1,10 @@
 import { BoundsFields } from "./bounds";
-import { Options, defaultVisual } from "./advanced";
-import { SavedStyles, VisualTools } from "./styles";
+import { Options, readingPreset } from "./advanced";
+import { DeepAnalysis, LayoutTools } from "./deep";
 import {
   pace,
   BALANCED,
+  PRESETS,
   changeProvider,
   choice,
   canSend,
@@ -14,7 +15,7 @@ import {
   type Choice,
 } from "./ai";
 import { Provider } from "./provider";
-import { rpc, type StyleProfile } from "./rpc";
+import { rpc } from "./rpc";
 import { useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -27,11 +28,12 @@ import { currentGame, menuAvailable } from "./steam";
 
 declare const LUDOGLOT_VERSION: string;
 
-type Profile = StyleProfile & {
+type Profile = {
   id: number;
   settings: Settings;
   rules: Rules;
   automatic?: string[];
+  layouts: number;
 };
 const languageOptions = (languages: Record<string, string>) =>
   Object.entries(languages).map(([data, label]) => ({
@@ -64,15 +66,17 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
           return;
         }
         const saved = draft ?? next.settings;
-        const settings: Settings = { ...saved, band: saved.band === "custom" ? "custom" : "whole" };
+        const settings: Settings = {
+          ...saved,
+          band: saved.band === "custom" ? "custom" : "whole",
+        };
         const position = overlayPosition(settings.band, settings.position);
         setLoaded({
           id,
           settings: { ...settings, position },
           rules: next.rules,
           automatic: next.automatic,
-          styles: next.styles,
-          stylesUnavailable: next.stylesUnavailable,
+          layouts: next.layouts ?? 0,
         });
       })
       .catch(() => {
@@ -106,7 +110,7 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
 function useConnections(controller: Controller, profile?: Profile) {
   const [, redraw] = useState(0);
   const saved = profile?.settings.options;
-  const role = (key: "translation" | "analysis" | "graphics", fallback: string) => {
+  const role = (key: "translation" | "analysis" | "layout", fallback: string) => {
     const v = saved?.[key];
     return v ? { ...choice(v.provider, v.model), effort: v.effort } : choice(fallback);
   };
@@ -116,15 +120,15 @@ function useConnections(controller: Controller, profile?: Profile) {
       : {
           translation: role("translation", "local"),
           analysis: role("analysis", "off"),
-          graphics: role("graphics", "off"),
+          layout: role("layout", "off"),
         };
-  function update(key: "translation" | "analysis" | "graphics", value: Choice) {
+  function update(key: "translation" | "analysis" | "layout", value: Choice) {
     if (!profile) return;
     controller.connections = { ...roles, [key]: value };
     controller.gameKey = profile.id;
     redraw((n) => n + 1);
   }
-  return { ...roles, graphics: roles.graphics ?? choice("off"), update };
+  return { ...roles, layout: roles.layout ?? choice("off"), update };
 }
 
 export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
@@ -150,7 +154,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => {
     setOffline(false);
   }, [game.id, visible]);
-  const { translation, analysis, graphics, update } = useConnections(controller, profile);
+  const { translation, analysis, layout, update } = useConnections(controller, profile);
   const picks = controller.picks;
   const proposals =
     picks?.game === (config.glossary ?? game.id) && picks?.target === config.target
@@ -167,8 +171,10 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const translator = translation.provider === "local" ? choice("local", config.model) : translation;
   const canLink = translator.provider !== "local" || translator.model === "gemma4-e2b";
   const linked = canLink && opts.linked === true;
-  const picture = linked ? translator : graphics;
-  const needsImages = !["off", "local"].includes(picture.provider);
+  // Without a command there is no moment to learn a screen, so automatic reading never does it.
+  const deep = config.manual === true && opts.deep === true;
+  const reader = linked ? translator : layout;
+  const needsImages = deep && !["off", "local"].includes(reader.provider);
   const allowJoint = translation.provider !== "local" || config.model !== "hy-mt3";
   const remote = translation.provider !== "local";
   const [consent, setConsent] = useState(false);
@@ -186,20 +192,26 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     linked,
     analysis: linked ? choice("joint") : analysis,
     consent,
-    graphics: picture,
+    layout: reader,
+    deep,
     imageConsent: images,
-    story: opts.story ?? ["context"],
+    story: opts.story ?? ["characters", "setting", "context"],
     display,
-    visual: opts.visual ?? defaultVisual,
+    baseStyle: opts.baseStyle,
     timing: {
       ...pace(BALANCED, !remote),
       ...opts.timing,
     },
   };
-  function updateRole(role: "translation" | "analysis" | "graphics", value: Choice) {
+  function updateRole(
+    role: "translation" | "analysis" | "layout",
+    value: Choice,
+    patch: Partial<AI> = {},
+  ) {
     revoke();
     const options = {
       ...opts,
+      ...patch,
       [role]: { ...choice(value.provider, value.model), effort: value.effort },
     };
     if (role === "translation" && remote !== (value.provider !== "local") && ai.timing) {
@@ -214,6 +226,16 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     update(role, value);
   }
 
+  function toggleDeep(on: boolean) {
+    // The service that already translates is the simplest first choice.
+    if (on && !linked && layout.provider === "off" && remote) {
+      updateRole("layout", translation, { deep: true });
+      return;
+    }
+    revoke();
+    change({ options: { ...opts, deep: on } });
+  }
+
   let conflict = "";
   try {
     localModel(ai);
@@ -222,11 +244,11 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   }
   const unavailable = issue || (!menuAvailable() ? "Could not detect the Steam menu" : "");
   const required = new Set(
-    [ai.translation, ai.analysis, picture]
+    [ai.translation, ai.analysis, ...(deep ? [reader] : [])]
       .filter((c) => c.provider === "local")
       .map((c) => c.model),
   );
-  if (picture.provider === "local") {
+  if (deep && reader.provider === "local") {
     required.delete("gemma4-e2b");
     required.add("gemma-vision");
   }
@@ -254,6 +276,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (!allowJoint && ai.analysis.provider === "joint")
       return "Hy-MT3 only translates. Choose another model for context.";
     if (!installed) return "Install " + missing.map((m) => names[m] ?? m).join(", ") + ".";
+    if (deep && reader.provider === "off") return "Choose a model for Deep analysis.";
     if (needsImages && !images) return "Allow image sharing.";
     if (!canSend({ ...ai, consent: true })) return "Check the service, endpoint, model and key.";
     if (needsConsent(ai) && !consent) return "Allow text sharing.";
@@ -262,10 +285,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   function start() {
     if (!game.id || currentGame().id !== game.id || !offline || !supported) return;
     revoke();
-    // The single model always analyzes new layouts. Keep that session override out of the draft.
-    const selected = (ai.visual ?? []).filter((id) => config.glossary !== 0 || id !== "save");
-    const visual = linked ? Array.from(new Set([...selected, "auto"])) : selected;
-    void controller.start(game.id, offline, { ...config, ai: { ...ai, visual } });
+    void controller.start(game.id, offline, { ...config, ai });
   }
   return (
     <>
@@ -299,8 +319,8 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <ToggleField
               label="Allow image sharing"
               description={
-                "Only the selected area, for this session, with " +
-                recipient(picture) +
+                "Deep analysis sends new screens and their text, for this session, to " +
+                recipient(reader) +
                 ". Charges may apply."
               }
               checked={images}
@@ -353,13 +373,8 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
           </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
-      {session.active && session.regions && game.id && controller.owns(game.id) && (
-        <VisualTools
-          key={session.layout}
-          session={session}
-          canAnalyze={controller.canAnalyze}
-          game={game.id}
-        />
+      {session.active && session.layout && game.id && controller.owns(game.id) && (
+        <LayoutTools layout={session.layout} />
       )}
       {!session.active && catalog && (
         <>
@@ -383,6 +398,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
           {profile && (
             <AreaSettings
               key={profile.id}
+              ai={ai}
               draft={draftArea}
               setDraft={(next) => {
                 revoke();
@@ -395,6 +411,17 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 revoke();
                 change(next);
               }}
+            />
+          )}
+          {profile && config.manual && (
+            <DeepAnalysis
+              enabled={deep}
+              toggle={toggleDeep}
+              linked={linked}
+              value={layout}
+              change={(v) => updateRole("layout", v)}
+              catalog={catalog}
+              layouts={profile.layouts}
             />
           )}
           <PanelSection title={profile ? "Languages" : undefined}>
@@ -458,17 +485,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               <Options
                 ai={ai}
                 manual={config.manual === true}
-                graphicsProvider={
-                  !linked && (
-                    <Provider
-                      graphics
-                      value={graphics}
-                      local={config.model}
-                      catalog={catalog}
-                      change={(v) => updateRole("graphics", v)}
-                    />
-                  )
-                }
                 anonymous={config.glossary === 0}
                 change={(patch) => {
                   revoke();
@@ -477,47 +493,13 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               />
             </PanelSection>
           )}
-          {profile && config.glossary !== 0 && profile.stylesUnavailable && (
-            <PanelSection title="Saved styles">
-              <PanelSectionRow>
-                Cannot read saved styles. New styles will stay in memory.
-              </PanelSectionRow>
-            </PanelSection>
-          )}
-          {profile && config.glossary !== 0 && profile.styles && (
-            <>
-              {ai.graphics?.provider === "off" && (
-                <PanelSection>
-                  <PanelSectionRow>
-                    <ToggleField
-                      label="Reuse saved styles"
-                      checked={ai.visual?.includes("reuse") === true}
-                      onChange={(on) => {
-                        revoke();
-                        const visual = (ai.visual ?? []).filter((key) => key !== "reuse");
-                        change({
-                          options: { ...opts, visual: on ? [...visual, "reuse"] : visual },
-                        });
-                      }}
-                    />
-                  </PanelSectionRow>
-                </PanelSection>
-              )}
-              <SavedStyles
-                key={profile.id}
-                game={profile.id}
-                initial={profile.styles}
-                onSave={revoke}
-              />
-            </>
-          )}
           <PanelSection title="Installation on this Deck">
             {profile &&
               Array.from(required).map((id) => {
                 const uses = [
                   ["Translation", ai.translation],
                   ["Context", ai.analysis],
-                  ["Graphics", picture],
+                  ["Deep analysis", deep ? reader : choice("off")],
                 ] as const;
                 const label = uses
                   .filter(
@@ -595,16 +577,19 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
 }
 
 function AreaSettings({
+  ai,
   draft,
   setDraft,
   config,
   change,
 }: {
+  ai: AI;
   draft?: number[];
   setDraft: (value?: number[]) => void;
   config: Settings;
   change: (next: Partial<Settings>) => void;
 }) {
+  const preset = readingPreset(ai);
   const edit = () =>
     setDraft((config.area ?? [0.1, 0.2, 0.8, 0.6]).map((n) => Math.round(n * 100)));
   return (
@@ -664,7 +649,10 @@ function AreaSettings({
           <PanelSectionRow>
             <ButtonItem
               onClick={() => {
-                change({ band: "custom", area: areaFor(draft[0], draft[1], draft[2], draft[3]) });
+                change({
+                  band: "custom",
+                  area: areaFor(draft[0], draft[1], draft[2], draft[3]),
+                });
                 setDraft(undefined);
               }}
             >
@@ -678,13 +666,29 @@ function AreaSettings({
       )}
       <PanelSectionRow>
         <DropdownItem
-          label="Reading"
-          selectedOption={config.manual ? "manual" : "auto"}
+          label="Reading preset"
+          description={
+            config.manual ? "Read on shortcut only." : "Read automatically at the selected pace."
+          }
+          selectedOption={config.manual ? 0 : (preset ?? -1)}
           rgOptions={[
-            { data: "auto", label: "Automatic" },
-            { data: "manual", label: "Manual" },
+            { data: 0, label: "Manual" },
+            ...PRESETS,
+            ...(!preset ? [{ data: -1, label: "Custom" }] : []),
           ]}
-          onChange={({ data }) => change({ manual: data === "manual" })}
+          onChange={({ data }) =>
+            change(
+              data > 0
+                ? {
+                    manual: false,
+                    options: {
+                      ...config.options,
+                      timing: pace(data, ai.translation.provider === "local"),
+                    },
+                  }
+                : { manual: data === 0 },
+            )
+          }
         />
       </PanelSectionRow>
       {config.manual && (
@@ -699,8 +703,9 @@ function AreaSettings({
           </PanelSectionRow>
           <PanelSectionRow>
             <div>
-              Press once to translate and again to hide. Choose buttons unused by the game. You can
-              also use the Decky panel.
+              Press to translate what is on screen. Press again to hide it, or to translate the new
+              text if the screen has changed. Choose buttons unused by the game. You can also use
+              the Decky panel.
             </div>
           </PanelSectionRow>
         </>

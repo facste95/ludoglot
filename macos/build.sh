@@ -28,8 +28,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Ludoglot</string>
 <key>CFBundleDisplayName</key><string>Ludoglot</string>
 <key>CFBundleIdentifier</key><string>it.translategame.desktop</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>Ludoglot</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

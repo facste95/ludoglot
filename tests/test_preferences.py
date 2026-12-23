@@ -24,14 +24,18 @@ class PreferencesTest(unittest.TestCase):
                 "story": ["suggest", "autoAdd"],
                 "visual": ["save"],
                 "display": "replace",
-                "timing": {"graphics": [30000, 90]},
+                "graphics": {"provider": "claude-code", "model": "sonnet", "token": "fake"},
+                "timing": {"graphics": [30000, 90], "ocr": [350, 8]},
             }
             remember(path, ai)
             result = recall(path)
             self.assertEqual(
                 result["translation"], {"provider": "codex", "model": "test", "effort": "high"}
             )
-            self.assertEqual(result["timing"], ai["timing"])
+            # Choices of 0.2.0 stay valid without its graphics analysis.
+            self.assertEqual(result["timing"], {"ocr": [350, 8]})
+            self.assertEqual(result["layout"]["provider"], "claude-code")
+            self.assertNotIn("visual", result)
             self.assertNotIn("fake", path.read_text())
             self.assertNotIn("consent", json.dumps(result).lower())
             self.assertEqual(recall(None), {})

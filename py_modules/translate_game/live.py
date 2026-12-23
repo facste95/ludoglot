@@ -6,11 +6,14 @@ import sys
 from asyncio.subprocess import DEVNULL, PIPE
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from .capture import child_env, terminate
 from .cli import CliError
 from .runtime import DIE_WITH_PARENT
+
+if TYPE_CHECKING:
+    from .translation_cache import TranslationCache
 
 MAX_UNSTABLE = 4  # About one second at the capture rate.
 CACHE_SIZE = 64
@@ -194,6 +197,7 @@ class Live:
 
 # Limit the number of zones sent for inference per observation, independently of resolution.
 MAX_BLOCKS = 96
+PAGE_CHARS = 3200
 NUMBER = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?(?!\w)")
 Block = dict[str, Any]
 
@@ -219,29 +223,55 @@ class Blocks:
         timeout: float = TRANSLATE_TIMEOUT,
         interval: float = 0,
         allow_numbers: bool = True,
+        together: bool = False,
+        translate_page: Callable[[list[str]], Awaitable[dict[str, str] | None]] | None = None,
+        workers: int = 1,
+        page_from: int | None = None,
+        page_text: int | None = None,
     ) -> None:
+        """Run up to workers requests at once, starting them at least interval seconds apart.
+
+        With together, nothing is shown until the whole page is ready. A page request takes at
+        least page_from texts, by default 4, none of them longer than page_text characters.
+        """
         self._translate = translate
         self._interval = interval
         self._timeout = timeout
         self._numbers = allow_numbers
+        self._together = together
+        self._translate_page = translate_page
+        self._workers = workers
+        self._page_from = page_from
+        self._page_text = page_text or PAGE_CHARS
+        self._batch_limit = MAX_BLOCKS
+        self._singles: set[str] = set()
+        self.memory: TranslationCache | None = None
+        self._touched: dict[str, str] = {}
         self._retry: dict[str, float] = {}
         self._next = 0.0
         self._previous: set[str] = set()
         self._visible: list[Block] = []
         self._cache: dict[str, str] = {}
         self._shown: dict[str, str] = {}
+        self._partial: dict[str, str] = {}
         # Only one-shot readings need an explicit second attempt. Automatic mode
         # gets a fresh observation after the retry delay.
         self._pending: dict[str, bool] = {}
-        self._task: asyncio.Task[None] | None = None
+        self._snapshot = False
+        self._jobs: dict[asyncio.Task[None], list[str]] = {}
+        self._ending: set[asyncio.Task[None]] = set()
+        self._timer: asyncio.TimerHandle | None = None
         self._failed = ""
         self._closed = False
+        self.problem = ""  # Why a one-shot reading is incomplete. The session goes on.
 
     def _lookup(self, text: str) -> str:
         if text in self._shown:
             return self._shown[text]
         if text in self._cache:
-            return self._cache[text]
+            value = self._cache.pop(text)
+            self._cache[text] = value
+            return value
         if self._numbers and NUMBER.search(text):
             key = _numeric_key(text)
             for original, result in reversed(self._cache.items()):
@@ -265,7 +295,14 @@ class Blocks:
         current = {row["text"] for row in reading}
         confirmed = current if snapshot else current & self._previous
         self._previous = current
+        self._snapshot = snapshot
         self._visible = [row for row in reading if row["text"] in confirmed]
+        if self.memory:
+            new = confirmed - self._shown.keys()
+            hits = self.memory.read(new - self._cache.keys() - self._pending.keys())
+            for key, translation in hits.items():
+                self._remember(self._cache, key, translation)
+            self._touched.update({key: self._cache[key] for key in new if key in self._cache})
         self._shown = {text: value for text in confirmed if (value := self._lookup(text))}
         # Preserve order for stable neighbours even as a changing HUD adds new work.
         remaining = confirmed - self._shown.keys()
@@ -274,24 +311,51 @@ class Blocks:
             s: until for s, until in self._retry.items() if s in remaining and until > now
         }
         remaining = remaining - self._retry.keys()
+        self._singles.intersection_update(remaining)
         self._pending = {s: retry for s, retry in self._pending.items() if s in remaining}
+        self._partial = {s: text for s, text in self._partial.items() if s in remaining}
         for row in self._visible:
             if row["text"] in remaining:
                 self._pending.setdefault(row["text"], snapshot)
-        if self._pending and (self._task is None or self._task.done()):
-            self._task = asyncio.create_task(self._run())
+        if snapshot:
+            # Nobody will read these answers, and the new page needs their place in the queue.
+            for task, job in list(self._jobs.items()):
+                if remaining.isdisjoint(job):
+                    self._drop(task)
+        self._pump()
+
+    def _drop(self, task: asyncio.Task[None]) -> None:
+        self._jobs.pop(task, None)
+        self._ending.add(task)
+        task.add_done_callback(self._ending.discard)
+        task.cancel()
+
+    def _flush(self) -> None:
+        if self.memory and self._touched:
+            self.memory.save(self._touched)
+            self._touched.clear()
+
+    def _waiting_for_page(self) -> bool:
+        # Only confirmed labels participate. A changing counter must not block a stable page.
+        return self._together and any(
+            row["text"] not in self._shown and row["text"] not in self._retry
+            for row in self._visible
+        )
 
     def outcome(self, raw: int, kept: int) -> Reading:
         """Count ready labels even between polls, without raising a pending provider error."""
         result = Reading(phase="empty", raw=raw, kept=kept, shown=0)
         if self._failed:
             result["phase"] = "failed"
-        elif self._shown:
+        elif self._shown and not self._waiting_for_page():
             result["phase"] = "ready"
             result["shown"] = sum(row["text"] in self._shown for row in self._visible)
         elif self._visible:
             waiting = all(row["text"] in self._retry for row in self._visible)
-            result["phase"] = "retry" if waiting else "translating"
+            result["phase"] = "translating"
+            if waiting:
+                # Only automatic mode tries again without a new command.
+                result["phase"] = "failed" if self._snapshot else "retry"
         elif kept:
             result["phase"] = "stabilizing"
         elif raw:
@@ -306,87 +370,188 @@ class Blocks:
     def items(self) -> list[Block]:
         if self._failed:
             raise CliError(self._failed)
+        if self._waiting_for_page():
+            return []
         return [
             {**row, "text": value}
             for row in self._visible
-            if (value := self._shown.get(row["text"]))
+            if (value := self._shown.get(row["text"]) or self._partial.get(row["text"]))
         ]
 
-    async def _run(self) -> None:
+    def preview(self, text: str, partial: str) -> None:
+        """Show the beginning of a translation that is still being written."""
+        if text in self._pending:
+            self._partial[text] = partial
+
+    @staticmethod
+    def _remember(cache: dict[str, str], text: str, result: str) -> None:
+        cache.pop(text, None)
+        if len(cache) >= MAX_BLOCKS * 4:
+            del cache[next(iter(cache))]
+        cache[text] = result
+
+    def _publish(self, cache: dict[str, str], text: str, result: str) -> None:
+        self._remember(cache, text, result)
+        if self.memory and cache is self._cache:
+            self._touched[text] = result
+            if len(self._touched) >= MAX_BLOCKS:
+                self._flush()
+        self._pending.pop(text, None)
+        self._partial.pop(text, None)
+        if any(row["text"] == text for row in self._visible):
+            self._shown[text] = result
+
+    def _pump(self) -> None:
+        """Start as many requests as allowed. Every finished request calls it again."""
+        if self._closed or self._failed:
+            return
         loop = asyncio.get_running_loop()
-        while self._pending:
-            if self._next > loop.time():
-                await asyncio.sleep(self._next - loop.time())
-                continue
-            text = next(iter(self._pending))
-            retry = self._pending.pop(text)
-            cached = self._lookup(text)
-            if cached:
-                self._shown[text] = cached
-                continue
-            cache = self._cache
-            self._next = loop.time() + self._interval
-            try:
-                async with asyncio.timeout(self._timeout):
-                    result = await self._translate(text)
-            except asyncio.CancelledError:
-                if self._task:
-                    self._task.uncancel()
-                continue
-            except Exception as error:  # noqa: BLE001 - prevent private text leaking from tasks
-                if (
-                    retry
-                    and not isinstance(error, CliError)
-                    and any(row["text"] == text for row in self._visible)
-                ):
-                    self._pending[text] = False
-                    continue
-                # A malformed answer on one label must not discard the rest of the menu.
-                if (
-                    not isinstance(error, CliError)
-                    and (self._pending or self._shown)
-                    and len(self._retry) < 2
-                ):
-                    self._pending.pop(text, None)
-                    self._retry[text] = loop.time() + 15
-                    continue
-                self._failed = (
-                    str(error)
-                    if isinstance(error, CliError)
-                    else (
-                        "Request timed out (TimeoutError)."
-                        if isinstance(error, TimeoutError)
-                        else "Translation interrupted. Check the model and connection."
-                    )
-                )
+        while self._pending and len(self._jobs) < self._workers:
+            # Someone is waiting for a one-shot reading, and it cannot repeat by itself.
+            delay = 0 if self._snapshot else self._next - loop.time()
+            if delay > 0:
+                if self._timer is None:
+                    self._timer = loop.call_later(delay, self._resume)
                 return
-            if len(cache) >= MAX_BLOCKS * 2:
-                del cache[next(iter(cache))]
-            cache[text] = result
-            self._pending.pop(text, None)
-            if any(row["text"] == text for row in self._visible):
-                self._shown[text] = result
+            job, together = self._job()
+            if not job:
+                break
+            self._next = loop.time() + self._interval
+            task = asyncio.create_task(self._page(job) if together else self._single(job[0]))
+            self._jobs[task] = job
+            task.add_done_callback(self._done)
+        if not self._pending:
+            self._flush()
+
+    def _resume(self) -> None:
+        self._timer = None
+        self._pump()
+
+    def _done(self, task: asyncio.Task[None]) -> None:
+        if self._jobs.pop(task, None):
+            self._pump()
+
+    def _job(self) -> tuple[list[str], bool]:
+        """Choose the next texts to send, and whether they travel in one page request."""
+        busy = {text for job in self._jobs.values() for text in job}
+        waiting = []
+        for text in list(self._pending):
+            if text in busy:
+                continue
+            if cached := self._lookup(text):
+                self._pending.pop(text)
+                self._shown[text] = cached
+            else:
+                waiting.append(text)
+        # Even a couple of new lines on a cached page can otherwise cost two CLI launches.
+        minimum = self._page_from or (2 if self._shown and len(self._visible) >= 4 else 4)
+        if self._translate_page:
+            # Bound both the output size and the time before the first labels appear.
+            page: list[str] = []
+            length = 0
+            for text in waiting:
+                if text in self._singles or len(text) > self._page_text:
+                    continue
+                length += len(text)
+                if len(page) == self._batch_limit or (page and length > PAGE_CHARS):
+                    break
+                page.append(text)
+            if len(page) >= minimum:
+                return page, True
+        return waiting[:1], False
+
+    async def _page(self, page: list[str]) -> None:
+        cache = self._cache
+        try:
+            async with asyncio.timeout(self._timeout):
+                results = await self._translate_page(page) if self._translate_page else None
+        except CliError as error:
+            self._refused(str(error))
+            return
+        except (RuntimeError, ValueError, OSError):
+            # A transport error should not add another large request.
+            self._singles.update(page)
+            return
+        if results == {} and len(page) > 24:
+            # A large incomplete answer can be retried in smaller groups.
+            self._batch_limit = 24
+            return
+        # Only retry this page’s missing labels, never discard valid groups.
+        self._singles.update(set(page).difference(results or {}))
+        for source, value in (results or {}).items():
+            self._publish(cache, source, value)
+
+    async def _single(self, text: str) -> None:
+        cache = self._cache
+        try:
+            async with asyncio.timeout(self._timeout):
+                result = await self._translate(text)
+        except CliError as error:
+            self._refused(str(error))
+        except Exception as error:  # noqa: BLE001 - prevent private text leaking from tasks
+            self._partial.pop(text, None)
+            retry = self._pending.pop(text, False)
+            if retry and any(row["text"] == text for row in self._visible):
+                self._pending[text] = False
+                return
+            reason = (
+                "Request timed out (TimeoutError)."
+                if isinstance(error, TimeoutError)
+                else "Translation interrupted. Check the model and connection."
+            )
+            # A malformed answer on one label must not discard the rest of the menu.
+            if self._snapshot or ((self._pending or self._shown) and len(self._retry) < 2):
+                self._retry[text] = asyncio.get_running_loop().time() + 15
+                if self._snapshot:
+                    self.problem = reason
+                return
+            self._failed = reason
+        else:
+            self._publish(cache, text, result)
+
+    def _refused(self, reason: str) -> None:
+        """The assistant cannot work now, so the other requests would fail too."""
+        if not self._snapshot:
+            self._failed = reason
+            return
+        self.problem = reason
+        until = asyncio.get_running_loop().time() + 15
+        self._retry.update(dict.fromkeys(self._pending, until))
+        self._pending.clear()
+        self._partial.clear()
 
     async def wait_for_labels(self) -> None:
         # Cancelling the optional picture must not cancel any pending translations.
-        if self._task and not self._task.done() and not self._task.cancelling():
-            await asyncio.shield(self._task)
+        while self._pending and not self._failed and not self._closed:
+            if self._jobs:
+                await asyncio.wait(list(self._jobs))
+            else:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
     def clear_cache(self) -> None:
+        self._flush()
         self._cache = {}
 
     def pause(self) -> None:
+        self._flush()
         self._previous.clear()
+        self._singles.clear()
+        self._batch_limit = MAX_BLOCKS
         self._retry.clear()
         self._visible.clear()
         self._shown.clear()
+        self._partial.clear()
         self._pending.clear()
-        if self._task and not self._task.done():
-            self._task.cancel()
+        self.problem = ""
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
+        for task in list(self._jobs):
+            self._drop(task)
 
     async def close(self) -> None:
         self._closed = True
         self.pause()
-        if self._task:
-            await asyncio.gather(self._task, return_exceptions=True)
+        await asyncio.gather(*self._ending, return_exceptions=True)
         self.clear_cache()

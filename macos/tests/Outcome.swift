@@ -190,6 +190,7 @@ extension Check {
       state.manual = false
       precondition(!state.accurateOCR)
       state.accurateOCR = choice
+      state.warm = {}
       state.scan = { _, _, _, _, _, accurate in
         precondition(accurate == choice)
         return WindowOCR.Result(timedOut: true)
@@ -262,8 +263,9 @@ extension Check {
     try await pause(0.4)
     engine.reading = answer("ready", raw: 2, kept: 1, shown: 1)
     try await expect("late translation", within: 2) { overlay() != nil }
+    engine.reading = ["unchanged": true]
     fire(.g)
-    precondition(overlay() == nil && engine.feeds.count == 3, "a translation is hidden first")
+    try await expect("the same page is hidden", within: 5) { overlay() == nil }
     state.stop()
   }
 

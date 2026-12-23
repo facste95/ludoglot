@@ -1,6 +1,6 @@
 # Guida di prova su Steam Deck (Decky Loader)
 
-> **Stato delle verifiche.** Nessuna prova fisica su Steam Deck è stata ancora eseguita. Il plugin 0.2.0 è stato provato con Steam simulato sul bundle compilato e sullo ZIP estratto con Python reale e profili isolati. La suite automatica copre chiamate RPC, OCR, catture e CLI simulati. Contorno dell'area, overlay a menu chiusi e controller vanno verificati sul dispositivo. Per `Qwen3 1.7B` e `Qwen3 4B` sono stati verificati solo metadati ufficiali, licenza (`Apache-2.0`), dimensioni e SHA-256.
+> **Stato delle verifiche.** Nessuna prova fisica su Steam Deck è stata ancora eseguita. Il plugin 0.3.0 è stato provato con Steam simulato sul bundle compilato. La suite automatica copre chiamate RPC, OCR, catture e CLI simulati. Contorno dell'area, overlay a menu chiusi e controller vanno verificati sul dispositivo. Per `Qwen3 1.7B` e `Qwen3 4B` sono stati verificati solo metadati ufficiali, licenza (`Apache-2.0`), dimensioni e SHA-256.
 
 Questa guida serve per installare e verificare in Gaming Mode lo ZIP di prova `Ludoglot.zip`, senza modificare SteamOS e senza privilegi di root.
 
@@ -34,13 +34,13 @@ Se avevi già installato `TranslateGame` segui questi passi.
 
 ## 3. Installazione locale da ZIP
 
-1. Prendi `Ludoglot.zip` dalla consegna `out/Ludoglot-0.2.0/` e copialo sullo Steam Deck, per esempio in `Downloads`. Puoi confrontare `shasum -a 256 Ludoglot.zip` con la riga di `SHA256SUMS`. Se parti dal sorgente, `npm ci && npm run check` genera lo stesso pacchetto in `out/Ludoglot.zip`.
+1. Prendi `Ludoglot.zip` dalla consegna `out/Ludoglot-0.3.0/` e copialo sullo Steam Deck, per esempio in `Downloads`. Puoi confrontare `shasum -a 256 Ludoglot.zip` con la riga di `SHA256SUMS`. Se parti dal sorgente, `npm ci && npm run check` genera lo stesso pacchetto in `out/Ludoglot.zip`.
 2. Passa in **Gaming Mode** e premi il pulsante **Quick Access (`...`)**.
 3. Apri **Decky**, poi le impostazioni con l'icona dell'ingranaggio, e attiva la modalità sviluppatore (**Developer**).
 4. Nella scheda sviluppatore scegli **Install Plugin from ZIP** e seleziona `Ludoglot.zip`.
 5. Apri **Ludoglot** dall'elenco dei plugin di Decky.
 
-Con un gioco aperto il titolo del pannello riporta il nome del gioco seguito da **Ludoglot 0.2.0**. Se la versione non compare stai usando un plugin precedente.
+Con un gioco aperto il titolo del pannello riporta il nome del gioco seguito da **Ludoglot 0.3.0**. Se la versione non compare stai usando un plugin precedente.
 
 ---
 
@@ -57,7 +57,7 @@ Lo ZIP non contiene binari né modelli. Nella sezione **Installation on this Dec
 | **Qwen3 1.7B** *(metadati verificati)* | `Qwen3-1.7B-Q8_0.gguf` | ~1,83 GB (`1.834.426.016` byte) | [Qwen/Qwen3-1.7B-GGUF](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF) |
 | **Qwen3 4B** *(metadati verificati)* | `Qwen3-4B-Q4_K_M.gguf` | ~2,50 GB (`2.497.280.256` byte) | [Qwen/Qwen3-4B-GGUF](https://huggingface.co/Qwen/Qwen3-4B-GGUF) |
 | **Gemma 4 E2B · experimental** | `gemma-4-E2B_q4_0-it.gguf` | ~3,35 GB (`3.349.516.256` byte) | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
-| **Gemma 4 E2B + vision** (opzionale per la grafica locale) | `gemma-4-E2B_q4_0-it.gguf` + `gemma-4-E2B-it-mmproj.gguf` (`986.833.664` byte) | ~4,34 GB (`4.336.349.920` byte) | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
+| **Gemma 4 E2B + vision** (opzionale per **Deep analysis** in locale) | `gemma-4-E2B_q4_0-it.gguf` + `gemma-4-E2B-it-mmproj.gguf` (`986.833.664` byte) | ~4,34 GB (`4.336.349.920` byte) | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
 
 - **Download and install** scarica solo i file mancanti o danneggiati. Su un modello già installato il pulsante diventa **Verify and repair**.
 - Ogni file è verificato con dimensione esatta e **SHA-256** prima dell'uso.
@@ -71,7 +71,7 @@ Lo ZIP non contiene binari né modelli. Nella sezione **Installation on this Dec
 
 Il pannello è pensato per il controller nel menu Quick Access (`...`). La prova fisica resta da eseguire. Le impostazioni si cambiano solo a sessione ferma.
 
-Dall'alto il pannello mostra il titolo con la versione, i consensi e **Start**, poi **Screen**, **Languages**, **Modes**, **Saved styles**, **Installation on this Deck** e **Glossary**.
+Dall'alto il pannello mostra il titolo con la versione, i consensi e **Start**, poi **Screen**, **Deep analysis** (solo in manuale), **Languages**, **Modes**, **Installation on this Deck** e **Glossary**.
 
 ### Avvio base (locale e offline)
 
@@ -93,44 +93,60 @@ Per la prima prova scegli una schermata ferma con una frase inglese semplice.
   - **Custom** mostra un contorno sul gioco e una miniatura nel pannello. Regola i quattro cursori in percentuale **Left**, **Top**, **Width** e **Height** con il controller. Il passo è 1% e la dimensione minima è 5%.
   - **Confirm area** applica il rettangolo. **Cancel** lo scarta. Finché non scegli, **Start** resta bloccato con `Confirm or cancel the selection.`
   - **Edit area** riapre i cursori su un'area già confermata.
-  - Regolare l'area non avvia alcuna lettura e non invia nulla. OCR e immagini per l'analisi grafica restano dentro l'area confermata. Una selezione non confermata viene scartata se chiudi il pannello o cambi gioco.
-- **Reading.** La scelta predefinita è **Automatic**. Con **Manual** compare **Shortcut** con **L4 + R4**, **L5 + R5** oppure **Panel only**.
+  - Regolare l'area non avvia alcuna lettura e non invia nulla. OCR e immagini per **Deep analysis** restano dentro l'area confermata. Una selezione non confermata viene scartata se chiudi il pannello o cambi gioco.
+- **Reading preset.** Scegli **Manual** o una frequenza automatica tra **Fast**, **Balanced** (predefinita) e **Power saver**. Con **Manual** compare **Shortcut** con **L4 + R4**, **L5 + R5** oppure **Panel only**.
 - **Wait 5 seconds.** È attivo all'inizio. Il conteggio parte da **Start**. La lettura comincia solo quando il ritardo è passato e tutti i menu Steam sono chiusi.
 
 ### Traduzione in posizione e aggiornamento automatico
 
-- **Più blocchi sul posto senza modello visivo.** Tesseract `5.5.6` estrae testo e coordinate. Le righe vicine diventano paragrafi, fino a 96 blocchi. Numeri isolati e contatori come `FPS`, `CPU`, `GPU` e temperature vengono scartati. Ogni blocco stabile compare nella sua zona, adatta carattere e ritorno a capo senza coprire i blocchi vicini e scorre nel proprio riquadro se il testo non entra.
+- **Più blocchi sul posto senza modello visivo.** Tesseract `5.5.6` estrae testo e coordinate. Le righe di una stessa battuta o scelta diventano un blocco, fino a 96 per lettura, nella posizione dell'originale. In lettura automatica compaiono insieme. In manuale ciascuna compare appena è pronta. Numeri isolati e contatori come `FPS`, `CPU`, `GPU` e temperature vengono scartati. Ogni blocco stabile compare nella sua zona, usa lo spazio libero sotto di sé, poi riduce il carattere e infine scorre se il testo non entra.
 - **Ciclo senza rilettura.** Per non tradurre il proprio overlay, dopo aver mostrato i blocchi la cattura si ferma per circa 3,6 s. Poi l'overlay viene nascosto e la lettura riprende dopo due fotogrammi puliti. Il ciclo continua anche se la scena non cambia.
 - **Esito dell'ultima lettura.** A sessione attiva, in cima al pannello una riga dice che cosa è successo all'ultima lettura. Resta visibile quando riapri il menu e la lettura va in pausa. Mostra solo conteggi e messaggi fissi, mai il testo letto.
 
 ### Lettura manuale e cache di sessione
 
 - Dopo **Confirm offline play** e **Start** attendi il caricamento, l'eventuale ritardo e la chiusura dei menu Steam. Senza comando il plugin resta su `Waiting for the shortcut` e non acquisisce fotogrammi.
-- La prima pressione in gioco legge una volta e traduce sul posto. La seconda nasconde la traduzione e rimette la sessione in attesa.
-- Se la lettura non trova blocchi, il comando successivo riprova subito.
+- La prima pressione in gioco legge una volta e traduce sul posto. Con una traduzione a schermo la pressione successiva la toglie e legge di nuovo. Il testo nuovo viene tradotto. Se la pagina è la stessa lo schermo resta libero.
+- Se la lettura non trova blocchi o la richiesta fallisce, il comando successivo riprova. Un errore non chiude la sessione.
 - L'apertura di un menu Steam o la perdita del primo piano nascondono subito l'overlay.
 - La cache confronta il testo di ogni blocco nella sessione. Le scritte invariate vengono riusate subito, anche in un'altra posizione.
 - I comandi del controller sono passivi e non inviano input al gioco. La combinazione può coincidere con tasti già usati dal gioco, oppure Steam può non inoltrarla durante la partita. Scegli tasti che il gioco non usa. In alternativa apri il pannello a sessione attiva, premi **Translate when the menu closes** e torna al gioco.
 - Questa modalità non è stata provata su uno Steam Deck fisico.
 
+### Deep analysis
+
+**Deep analysis** compare con **Reading preset** su **Manual** e richiede un modello. Serve alle schermate in cui il testo ha sempre la stessa disposizione, per esempio un dialogo in colonna a destra con le scelte in basso.
+
+- **Che cosa fa.** Alla prima pressione su una schermata nuova la traduzione parte subito con il raggruppamento generico. Intanto il modello riceve l'immagine e le righe lette, e indica quali righe formano una battuta, una scelta o un'etichetta e quali sono solo indicatori. Quando risponde, la pagina ancora visibile viene ricomposta.
+- **Che cosa resta salvato.** Il profilo conserva fino a 12 layout, con posizioni, spaziature e tipo di zona. Non contiene testo né immagini. Dalla pressione successiva la schermata viene riconosciuta sul dispositivo, senza richieste.
+- **Chi traduce.** La traduzione resta al modello scelto in **Translation**, anche locale.
+- **Quale modello scegliere.** Un servizio esterno o una CLI che legge le immagini. Se il modello accetta solo testo, un servizio esterno riceve le sole righe con le posizioni. In locale serve `Gemma 4 E2B + vision`. Se la traduzione usa già un servizio esterno viene proposto quello.
+- **Se il raggruppamento non va bene.** A sessione attiva premi **Learn layout again**, poi ripeti il comando sulla schermata da imparare. Il layout nuovo sostituisce quello riconosciuto.
+- **Consenso.** Con un servizio esterno o una CLI serve un consenso separato, valido per una sessione. Vengono inviati l'immagine dell'area scelta e il testo letto. Possono esserci costi o consumo di quota.
+- **Se il modello sbaglia o non risponde.** La traduzione continua con il raggruppamento generico.
+
+Gli stili grafici automatici delle versioni precedenti non ci sono più. I vecchi file `styles.json` restano nei profili ma non vengono letti.
+
 ### Sezione Modes
 
-**Modes** riunisce traduzione, contesto, grafica e tempi.
+**Modes** riunisce traduzione, contesto, aspetto e tempi.
 
+- **Base style.** Scegli carattere (**Sans serif**, **Serif**, **Monospace**), dimensione, colore del testo, sfondo e opacità. **Same as the game** segue la dimensione del testo originale. Una dimensione scelta vale per uno schermo alto 800 pixel e si adatta agli altri. Se una traduzione lunga non entra il carattere si riduce comunque. **Automatic** segue il colore di fondo del gioco. Con opacità ridotta può trasparire il testo originale. Avvia la traduzione per salvare lo stile nel profilo. Senza profilo la modifica è temporanea.
+- **Paragrafi e menu con Hy-MT3.** Ogni paragrafo e ogni scelta è una richiesta intera. Sul Deck le richieste vanno una alla volta. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
+- **Reasoning effort nelle API.** Con OpenAI `gpt-6-luna` e Claude `claude-haiku-5-5`, scegli `none` per disattivare il ragionamento. Per Haiku viene impostato anche lo sforzo minimo `low`. **Default** lascia la scelta al servizio. Usalo se il modello non supporta questo parametro.
 - **Translation.** In **Provider** scegli **On this Deck**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (Ollama incluso), **Codex CLI · OpenAI** oppure **Claude Code CLI · Anthropic**. I modelli locali sono `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` e `Gemma 4 E2B · experimental`.
-- **One model for everything.** Compare quando la traduzione usa un servizio esterno, una CLI oppure `Gemma 4 E2B` locale. Se lo attivi, le scelte separate di contesto e grafica spariscono e lo stesso modello fa tutto. In questo caso i nuovi layout vengono sempre analizzati.
+- **One model for everything.** Compare quando la traduzione usa un servizio esterno, una CLI oppure `Gemma 4 E2B` locale. Se lo attivi, lo stesso modello traduce, segue il contesto e, con **Deep analysis** attiva, impara i layout.
 - **Context analysis.** Parte da **Off**. Accetta un modello locale diverso da `Hy-MT3 1.8B`, un servizio esterno, una CLI oppure **Combine with translation**. Con `Hy-MT3 1.8B` come traduttore quest'ultima scelta non è disponibile. Traduzione e contesto locali possono usare modelli diversi, per esempio `Hy-MT3 1.8B` per la traduzione e Qwen3 per il contesto. Due modelli locali diversi usano più memoria.
-- **Narrative analysis.** Compare solo con il contesto attivo. **Narrative options** apre **Characters**, **Setting**, **Update context**, **Analyze glossary**, **Suggest terms**, **Add suggestions automatically**, **Consistent terminology**, **Tone** e **Review**. Le regole del glossario prevalgono sempre.
-- **Graphics analysis.** Scegli il servizio per la grafica oppure lascia **Off**. Per la grafica locale serve `Gemma 4 E2B + vision`. Con la grafica attiva **Style options** apre **Analyze new layouts automatically**, **Text regions**, **Text types**, **Match font family**, **Size**, **Text color**, **Alignment**, **Position**, **Background**, **Save styles to profile** e **Reuse styles**. Un errore grafico non blocca la traduzione.
-- **Timing.** Contiene **Reading preset** e **Frequency and timeouts**.
+- **Narrative analysis.** Con il contesto attivo, apri **Narrative options** e scegli quali informazioni conservare durante la sessione. **Character names and aliases** segue nomi e alias espliciti, **Places and setting** i luoghi e **Current scene** gli eventi utili a capire le battute successive. **Glossary and translation checks** raccoglie suggerimenti, inserimento automatico, terminologia, tono e controlli su numeri e negazioni. Le regole del glossario hanno sempre la precedenza.
+- **Timing.** Apri **Frequency and timeouts** per personalizzare il preset scelto in **Screen**.
 
 Più modelli locali insieme usano più RAM. Se nessun ruolo è locale basta installare **English OCR**.
 
 #### Quante richieste partono
 
-- Con **Combine with translation**, o con **One model for everything**, traduzione e analisi narrativa viaggiano nella stessa richiesta per ogni blocco di testo non già in cache. In questo caso l'analisi usa i tempi della traduzione.
+- Con **Combine with translation**, o con **One model for everything**, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi esterni due o più blocchi nuovi viaggiano insieme, nell'ordine di lettura, fino a 96 blocchi e 3.200 caratteri per richiesta. La richiesta porta le regole del glossario che servono e, a un modello diverso da `Hy-MT3 1.8B`, gli ultimi paragrafi già usciti dallo schermo. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. In questo caso l'analisi usa i tempi della traduzione.
 - Puoi scegliere lo stesso servizio o la stessa CLI in **Translation** e in **Context analysis** come scelte separate. In quel caso le richieste di contesto restano separate dalla traduzione. Partono solo quando l'analisi è attiva e prevista dai tempi scelti. Non c'è un numero fisso di richieste per riga.
-- L'analisi grafica, quando serve, è una richiesta immagine a parte, anche con il modello unico. Se l'immagine va a un servizio esterno o a una CLI serve un consenso separato e possono esserci costi o consumo di quota. Con un modello locale non servono consensi di invio all'esterno e non ci sono costi esterni. Resta richiesto in locale **Confirm offline play**.
+- **Deep analysis** usa una sola richiesta per ogni schermata nuova. Le letture successive riusano il layout salvato senza richieste. Dopo tre errori di fila smette di provare finché non premi **Learn layout again**.
 
 #### Servizi esterni e CLI
 
@@ -145,40 +161,29 @@ Più modelli locali insieme usano più RAM. Se nessun ruolo è locale basta inst
 #### Consensi per sessione
 
 - Se traduzione o contesto usano un servizio esterno o una CLI devi attivare **Allow text sharing for this session**. La descrizione elenca i destinatari di traduzione e contesto.
-- Se la grafica usa un servizio esterno o una CLI devi attivare anche **Allow image sharing**. Viene inviata solo l'area scelta. Con un modello locale non serve alcun consenso di invio all'esterno e non ci sono costi esterni. Resta richiesto in locale **Confirm offline play**.
+- Se **Deep analysis** usa un servizio esterno o una CLI devi attivare anche **Allow image sharing**. Vengono inviati l'immagine dell'area scelta e il testo letto sulle schermate nuove. Con un modello locale non serve alcun consenso di invio.
 - I due consensi si azzerano a ogni modifica di area, modello, servizio, collegamento o profilo e alla riapertura del pannello, senza perdere le scelte fatte. Non c'è passaggio automatico a un altro servizio.
 
 #### Preset e tempi
 
-**Reading preset** offre **Fast**, **Balanced** e **Power saver**. Un preset non tocca modelli, glossario o area, ma cambia i tempi di tutti i ruoli, anche di quelli spenti. Se i valori non corrispondono a un preset compare **Custom**.
+Con **Reading preset** puoi passare a **Manual** senza perdere i tempi personalizzati. I tre preset automatici sono **Fast**, **Balanced** e **Power saver**. Un preset non tocca modelli, glossario o area, ma cambia i tempi di tutti i ruoli, anche di quelli spenti. Se i valori non corrispondono a un preset compare **Custom**.
 
-| Preset | OCR | Translation locale | Translation esterna o CLI | Narrative | Graphics |
-|---|---|---|---|---|---|
-| **Fast** | `250 ms / 8 s` | `0 ms / 30 s` | `1000 ms / 90 s` | `3000 ms / 60 s` | `30000 ms / 90 s` |
-| **Balanced** | `500 ms / 8 s` | `0 ms / 30 s` | `1000 ms / 90 s` | `3000 ms / 60 s` | `30000 ms / 90 s` |
-| **Power saver** | `1000 ms / 8 s` | `1500 ms / 30 s` | `1500 ms / 90 s` | `15000 ms / 60 s` | `90000 ms / 90 s` |
+| Preset | OCR | Translation locale | Translation esterna o CLI | Narrative |
+|---|---|---|---|---|
+| **Fast** | `250 ms / 8 s` | `0 ms / 30 s` | `1000 ms / 90 s` | `3000 ms / 60 s` |
+| **Balanced** | `500 ms / 8 s` | `0 ms / 30 s` | `1000 ms / 90 s` | `3000 ms / 60 s` |
+| **Power saver** | `1000 ms / 8 s` | `1500 ms / 30 s` | `1500 ms / 90 s` | `15000 ms / 60 s` |
 
 **Frequency and timeouts** apre i singoli valori, con `interval (ms)` e `timeout (s)` per ogni ruolo attivo. In lettura manuale `OCR` ha solo il tempo massimo.
 
-### Stili salvati
-
-Con l'analisi grafica attiva e un profilo scelto, **Save styles to profile** è attivo e gli stili riconosciuti vengono salvati per il gioco corrente. Con `No profile` restano in memoria e l'opzione non è disponibile. Nei profili nuovi il salvataggio parte attivo. Se avevi già disattivato **Save styles to profile** o **Reuse styles**, la scelta salvata viene rispettata.
-
-- **A sessione ferma.** **Saved styles** mostra il numero di disposizioni. Aprilo, scegli una disposizione in **Layout** e una regione in **Region**. Ogni regione ha un tipo, per esempio `Dialogue`, `Menu`, `Name`, `Description` o `Choice`, e un'anteprima con un testo di esempio diverso per tipo.
-- **Modifica.** Puoi cambiare **Text type**, **Alignment**, **Font** (`Sans serif`, `Serif`, `Monospace`), **Text · #RRGGBB**, **Background · #RRGGBB**, **Size** da 8 a 160 e **Region bounds** con i cursori **Left**, **Top**, **Width** e **Height**. **Apply changes** salva la regione.
-- **Rimozione.** **Remove style** elimina la regione scelta. **Reset layout** elimina tutti gli stili della disposizione. Entrambi chiedono **Confirm removal**.
-- **A sessione attiva.** **Game styles** compare quando l'analisi grafica è attiva oppure ci sono regioni riconosciute, con gli stessi campi per le regioni. **Analyze screen now** compare quando l'analisi grafica è attiva. Chiudi il menu per riprendere la lettura.
-- **Riuso senza modello.** Se la grafica è **Off** e il gioco ha stili salvati compare **Reuse saved styles**.
-
-Una correzione manuale vale solo per la regione modificata. Le altre regioni restano stime del modello. Lo stile imita in modo approssimato famiglia di carattere, dimensione e colori, con posizione relativa all'area. Se i colori scelti rendono il testo poco leggibile prevale il contrasto. Per gli stili non vengono salvate immagini né dialoghi.
 
 ### Profilo e glossario
 
 **Glossary profile** si trova in fondo a **Installation on this Deck**.
 
 - `Automatic · <Gioco>` usa il gioco corrente.
-- `No profile` non salva regole né stili.
-- `Steam · <AppID>` usa il glossario salvato di un altro gioco. Passano solo i termini. Gli stili restano quelli del gioco corrente.
+- `No profile` non salva regole né layout.
+- `Steam · <AppID>` usa il glossario salvato di un altro gioco. Passano solo i termini. I layout restano quelli del gioco corrente.
 
 La sezione **Glossary** riporta la lingua di arrivo nel titolo. In **List** scegli uno dei tre elenchi.
 
@@ -209,7 +214,7 @@ Questo percorso non è stato provato su un Deck né con una scheda fisica.
 
 ### Nessuna traduzione dopo Start
 
-1. Controlla che il titolo del pannello riporti **Ludoglot 0.2.0**.
+1. Controlla che il titolo del pannello riporti **Ludoglot 0.3.0**.
 2. Chiudi sia Quick Access sia il menu Steam e aspetta gli eventuali cinque secondi.
 3. Riapri il pannello e leggi l'esito dell'ultima lettura in cima.
 
@@ -242,7 +247,8 @@ Questo percorso non è stato provato su un Deck né con una scheda fisica.
 | `Connection to Decky lost` | Il pannello non ha risposto al servizio in tempo. Riapri il gioco e riavvia a mano. |
 | `OCR is slow. Try again with a longer timeout.` | L'OCR ha superato il tempo massimo. Aumenta il valore di `OCR` in **Frequency and timeouts** o riduci l'area. |
 | `Too much text in the selected area` | Troppo testo. Riduci l'area con **Custom**. |
-| `Cannot read saved styles. New styles will stay in memory.` | Il file degli stili del gioco non è leggibile. Gli stili nuovi non vengono salvati. |
+| `Choose a model for Deep analysis.` | **Deep analysis** è attiva senza un modello. Sceglilo in **Layout model** o disattiva l'opzione. |
+| `Layout analysis failed. Check its model.` | Il modello non ha dato un layout utilizzabile. La traduzione continua con il raggruppamento generico. |
 | La combinazione non risponde in partita | Usa **Translate when the menu closes** oppure scegli un'altra voce in **Shortcut**. |
 | Compare **Reload saved profile** | Il profilo del gioco non è stato caricato. Premi il pulsante per rileggerlo. |
 
@@ -253,16 +259,16 @@ Questo percorso non è stato provato su un Deck né con una scheda fisica.
 Il plugin usa solo le cartelle fornite da Decky Loader.
 
 - **Cartella del plugin.** Gestita da Decky, di solito `~/homebrew/plugins/Ludoglot`.
-- **Impostazioni, profili e glossario (`DECKY_PLUGIN_SETTINGS_DIR`).** Di solito `~/homebrew/settings/Ludoglot/`. Contiene `<AppID>.json`, `glossary/<AppID>-<lingua>.json`, `profiles/<AppID>/options.json` e `profiles/<AppID>/styles.json`. La sottocartella `glossary/origins/` registra quali termini sono stati aggiunti dal modello.
+- **Impostazioni, profili e glossario (`DECKY_PLUGIN_SETTINGS_DIR`).** Di solito `~/homebrew/settings/Ludoglot/`. Contiene `<AppID>.json`, `glossary/<AppID>-<lingua>.json`, `profiles/<AppID>/options.json` e `profiles/<AppID>/layout.json`. La sottocartella `glossary/origins/` registra quali termini sono stati aggiunti dal modello.
 - **Modelli, motore e OCR (`DECKY_PLUGIN_RUNTIME_DIR`).** Di solito `~/homebrew/data/Ludoglot/assets/`. Se la variabile non è impostata viene usata `assets/` dentro `DECKY_PLUGIN_SETTINGS_DIR`.
 
-`styles.json` contiene solo valori grafici, senza immagini e senza testo del gioco.
+`layout.json` contiene solo posizioni e tipi di zona, senza immagini e senza testo del gioco.
 
 **Rollback sicuro, senza comandi distruttivi.**
 
 1. Apri **Ludoglot** e premi **Stop**.
 2. Disinstalla **Ludoglot** dal menu dei plugin di Decky Loader.
-3. Per rimuovere anche modelli, stili e glossari passa in **Desktop Mode** ed elimina a mano le cartelle `Ludoglot` dentro `~/homebrew/settings/` e `~/homebrew/data/` dal gestore file.
+3. Per rimuovere anche modelli, layout e glossari passa in **Desktop Mode** ed elimina a mano le cartelle `Ludoglot` dentro `~/homebrew/settings/` e `~/homebrew/data/` dal gestore file.
 
 ---
 
@@ -279,13 +285,13 @@ Esegui i passi in ordine su una sessione di gioco offline **senza progressi non 
 
 ### B. Installazione, offline e traduzione sul posto
 
-- [ ] Installazione di `Ludoglot.zip` riuscita. Titolo del pannello con **Ludoglot 0.2.0**. Vecchio `TranslateGame` rimosso dopo l'eventuale copia manuale.
+- [ ] Installazione di `Ludoglot.zip` riuscita. Titolo del pannello con **Ludoglot 0.3.0**. Vecchio `TranslateGame` rimosso dopo l'eventuale copia manuale.
 - [ ] Download da zero di `Hy-MT3 1.8B`. Verifica annullamento, rete interrotta, nuovo tentativo e rimozione confermata di un modello di prova senza danneggiare installazioni valide.
 - [ ] **Offline reale.** Spegni il Wi-Fi, apri un gioco offline, lascia **Entire screen** e `Italian`, premi **Start** e chiudi Quick Access.
 - [ ] **Più blocchi e composizione.** A pannello chiuso compaiono più traduzioni nei rispettivi punti senza modello visivo. Il controller continua a comandare il gioco.
 - [ ] **Aggiornamento senza rilettura.** Dopo circa 3,6 s le traduzioni si aggiornano senza rileggere l'overlay e senza fermarsi quando la scena resta identica. Annota l'eventuale sfarfallio.
 - [ ] **Esito dell'ultima lettura.** Riapri il pannello su una schermata vuota, su soli contatori e su testo tradotto. Controlla che la riga in cima corrisponda.
-- [ ] **Manual.** Prova **L4 + R4**, **L5 + R5**, **Panel only** e **Translate when the menu closes**. La prima pressione legge una volta, la seconda nasconde la traduzione, l'apertura dei menu pulisce lo schermo.
+- [ ] **Manual.** Prova **L4 + R4**, **L5 + R5**, **Panel only** e **Translate when the menu closes**. La prima pressione legge una volta, la seconda traduce il testo nuovo oppure nasconde la stessa pagina, l'apertura dei menu pulisce lo schermo.
 - [ ] **Custom con controller.** Il contorno è visibile sul gioco mentre regoli **Left**, **Top**, **Width** e **Height**. Prova **Cancel** e **Confirm area**. Vengono tradotte solo le scritte nell'area scelta. Nessuna lettura parte prima di **Start**. Poi torna a **Entire screen**.
 - [ ] Ritardo di 5 s. Nessuna lettura prima di 5 s. Se chiudi il menu dopo 8 s la lettura parte da lì. **Stop** durante il conto alla rovescia annulla.
 - [ ] Riapri Quick Access o il menu Steam. L'overlay scompare subito e alla chiusura la lettura riprende senza risposte tardive.
@@ -293,12 +299,13 @@ Esegui i passi in ordine su una sessione di gioco offline **senza progressi non 
 - [ ] **Glossary con controller.** Aggiungi una regola con **Keep original** e una con **Fixed translation**. Verifica che restino dopo la riapertura e che siano separate per gioco e lingua. Rendi tua una voce di **Added by the model** con **Save as my rule**.
 - [ ] Blocco su *Path of Exile 2* (`2694490`) e nessuna acquisizione su Home e menu.
 
-### C. Servizi, modello unico, preset, grafica e consensi
+### C. Servizi, modello unico, preset, Deep analysis e consensi
 
-- [ ] **Solo con chiavi fittizie.** **Start** resta bloccato senza **Allow text sharing for this session** e, con grafica esterna, senza **Allow image sharing**. Cambia area, servizio o **One model for everything** e verifica che i consensi si azzerino senza perdere le scelte. Nessuna chiave nei log di Decky e Steam.
+- [ ] **Solo con chiavi fittizie.** **Start** resta bloccato senza **Allow text sharing for this session** e, con **Deep analysis** esterna, senza **Allow image sharing**. Cambia area, servizio o **One model for everything** e verifica che i consensi si azzerino senza perdere le scelte. Nessuna chiave nei log di Decky e Steam.
 - [ ] **English OCR** installabile da solo quando nessun ruolo usa un modello locale.
 - [ ] **Reading preset** (**Fast**, **Balanced**, **Power saver**) non cambia modelli, glossario o area.
-- [ ] Con la grafica attiva verifica **Analyze screen now**, le anteprime diverse per tipo, **Apply changes**, **Remove style** e **Reset layout**. Dopo la riapertura gli stili salvati vengono riusati. Con `No profile` glossario e libreria degli stili non vengono scritti su disco. Le normali impostazioni del gioco possono essere salvate.
+- [ ] **Deep analysis.** Prima pressione su un dialogo, traduzione immediata, poi pagina ricomposta. Una seconda schermata simile viene riconosciuta senza richieste. Prova **Learn layout again**. Con `No profile` glossario e layout non vengono scritti su disco.
+- [ ] **Base style.** Carattere, dimensione, colori e opacità ritrovati alla riapertura.
 - [ ] Con memoria sufficiente verifica a parte i modelli maggiori (`Qwen3 1.7B`, `Qwen3 4B`, `Gemma 4 E2B`) e annota RAM e tempi reali.
 - [ ] Anteprima video di una console in Gaming Mode con **Custom** sul solo video, se hai una scheda di acquisizione.
 
@@ -321,7 +328,7 @@ Esegui il confronto sulla **stessa scena offline**, senza plugin e con plugin at
 - **Risoluzione gioco e schermo.** `________ x ________`
 - **Area e Reading preset.** `________________`
 - **Lingua, modello e servizio.** `________________`
-- **Analisi narrativa e grafica.** `________________`
+- **Analisi narrativa e Deep analysis.** `________________`
 
 ### Tabella confronto (30 battute a caldo)
 

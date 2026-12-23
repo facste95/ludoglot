@@ -9,10 +9,17 @@ export type AI = {
   linked?: boolean;
   translation: Choice;
   analysis: Choice;
-  graphics?: Choice;
+  layout?: Choice;
+  deep?: boolean;
   imageConsent?: boolean;
   story?: string[];
-  visual?: string[];
+  baseStyle?: {
+    color?: string;
+    background?: string;
+    opacity?: number;
+    font?: string;
+    size?: number;
+  };
   display?: string;
   timing?: Record<string, number[]>;
   consent: boolean;
@@ -34,7 +41,7 @@ export function choice(provider: string, model = ""): Choice {
 export function localModel(ai: AI) {
   const local = ai.translation.provider === "local" ? ai.translation.model : "";
   if (ai.analysis.provider !== "local") return local || "ocr-only";
-  if (ai.analysis.model === "hy-mt3" || (!ai.graphics && local && local !== ai.analysis.model))
+  if (ai.analysis.model === "hy-mt3" || (!ai.layout && local && local !== ai.analysis.model))
     throw Error("Choose the same Qwen3 or Gemma model for both local roles.");
   return local || ai.analysis.model;
 }
@@ -83,6 +90,10 @@ function valid(c: Choice) {
     (c.provider === "local" ? Object.keys(localNames).includes(c.model) : connectionOk(c))
   );
 }
+function canLearn({ layout, imageConsent }: AI) {
+  if (!layout || !valid(layout)) return false;
+  return layout.provider === "local" ? layout.model === "gemma4-e2b" : imageConsent === true;
+}
 export function canSend(ai: AI) {
   try {
     localModel(ai);
@@ -94,12 +105,7 @@ export function canSend(ai: AI) {
     (ai.analysis.provider === "joint"
       ? ai.translation.provider !== "local" || ai.translation.model !== "hy-mt3"
       : ai.analysis.provider === "off" || valid(ai.analysis)) &&
-    (!ai.graphics ||
-      ai.graphics.provider === "off" ||
-      (valid(ai.graphics) &&
-        (ai.graphics.provider === "local"
-          ? ai.graphics.model === "gemma4-e2b"
-          : ai.imageConsent === true))) &&
+    (!ai.deep || canLearn(ai)) &&
     (!needsConsent(ai) || ai.consent === true)
   );
 }
@@ -126,7 +132,6 @@ export function pace(ocr: number, local: boolean) {
     ocr: [ocr, 8],
     translation: [ocr === ECO ? 1500 : local ? 0 : 1000, local ? 30 : 90],
     analysis: [ocr === ECO ? 15000 : 3000, 60],
-    graphics: [ocr === ECO ? 90000 : 30000, 90],
   };
 }
 export function changeProvider(timing: Record<string, number[]>, fromRemote: boolean) {

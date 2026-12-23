@@ -87,6 +87,7 @@ private struct SessionBar: View {
             .font(.callout.weight(.medium))
             .accessibilityLabel("Last scan. " + state.lastOutcome)
         }
+        if state.deepActive { layout }
       } else {
         Toggle(
           "Allow reading · \(state.band == "whole" ? "Entire window" : "Selected area") · Offline game",
@@ -96,7 +97,7 @@ private struct SessionBar: View {
         if state.needsConsent { consent }
         if state.needsImages {
           Toggle(
-            "Send images to " + destination(state.effectiveGraphics)
+            "Send pictures and text of new screens to " + destination(state.effectiveReader)
               + " · This session only. Charges may apply.", isOn: $state.imageConsent)
         }
       }
@@ -136,6 +137,21 @@ private struct SessionBar: View {
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.bar)
+  }
+
+  private var layout: some View {
+    HStack {
+      Text(
+        [
+          "learning": "Deep analysis · Learning this screen…",
+          "ready": "Deep analysis · Layout recognized",
+          "failed": "Deep analysis · Could not learn this screen",
+        ][state.layoutState] ?? "Deep analysis · A new screen will be learned")
+      Spacer()
+      Button("Learn layout again") { state.learnAgain() }
+        .disabled(state.layoutState == "learning")
+        .help("Use this if the text of a screen is grouped badly.")
+    }.font(.callout)
   }
 
   private var consent: some View {
@@ -188,6 +204,7 @@ private struct SessionBar: View {
 
 @MainActor
 private struct GamePane: View {
+  @State private var confirmClear = false
   @ObservedObject var state: MacState
 
   var body: some View {
@@ -214,7 +231,7 @@ private struct GamePane: View {
             ForEach(languages, id: \.key) { Text($0.value).tag($0.key) }
           }
         }
-        Section("Glossary and styles") {
+        Section("Profile") {
           Picker("Profile", selection: $state.mode) {
             Text("No profile").tag("none")
             if let game = state.game, !game.automatic.isEmpty {
@@ -235,11 +252,49 @@ private struct GamePane: View {
               prompt: Text("Use the same name to reopen it"))
           }
           if state.profile.isEmpty {
-            Text("Without a profile, the glossary and styles are temporary.").foregroundStyle(.secondary)
+            Text("Without a profile, the glossary and learned layouts are temporary.").foregroundStyle(.secondary)
           }
         }
+        Section("Translation cache") {
+          if state.profile.isEmpty {
+            Text("Translations are reused until you stop. Choose a profile to keep them between sessions.")
+          } else if state.cacheCount < 0 {
+            Text("Saved translations unavailable. Only this session will be used.")
+          } else {
+            Picker("Keep on this Mac", selection: Binding(
+              get: { state.cacheLimit }, set: { state.updateCache($0) }
+            )) {
+              Text("Session only").tag(0)
+              Text("500 lines").tag(500)
+              Text("5,000 lines").tag(5000)
+              Text("20,000 lines").tag(20000)
+            }
+            if state.cacheLimit > 0 {
+              HStack {
+                Text("\(state.cacheCount) saved for this profile")
+                Spacer()
+                Button("Clear cache…") { confirmClear = true }
+                  .disabled(state.cacheCount == 0)
+                  .alert("Clear saved translations?", isPresented: $confirmClear) {
+                    Button("Clear", role: .destructive) {
+                      state.updateCache(state.cacheLimit, clear: true)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                  } message: {
+                    Text("This clears all languages for this profile. Glossary and layouts stay intact.")
+                  }
+              }
+              Text("Least recently used lines are removed first. Session only erases saved translations.")
+                .foregroundStyle(.secondary)
+            } else {
+              Text("Choose a limit to save translated text locally for this profile.")
+                .foregroundStyle(.secondary)
+            }
+          }
+        }
+        .disabled(state.editingLocked)
       }
-      .disabled(state.active || state.syncingTerms || state.savingStyles)
+      .disabled(state.active || state.syncingTerms || state.changingCache)
     }
     .formStyle(.grouped)
   }
@@ -289,22 +344,47 @@ private struct GamePane: View {
 
   private var reading: some View {
     Section("Reading") {
-      Picker("When to read", selection: $state.manual) {
-        Text("Automatic").tag(false)
-        Text("Manual").tag(true)
-      }.pickerStyle(.segmented)
+      Picker(selection: $state.reading) {
+        Text("Manual").tag("manual")
+        Section("Automatic") {
+          Text("Fast").tag("fast")
+          Text("Balanced").tag("balanced")
+          Text("Power saver").tag("eco")
+          if state.activePreset == nil { Text("Custom").tag("custom") }
+        }
+      } label: {
+        Text("Reading preset")
+        Text(
+          state.manual
+            ? "Reads only when you press the shortcut."
+            : "Reads continuously. Adjust the timing in Modes.")
+      }
       if state.manual {
         Picker(selection: $state.readKey) {
           ForEach(HotKey.reading) { Text($0.label).tag($0) }
         } label: {
           Text("Shortcut")
-          Text("After Start, press once to translate and again to hide the translation.")
+          Text("Press to translate the window. Press again to hide it, or to translate new text.")
+        }
+        Toggle(isOn: $state.deep) {
+          Text("Deep analysis")
+          Text(
+            "An AI model learns the layout of each new screen to group its text. Choose it in Modes."
+              + layouts)
         }
       }
       Toggle(isOn: delayed) {
         Text("Wait \(startDelay) seconds")
         Text("Time to return to the game after starting.")
       }
+    }
+  }
+
+  private var layouts: String {
+    switch state.layoutCount {
+    case 0: ""
+    case 1: " 1 layout learned."
+    default: " \(state.layoutCount) layouts learned."
     }
   }
 
@@ -338,9 +418,9 @@ private struct ModesPane: View {
             ],
             local: state.models.filter { $0.id != "gemma-vision" },
             busy: state.busy
-          ) { state.loadModels(analysis: false) }
+          ) { state.loadModels(.translation) }
           if state.canLink {
-            Toggle("Use this model for context and graphics too", isOn: $state.linked)
+            Toggle("Use this model for every task", isOn: $state.linked)
           }
         }
         if !state.linked {
@@ -352,7 +432,7 @@ private struct ModesPane: View {
               ] + (state.canJoin || state.analysis.provider == "joint" ? ["joint"] : []),
               local: state.models.filter { $0.id != "hy-mt3" && $0.id != "gemma-vision" },
               busy: state.busy
-            ) { state.loadModels(analysis: true) }
+            ) { state.loadModels(.analysis) }
           } header: {
             Text("Context analysis")
           } footer: {
@@ -428,11 +508,10 @@ private struct ModesPane: View {
   private func uses(_ id: String) -> String {
     let assignments = [
       ("Translation", state.translation), ("Context", state.effectiveAnalysis),
-      ("Graphics", state.effectiveGraphics),
-    ]
+    ] + (state.deepActive ? [("Deep analysis", state.effectiveReader)] : [])
     return assignments.compactMap { name, choice in
       guard choice.provider == "local" else { return nil }
-      return choice.model == id || (name == "Graphics" && id == "gemma-vision") ? name : nil
+      return choice.model == id || (name == "Deep analysis" && id == "gemma-vision") ? name : nil
     }.joined(separator: " · ")
   }
 
@@ -461,10 +540,6 @@ struct RoleFields: View {
         .font(.callout)
       ModelPicker(selection: $choice.model, options: choice.models.map { ($0, $0) })
       TextField("Model ID", text: $choice.model)
-      Picker("Reasoning effort", selection: $choice.effort) {
-        Text("Default").tag("")
-        ForEach(["low", "medium", "high", "xhigh"], id: \.self) { Text($0).tag($0) }
-      }
     case "local":
       ModelPicker(
         selection: $choice.model,
@@ -473,6 +548,18 @@ struct RoleFields: View {
       .disabled(busy)
     default:
       remote
+    }
+    if ["codex", "claude-code", "claude", "openai"].contains(choice.provider) {
+      Picker("Reasoning effort", selection: $choice.effort) {
+        Text("Default").tag("")
+        if choice.extraEfforts { Text("None · no reasoning").tag("none") }
+        ForEach(["low", "medium", "high", "xhigh"], id: \.self) { Text($0).tag($0) }
+        if choice.extraEfforts { Text("max").tag("max") }
+      }
+      if ["claude", "openai"].contains(choice.provider) {
+        Text("Leave Default for models that don’t support reasoning effort.")
+          .font(.callout).foregroundStyle(.secondary)
+      }
     }
   }
 

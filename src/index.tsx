@@ -89,11 +89,9 @@ export default definePlugin(() => {
     }
   });
 
-  function Layer({ text, style }: { text: string; style?: Status["style"] }) {
+  function Layer({ text }: { text: string }) {
     useComposition?.(NOTIFICATION);
-    return (
-      <Subtitle key={text} position={controller.settings.position} text={text} appearance={style} />
-    );
+    return <Subtitle key={text} position={controller.settings.position} text={text} />;
   }
   function Screen({ blocks }: { blocks: NonNullable<Status["blocks"]> }) {
     useComposition?.(NOTIFICATION);
@@ -104,7 +102,7 @@ export default definePlugin(() => {
     return <Outline box={box} />;
   }
   function Overlay() {
-    const { active, text, style, replace, blocks, guide } = useSyncExternalStore(
+    const { active, text, blocks, guide } = useSyncExternalStore(
       controller.subscribe,
       controller.snapshot,
     );
@@ -121,7 +119,7 @@ export default definePlugin(() => {
     if (showing && !active && guide) return <Guide box={guide.box} />;
     if (showing && blocks) return <Screen blocks={blocks} />;
     return active && text && !issue ? (
-      <Layer text={text} style={replace && style ? { ...style, replace } : style} />
+      <Layer text={text} />
     ) : (
       <span hidden ref={anchor} />
     );

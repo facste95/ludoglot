@@ -154,32 +154,24 @@ test("a compatible server needs a safe explicit address", () => {
     for (const ai of inEachRole({ ...COMPATIBLE, base, token }, true)) assertCanSend(ai, expected);
   }
 });
-test("remote vision needs its own permission, including CLI sessions", () => {
+test("deep analysis needs a model and its own permission for images", () => {
   const ai = {
     translation: LOCAL,
     analysis: choice("joint"),
-    graphics: choice("codex", "gpt-6.3-astra"),
+    layout: choice("codex", "gpt-6.3-astra"),
+    deep: true,
     consent: false,
-    display: "adaptive",
   };
   assertCanSend(ai, false);
   assertCanSend({ ...ai, consent: true }, false);
   assertCanSend({ ...ai, imageConsent: true }, true);
-  assertCanSend({ ...ai, imageConsent: true, translation: local("hy-mt3") }, false);
-  assertCanSend({ ...ai, imageConsent: true, translation: choice("claude-code", "sonnet") }, false);
-  assertCanSend(
-    { ...ai, imageConsent: true, translation: choice("claude-code", "sonnet"), consent: true },
-    true,
-  );
-  assertCanSend(
-    {
-      ...ai,
-      translation: local("hy-mt3"),
-      analysis: local("qwen3"),
-      graphics: local("gemma4-e2b"),
-    },
-    true,
-  );
+  assertCanSend({ ...ai, deep: false }, true);
+  for (const layout of [undefined, OFF, choice("codex"), local("qwen3")])
+    assertCanSend({ ...ai, layout, imageConsent: true }, false);
+  assertCanSend({ ...ai, layout: local("gemma4-e2b"), translation: LOCAL }, true);
+  const cloud = { ...ai, imageConsent: true, translation: choice("claude-code", "sonnet") };
+  assertCanSend(cloud, false);
+  assertCanSend({ ...cloud, consent: true }, true);
 });
 
 import { pace, changeProvider, PRESETS } from "../src/ai.ts";

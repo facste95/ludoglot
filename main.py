@@ -12,12 +12,12 @@ from translate_game.assets import Assets
 from translate_game.catalog import TARGETS
 from translate_game.cli import Cli, CliError
 from translate_game.glossary import Glossary
+from translate_game.layout import read_layouts
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
 from translate_game.scene import Scene
 from translate_game.session import Session, valid_game
 from translate_game.storage import save_private
-from translate_game.styles import save_styles, style_profile
 from translate_game.supervisor import DEFAULTS, Running, Status, settings
 
 
@@ -107,20 +107,10 @@ class Plugin:
             if options:
                 config["options"] = options
             entries = self.glossary.profile(identity, language) if identity else {"rules": {}}
-            return {"settings": config, **entries, **style_profile(folder)}
+            layouts = len(read_layouts(folder / "layout.json" if folder else None))
+            return {"settings": config, **entries, "layouts": layouts}
         except (OSError, ValueError, TypeError, KeyError):
             return {}
-
-    async def save_styles(
-        self, app: int, layout: str, regions: list[Status], previous: list[Status] | None = None
-    ) -> bool:
-        if not self.ready or self._occupied() or not valid_game(app):
-            return False
-        try:
-            save_styles(self.root / "profiles" / str(app), layout, regions, previous)
-            return True
-        except (ValueError, OSError):
-            return False
 
     async def save_rules(
         self, app: int, target: str, rules: dict[str, str], automatic: list[str] | None = None
@@ -156,7 +146,6 @@ class Plugin:
             "text": text if active else "",
             **info,
             **({"canSnap": run.can_snap} if active and run.manual else {}),
-            **({"replace": run.band} if active and text and run.replace_until else {}),
         }
 
     async def start(self, app: int, offline: bool, config: Status) -> Status:
@@ -188,7 +177,7 @@ class Plugin:
             folder = self.root / "profiles" / str(app) if identity else None
             if folder:
                 save_private(path, json.dumps(values))
-                if "graphics" in config.get("ai", {}):
+                if "layout" in config.get("ai", {}):
                     preferences = config["ai"]
                     if preferences.get("linked") and isinstance(config.get("options"), dict):
                         preferences = {**config["options"], "linked": True}
@@ -196,8 +185,9 @@ class Plugin:
 
             scene = Scene(
                 roles,
-                folder / "styles.json" if folder else None,
+                folder / "layout.json" if folder else None,
                 partial(self.glossary.learn, identity, values["target"]) if identity else None,
+                together=not values.get("manual", False),
             )
             self.running = Running(self.assets, session, values, roles, scene)
             return self._status()
@@ -209,30 +199,12 @@ class Plugin:
                 message = "Not enough disk space"
             return {"active": False, "message": message, "text": ""}
 
-    async def analyze(self) -> bool:
-        if (
-            self.running
-            and self.running.session.active
-            and self.running.roles.graphics.model
-            and self.running.roles.display != "classic"
-        ):
-            self.running.scene.styles.request()
+    async def learn_layout(self) -> bool:
+        """Learn the next screen again, even if a saved layout already fits it."""
+        run = self.running
+        if run and run.session.active and run.roles.deep:
+            run.scene.layouts.request()
             return True
-        return False
-
-    async def correct(
-        self, layout: str, regions: list[Status], previous: list[Status] | None = None
-    ) -> bool:
-        if (
-            self.running
-            and self.running.session.active
-            and self.running.scene.styles.layout == layout
-        ):
-            try:
-                self.running.scene.styles.replace(regions, previous)
-                return True
-            except (ValueError, OSError):
-                pass
         return False
 
     async def heartbeat(

@@ -1,10 +1,10 @@
 # Guida di prova su macOS Apple Silicon
 
-Ludoglot 0.2.0 per **Mac Apple Silicon (`arm64`) con macOS 14 o successivo** è un'app nativa locale firmata ad hoc. Usa lo stesso nucleo Python del plugin Steam Deck, collegato con pipe private. Cattura la sola finestra scelta con CoreGraphics e legge in memoria il testo inglese e le sue coordinate con Apple Vision.
+Ludoglot 0.3.0 per **Mac Apple Silicon (`arm64`) con macOS 14 o successivo** è un'app nativa locale firmata ad hoc. Usa lo stesso nucleo Python del plugin Steam Deck, collegato con pipe private. Cattura la sola finestra scelta con CoreGraphics e legge in memoria il testo inglese e le sue coordinate con Apple Vision.
 
 L'interfaccia è in inglese. Questa guida riporta i nomi dei comandi come compaiono nell'app. La lingua di arrivo predefinita è l'italiano.
 
-> **Stato delle verifiche.** Questa build è solo per uso locale e non è destinata a ridistribuzione. La lettura continua di giochi online e *Path of Exile 2* è esclusa. Le prove locali usano finestre sintetiche e `Hy-MT3 1.8B`. La traduzione è stata vista anche sul menu reale di *Disco Elysium* in primo piano, su **Entire window** e su **Custom**. Non è una copertura completa del gioco. Il dettaglio è nella sezione 7.
+> **Stato delle verifiche.** Questa build è solo per uso locale e non è destinata a ridistribuzione. La lettura continua di giochi online e *Path of Exile 2* è esclusa. La 0.3.0 non è ancora stata provata su un gioco reale. Il dettaglio è nella sezione 7.
 
 ---
 
@@ -12,7 +12,7 @@ L'interfaccia è in inglese. Questa guida riporta i nomi dei comandi come compai
 
 `Ludoglot.app` sostituisce `TranslateGame.app`. Conserva la cartella dati `~/Library/Application Support/TranslateGame/` e il bundle ID `it.translategame.desktop`.
 
-- Modelli scaricati, profili, glossari, opzioni, stili e nomi dei profili restano utilizzabili senza spostare file.
+- Modelli scaricati, profili, glossari, opzioni e nomi dei profili restano utilizzabili senza spostare file.
 - Ludoglot non lavora insieme a un'altra copia sugli stessi dati. Se trova aperta `TranslateGame.app` o un'altra `Ludoglot.app`, la finestra mostra **Another copy is open** e il testo `Quit TranslateGame or Ludoglot and try again.` Chiudi l'altra copia e premi **Retry**.
 - Ludoglot non chiude le altre app. All'avvio non sposta e non elimina file.
 - Il permesso **Screen Recording** è legato alla build. Dopo aver sostituito l'app controlla che **Ludoglot** sia ancora abilitata.
@@ -21,11 +21,11 @@ L'interfaccia è in inglese. Questa guida riporta i nomi dei comandi come compai
 
 ## Prova con la versione pronta
 
-La consegna si trova in `out/Ludoglot-0.2.0/`. Contiene `Ludoglot.app`, `Ludoglot-macOS-arm64.zip`, `Ludoglot.zip` per Decky e `SHA256SUMS`. Per controllare l'archivio calcola `shasum -a 256 Ludoglot-macOS-arm64.zip` e confronta il risultato con la riga di `SHA256SUMS`.
+La consegna si trova in `out/Ludoglot-0.3.0/`. Contiene `Ludoglot.app`, `Ludoglot-macOS-arm64.zip`, `Ludoglot.zip` per Decky e `SHA256SUMS`. Per controllare l'archivio calcola `shasum -a 256 Ludoglot-macOS-arm64.zip` e confronta il risultato con la riga di `SHA256SUMS`.
 
 Per la prima prova usa una schermata ferma con una frase inglese semplice e resta offline.
 
-1. Apri `Ludoglot.app`. Il titolo della finestra deve essere **Ludoglot 0.2.0**. Un titolo senza versione indica una copia precedente.
+1. Apri `Ludoglot.app`. Il titolo della finestra deve essere **Ludoglot 0.3.0**. Un titolo senza versione indica una copia precedente.
 2. Se compare **Screen Recording permission required**, segui la sezione 2 e riapri l'app.
 3. In **Window** scegli la finestra in **Game or video preview**. Se l'hai aperta dopo Ludoglot premi **Refresh list**.
 4. In **Area to read** lascia **Entire window**.
@@ -67,7 +67,7 @@ bash macos/test.sh
 
 - Richiede `out/Ludoglot.app` già compilata e `Hy-MT3-1.8B-Q4_K_M.gguf` già installato in `~/Library/Application Support/TranslateGame/models/`. Non scarica pesi.
 - Legge solo finestre sintetiche create dal test. Una appartiene a un secondo processo e prende il primo piano per qualche secondo.
-- Verifica area e ritaglio, OCR a più blocchi, traduzione locale con `Hy-MT3`, pausa e ripresa, esito dell'ultima lettura, blocco di una seconda copia, **Modes**, glossario, stili salvati e arresto.
+- Verifica area e ritaglio, OCR a più blocchi, traduzione locale con `Hy-MT3`, pausa e ripresa, esito dell'ultima lettura, blocco di una seconda copia, **Modes**, glossario, profili, **Deep analysis** e arresto.
 - Il test è riuscito solo se l'ultima riga è `STOP OK`.
 
 ---
@@ -104,19 +104,19 @@ La barra laterale ha tre schede, **Window**, **Modes** e **Glossary**. La barra 
   - Dopo la conferma vedi **Selected area** con larghezza e altezza in percentuale. **Edit area…** riapre il pannello per ridisegnare.
   - Scegliere l'area non avvia l'OCR e non invia nulla. Dopo ogni modifica dell'area devi spuntare di nuovo **Allow reading**.
   - **Entire window** riporta alla lettura completa.
-- **Reading.** In **When to read** la scelta predefinita è **Automatic**. Con **Manual** compare **Shortcut**, dove scegli tra `⌃⌥R`, `⌃⌥G` e `⌃⌥Y`.
+- **Reading.** Il menu **Reading preset** offre **Manual** e i profili automatici **Fast**, **Balanced** (predefinito) e **Power saver**. Con **Manual** compaiono **Shortcut**, dove scegli tra `⌃⌥R`, `⌃⌥G` e `⌃⌥Y`, e **Deep analysis**. Il profilo ricorda modalità, combinazione, area e lettura accurata.
 - **Wait 5 seconds.** È attivo all'inizio e ti dà il tempo di tornare alla finestra dopo **Start**.
 - **Languages.** **Source language** è `English`. In **Translate to** scegli una delle dieci lingue di arrivo.
-- **Glossary and styles.** In **Profile** scegli a chi appartengono glossario e stili.
-  - `No profile` è adatto a finestre o pagine generiche. Glossario e stili restano temporanei e non vengono scritti su disco.
+- **Profile.** Scegli a chi appartengono glossario, opzioni e layout.
+  - `No profile` è adatto a finestre o pagine generiche. Glossario e layout restano temporanei e non vengono scritti su disco.
   - `Automatic · <App>` compare per i giochi riconoscibili.
   - `Choose by name` usa il nome che scrivi in **Profile name**. Usa lo stesso nome per riaprirlo, oppure sceglilo da **Saved profiles**.
 
 ### Traduzione in posizione
 
 - L'app traduce più blocchi di testo nella posizione letta dall'OCR, anche senza un modello visivo.
-- Le righe vicine diventano paragrafi, fino a 96 blocchi. Numeri isolati e indicatori come `FPS`, `CPU`, `GPU`, `°C` e `ms` vengono scartati. Un contatore che cambia non impedisce la traduzione delle altre scritte.
-- Dimensione, ritorno a capo e contrasto si adattano al riquadro senza coprire i blocchi vicini. Se la traduzione resta più alta del riquadro scorre per pagine ogni 3,5 s circa.
+- Le righe di una stessa battuta o scelta diventano un blocco, fino a 96 blocchi per lettura. Ogni blocco compare appena è pronto, nella posizione dell'originale, anche con **Custom**. Numeri isolati e indicatori come `FPS`, `CPU`, `GPU`, `°C` e `ms` vengono scartati. Un contatore che cambia non impedisce la traduzione delle altre scritte.
+- Il Mac campiona localmente il colore intorno a ogni riga e usa uno sfondo uniforme, salvo il colore scelto in **Base style**. Per coprire i bordi delle lettere riserva fino a due pixel dentro l’area scelta, solo se le righe vicine lasciano spazio. Nelle colonne riconosce i margini comuni. Se il testo non entra usa lo spazio libero sotto il blocco, poi riduce il carattere e infine mostra più pagine ogni 3,5 secondi.
 
 ### Scorciatoie e lettura manuale
 
@@ -126,34 +126,51 @@ La barra laterale ha tre schede, **Window**, **Modes** e **Glossary**. La barra 
 - Se è ferma e pronta la avvia.
 - Altrimenti porta in primo piano la finestra di Ludoglot.
 
-Con **When to read** su **Manual** la lettura avviene solo su comando.
+Con **Reading preset** su **Manual** la lettura avviene solo su comando.
 
 - Spunta i consensi, premi **Start** e torna alla finestra scelta. Lo stato diventa `Press ⌃⌥R to translate the window.`, con la combinazione che hai scelto.
 - La prima pressione legge una volta e traduce i blocchi nella loro posizione.
-- La seconda pressione nasconde la traduzione e rimette la sessione in attesa.
-- Se la lettura non trova blocchi, la pressione successiva riprova subito.
+- Con una traduzione a schermo la pressione successiva legge di nuovo. Il testo nuovo sostituisce quello vecchio. Se la pagina è la stessa la traduzione viene nascosta.
+- Se la lettura non trova blocchi o la richiesta fallisce, la pressione successiva riprova. Un errore non chiude la sessione.
 - La pausa o la perdita del primo piano nascondono subito l'overlay. Ludoglot non invia input alla finestra.
 - Se la combinazione è già usata dal sistema compare un avviso con la combinazione scelta, per esempio `⌃⌥R is in use. Choose another shortcut in Window.`
 - Nella sessione la cache confronta il testo blocco per blocco. Le scritte invariate riusano subito la traduzione, anche se si spostano.
 
+### Deep analysis
+
+**Deep analysis** compare con **Reading preset** su **Manual** e richiede un modello. Serve alle schermate in cui il testo ha sempre la stessa disposizione, per esempio un dialogo in colonna a destra con le scelte in basso.
+
+- **Che cosa fa.** Alla prima pressione su una schermata nuova la traduzione parte subito con il raggruppamento generico. Intanto il modello riceve l'immagine e le righe lette, e indica quali righe formano una battuta, una scelta o un'etichetta e quali sono solo indicatori. Quando risponde, la pagina ancora visibile viene ricomposta.
+- **Che cosa resta salvato.** Il profilo conserva fino a 12 layout, con posizioni, spaziature e tipo di zona. Non contiene testo né immagini. Dalla pressione successiva la schermata viene riconosciuta sul dispositivo, senza richieste.
+- **Chi traduce.** La traduzione resta al modello scelto in **Translation**, anche locale.
+- **Quale modello scegliere.** Un servizio esterno o una CLI che legge le immagini. Se il modello accetta solo testo, un servizio esterno riceve le sole righe con le posizioni. In locale serve `Gemma 4 E2B + vision`. Il modello si sceglie in **Modes**.
+- **Se il raggruppamento non va bene.** A sessione attiva premi **Learn layout again**, poi ripeti il comando sulla schermata da imparare. Il layout nuovo sostituisce quello riconosciuto.
+- **Consenso.** Con un servizio esterno o una CLI serve un consenso separato, valido per una sessione. Vengono inviati l'immagine dell'area scelta e il testo letto. Possono esserci costi o consumo di quota.
+- **Se il modello sbaglia o non risponde.** La traduzione continua con il raggruppamento generico.
+
+Gli stili grafici automatici delle versioni precedenti non ci sono più. I vecchi file `styles.json` restano nei profili ma non vengono letti.
+
 ### Scheda Modes
 
-**Modes** riunisce traduzione, contesto, grafica, tempi e modelli installati. Le sezioni compaiono in questo ordine.
+**Modes** riunisce traduzione, contesto, modello di **Deep analysis**, tempi e modelli installati.
 
+- **Base style.** Scegli carattere (**Sans serif**, **Serif**, **Monospace**), dimensione, colore del testo, sfondo e opacità. **Same as the game** segue la dimensione del testo originale. Una dimensione scelta vale per uno schermo alto 800 pixel e si adatta agli altri. Se una traduzione lunga non entra il carattere si riduce comunque. **Automatic** segue il colore di fondo del gioco. Con opacità ridotta può trasparire il testo originale. Avvia la traduzione per salvare lo stile nel profilo. Senza profilo la modifica è temporanea.
+- **Paragrafi e menu con Hy-MT3.** Ogni paragrafo e ogni scelta è una richiesta intera. Fino a quattro richieste vanno in parallelo. Il testo compare mentre il modello lo scrive. Le etichette corte di un menu viaggiano in gruppi numerati di massimo 16.
+- **Reasoning effort nelle API.** Con OpenAI `gpt-6-luna` e Claude `claude-haiku-5-5`, scegli **None · no reasoning** per disattivare il ragionamento. Per Haiku viene impostato anche lo sforzo minimo `low`. **Default** lascia la scelta al servizio. Usalo se il modello non supporta questo parametro.
 - **Translation.** In **Service** scegli **On this Mac**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (Ollama incluso), **Codex CLI** oppure **Claude Code CLI**. I modelli locali sono `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` e `Gemma 4 E2B`.
-- **Use this model for context and graphics too.** Compare quando il traduttore è un servizio esterno, una CLI oppure `Gemma 4 E2B` locale. Se lo attivi spariscono solo i selettori separati del modello per contesto e grafica e lo stesso modello fa tutto. **Narrative analysis** e **Style options** restano visibili e la sezione **Graphics analysis** rimane. In questo caso i nuovi layout vengono sempre analizzati, come su Deck.
+- **Use this model for every task.** Compare quando il traduttore è un servizio esterno, una CLI oppure `Gemma 4 E2B` locale. Lo stesso modello traduce, segue il contesto e, con **Deep analysis** attiva, impara i layout.
 - **Context analysis.** È facoltativa e parte da **Off**. Accetta un modello locale diverso da `Hy-MT3 1.8B`, un servizio esterno, una CLI oppure **Combine with translation**. Quest'ultima scelta non è disponibile con `Hy-MT3 1.8B`, che traduce soltanto. Due modelli locali diversi usano più memoria.
-- **Narrative analysis.** Compare con il contesto attivo o con il modello unico. Le opzioni sono **Characters and relationships**, **Setting**, **Update scene context**, **Analyze glossary usage**, **Suggest new terms**, **Add suggestions automatically**, **Consistent terminology**, **Tone and register** e **Review translations**. Le note di scena restano solo in memoria. Le regole del glossario hanno sempre la precedenza.
-- **Graphics analysis.** Scegli il servizio per la grafica oppure lascia **Off**. Con la grafica attiva o con il modello unico compare **Style options** con **Analyze new layouts automatically**, **Detect text regions**, **Text type**, **Match font family**, **Size**, **Text color**, **Alignment**, **Position**, **Background**, **Save styles to profile** e **Reuse styles**. Un errore del modello visivo non interrompe la traduzione.
-- **Saved styles.** Compare a sessione ferma quando il profilo ha stili salvati. È descritta più sotto.
-- **Frequency and timeouts.** Contiene **Reading preset**, **Accurate OCR for small text** e **Adjust timing**.
+- **Narrative analysis.** Con il contesto attivo, scegli quali informazioni conservare durante la sessione. **Character names and aliases** segue nomi e alias espliciti, **Places and setting** i luoghi e **Current scene** gli eventi utili a capire le battute successive. **Glossary and translation checks** raccoglie suggerimenti, inserimento automatico, terminologia, tono e controlli su numeri e negazioni. Le regole del glossario hanno sempre la precedenza.
+- **Deep analysis.** Compare quando l'opzione è attiva in **Window**. Scegli il servizio e il modello che imparano i layout. Se la traduzione usa già un servizio esterno viene proposto quello.
+- **Frequency and timeouts.** Contiene **Accurate OCR for small text** e **Adjust timing**. Con **Manual** si chiama **Request limits**. I limiti tra richieste non avviano nuove letture.
 - **Models on this Mac.** Il motore `llama-server` è già nell'app. Per ogni modello vedi stato, dimensione, origine e ruoli che lo usano, con **Install** o **Verify** e **Remove**. Durante lo scaricamento la sezione si chiama **Installation on this Mac** e offre **Cancel download**. **Remove** chiede conferma con `Remove this model?`. Per `Gemma 4 E2B + vision` rimuove solo il componente visivo. La rimozione è bloccata a sessione attiva o durante un download.
 
 #### Quante richieste partono
 
-- Con **Combine with translation**, o con **Use this model for context and graphics too**, traduzione e analisi narrativa viaggiano nella stessa richiesta per ogni blocco di testo non già in cache. In questo caso l'analisi usa i tempi della traduzione.
+- **Cache delle traduzioni su Mac.** Quando riapri un menu durante la sessione, Ludoglot riusa le righe già tradotte e legge di nuovo le posizioni. Con un profilo, in **Window → Translation cache** puoi scegliere se conservare 500, 5.000 o 20.000 righe tra sessioni. Il database SQLite locale contiene il testo tradotto e impronte delle righe, senza immagini né chiavi API. Le voci usate meno di recente vengono rimosse prima. Lingua, modello e glossario distinguono le traduzioni. A sessione ferma, **Clear cache** svuota tutte le lingue del profilo mantenendo il limite. **Session only** (predefinito) elimina le traduzioni salvate e disattiva il salvataggio. Glossario e layout restano invariati.
+- Con **Combine with translation**, o con **Use this model for every task**, traduzione e analisi narrativa viaggiano nella stessa richiesta. Con CLI e servizi esterni due o più blocchi nuovi viaggiano insieme, nell'ordine di lettura, fino a 96 blocchi e 3.200 caratteri per richiesta. La richiesta porta le regole del glossario che servono e, a un modello diverso da `Hy-MT3 1.8B`, gli ultimi paragrafi già usciti dallo schermo. Se una risposta non è valida, Ludoglot riprova i soli blocchi mancanti. In questo caso l'analisi usa i tempi della traduzione.
 - Puoi scegliere lo stesso servizio o la stessa CLI in **Translation** e in **Context analysis** come scelte separate. In quel caso le richieste di contesto restano separate dalla traduzione. Partono solo quando l'analisi è attiva e prevista dai tempi scelti. Non c'è un numero fisso di richieste per riga.
-- L'analisi grafica, quando serve, è una richiesta immagine a parte, anche con il modello unico. Se l'immagine va a un servizio esterno o a una CLI serve un consenso separato e possono esserci costi o consumo di quota. Con un modello locale non servono consensi di invio all'esterno e non ci sono costi esterni. Resta richiesto in locale **Allow reading**.
+- **Deep analysis** usa una sola richiesta per ogni schermata nuova. Le letture successive riusano il layout salvato senza richieste. Dopo tre errori di fila smette di provare finché non premi **Learn layout again**.
 
 #### Servizi esterni e CLI
 
@@ -163,29 +180,18 @@ Con **When to read** su **Manual** la lettura avviene solo su comando.
 
 #### Preset e tempi
 
-**Reading preset** offre **Fast**, **Balanced** e **Power saver**. Un preset non tocca modelli, glossario o area, ma cambia i tempi di tutti i ruoli, anche di quelli spenti. Se i valori non corrispondono a un preset compare **Custom**.
+Con **Reading preset** puoi passare a **Manual** senza perdere i tempi personalizzati. I tre preset automatici sono **Fast**, **Balanced** e **Power saver**. Un preset non tocca modelli, glossario o area, ma cambia i tempi di tutti i ruoli, anche di quelli spenti. Se i valori non corrispondono a un preset compare **Custom**.
 
-| Preset | OCR | Translation locale | Translation esterna o CLI | Narrative | Graphics |
-|---|---|---|---|---|---|
-| **Fast** | `150 ms / 8 s` | `0 ms / 30 s` | `0 ms / 90 s` | `1500 ms / 60 s` | `15000 ms / 90 s` |
-| **Balanced** | `350 ms / 8 s` | `0 ms / 30 s` | `1000 ms / 90 s` | `4000 ms / 60 s` | `30000 ms / 90 s` |
-| **Power saver** | `1000 ms / 8 s` | `1500 ms / 30 s` | `1500 ms / 90 s` | `15000 ms / 60 s` | `90000 ms / 90 s` |
+| Preset | OCR | Translation locale | Translation esterna o CLI | Narrative |
+|---|---|---|---|---|
+| **Fast** | `150 ms / 8 s` | `0 ms / 30 s` | `0 ms / 90 s` | `1500 ms / 60 s` |
+| **Balanced** | `350 ms / 8 s` | `0 ms / 30 s` | `1000 ms / 90 s` | `4000 ms / 60 s` |
+| **Power saver** | `1000 ms / 8 s` | `1500 ms / 30 s` | `1500 ms / 90 s` | `15000 ms / 60 s` |
 
-**Adjust timing** apre una tabella con **Task**, **Interval (ms)** da `0` a `300000` e **Timeout (s)** da `1` a `180`. Mostra solo i ruoli attivi. In lettura manuale la riga `OCR` non ha intervallo e mostra `Manual`. Il testo invariato viene tradotto una volta sola.
+**Adjust timing** apre una tabella con **Task**, **Interval (ms)** da `0` a `300000` e **Timeout (s)** da `1` a `180`. Mostra solo i ruoli attivi. In lettura manuale la riga `OCR` non ha intervallo e mostra `On shortcut`. Il testo invariato viene tradotto una volta sola.
 
-**Accurate OCR for small text** è spento all'inizio. Apple Vision usa la lettura rapida. Attivalo solo se le scritte piccole non vengono lette. La prima lettura può richiedere più tempo. Se la lettura non risponde, disattivalo e riapri Ludoglot.
+**Accurate OCR for small text** è spento all'inizio. Apple Vision usa la lettura rapida. Attivalo se le scritte piccole vengono lette male. Si prepara all'avvio della sessione, con lo stato `Preparing accurate OCR…`. La prima volta su un Mac può richiedere molti secondi. Se la lettura non risponde, disattivalo e riapri Ludoglot.
 
-### Stili salvati
-
-Con l'analisi grafica attiva e un profilo scelto, **Save styles to profile** è attivo e gli stili riconosciuti vengono salvati nel profilo. Con `No profile` gli stili restano in memoria e l'opzione non è disponibile. Nei profili nuovi il salvataggio parte attivo. Se avevi già disattivato **Save styles to profile** o **Reuse styles**, la scelta salvata viene rispettata.
-
-- **A sessione ferma.** In **Modes** compare **Saved styles** con il numero di disposizioni. Scegli una disposizione in **Layout** e una regione in **Region**. Ogni regione ha un tipo, per esempio `Dialogue`, `Menu`, `Name`, `Description` o `Choice`, e un'anteprima con un testo di esempio diverso per tipo.
-- **Modifica.** Puoi cambiare **Text type**, **Font** (`Sans serif`, `Serif`, `Monospace`), **Alignment**, **Size** da 8 a 160, **Text · #RRGGBB**, **Background · #RRGGBB** e **Region bounds** (**Left**, **Top**, **Width**, **Height** in percentuale). **Apply changes** salva la regione.
-- **Rimozione.** **Remove style** elimina la regione scelta. **Reset layout** compare quando la disposizione ha più regioni ed elimina tutti i suoi stili. Entrambi chiedono conferma.
-- **A sessione attiva.** Con la grafica attiva trovi **Analyze screen now**. Dopo averlo premuto torna alla finestra scelta. Quando ci sono regioni riconosciute compare **Edit styles** con gli stessi campi.
-- **Riuso senza modello.** Se la grafica è **Off** e il profilo ha stili salvati compare **Reuse saved styles**.
-
-Una correzione manuale vale solo per la regione modificata. Le altre regioni restano stime del modello. Lo stile imita in modo approssimato famiglia di carattere, dimensione e colori, con posizione relativa all'area. Se i colori scelti rendono il testo poco leggibile prevale il contrasto. Per gli stili non vengono salvate immagini né dialoghi.
 
 ### Scheda Glossary
 
@@ -205,7 +211,8 @@ Ogni profilo e lingua ha fino a 100 regole da 160 caratteri per campo. Se il fil
 
 - **Allow reading** riporta l'area attiva, `Entire window` oppure `Selected area`, e la dicitura `Offline game`.
 - Se traduzione o contesto usano un servizio esterno o una CLI compare `Send text, glossary and context to <servizi> · This session only. Charges may apply.`
-- Con la grafica su un servizio esterno compare `Send images to <servizio> · This session only. Charges may apply.` Con un modello locale non compare alcun consenso di invio all'esterno e non ci sono costi esterni. Resta richiesto in locale **Allow reading**.
+- Con **Deep analysis** su un servizio esterno o una CLI compare `Send pictures and text of new screens to <servizio> · This session only. Charges may apply.` Con un modello locale non serve alcun consenso di invio.
+- A sessione attiva **Deep analysis** mostra se la schermata è riconosciuta e il pulsante **Learn layout again**.
 - I consensi valgono per una sessione. Si azzerano all'avvio e a ogni cambio di area, profilo, modello, collegamento o opzioni, senza perdere le scelte fatte.
 - **Start** e **Stop** rispondono anche a `⌘↩`. Accanto vedi `Shortcut ⌃⌥T` e, in manuale, la combinazione di lettura.
 - A sessione attiva la barra mostra l'esito dell'ultima lettura. Resta visibile anche quando torni a Ludoglot e la lettura va in pausa.
@@ -230,7 +237,7 @@ La traduzione compare sul Mac, sopra la finestra dell'anteprima, e non sul telev
 
 ### Nessuna traduzione dopo Start
 
-1. Controlla che il titolo della finestra sia **Ludoglot 0.2.0**.
+1. Controlla che il titolo della finestra sia **Ludoglot 0.3.0**.
 2. Controlla che **Ludoglot** sia abilitata in **Registrazione schermo e audio di sistema**, poi riapri l'app.
 3. Porta in primo piano la finestra scelta e aspetta gli eventuali cinque secondi.
 4. Leggi lo stato e l'esito dell'ultima lettura nella barra in basso.
@@ -261,6 +268,8 @@ La traduzione compare sul Mac, sopra la finestra dell'anteprima, e non sul telev
 | `Slow OCR. Increase the timeout.` | Apple Vision ha superato il tempo massimo. Aumenta **Timeout (s)** di `OCR` in **Adjust timing** o riduci l'area con **Custom**. |
 | `Accurate OCR timed out.` oppure `Turn off accurate OCR and reopen Ludoglot.` | La lettura accurata non ha risposto. Disattiva **Accurate OCR for small text** e riapri l'app. |
 | `Too much text. Select a smaller area.` | Troppo testo nell'area. Riduci l'area con **Custom**. |
+| `Choose the Deep analysis model in Modes.` | **Deep analysis** è attiva senza un modello. Sceglilo in **Modes** o disattiva l'opzione. |
+| `Layout analysis failed. Check its model.` | Il modello non ha dato un layout utilizzabile. La traduzione continua con il raggruppamento generico. |
 | `Finish setup in Modes.` / `Install in Modes · <modello>` | Manca una scelta o un modello. Completa **Modes**. |
 | `Hy-MT3 only translates. Choose another model for context.` | `Hy-MT3 1.8B` non può fare l'analisi del contesto. |
 | `Program codex was not found. Install it and sign in` | Eseguibile assente dai percorsi standard. Vale anche per `claude`. |
@@ -276,25 +285,30 @@ La traduzione compare sul Mac, sopra la finestra dell'anteprima, e non sul telev
 
 Ludoglot mantiene i percorsi e il bundle ID della versione precedente.
 
-- **App.** `out/Ludoglot.app`, `out/Ludoglot-0.2.0/Ludoglot.app` o la posizione in cui l'hai spostata.
+- **App.** `out/Ludoglot.app`, `out/Ludoglot-0.3.0/Ludoglot.app` o la posizione in cui l'hai spostata.
 - **Modelli locali.** `~/Library/Application Support/TranslateGame/models/`
-- **Profili.** `~/Library/Application Support/TranslateGame/profiles/<sha256-del-profilo>/` con `1-<lingua>.json` per il glossario, `options.json` per le preferenze e `styles.json` per gli stili. La sottocartella `origins` registra quali termini sono stati aggiunti dal modello.
+- **Profili.** `~/Library/Application Support/TranslateGame/profiles/<sha256-del-profilo>/` con `1-<lingua>.json` per il glossario, `options.json` per le preferenze e `layout.json` per i layout. La sottocartella `origins` registra quali termini sono stati aggiunti dal modello.
 - **Nomi dei profili.** `UserDefaults` del bundle `it.translategame.desktop`, chiave `namedProfiles`.
 
-I profili non salvano chiavi API, token, indirizzi né consensi. `styles.json` contiene solo valori grafici, senza immagini e senza testo del gioco. Per rimuovere l'app e i dati chiudi Ludoglot e sposta nel Cestino `Ludoglot.app` e la cartella `~/Library/Application Support/TranslateGame/`.
+I profili non salvano chiavi API, token, indirizzi né consensi. `layout.json` contiene solo posizioni e tipi di zona, senza immagini e senza testo del gioco. Per rimuovere l'app e i dati chiudi Ludoglot e sposta nel Cestino `Ludoglot.app` e la cartella `~/Library/Application Support/TranslateGame/`.
 
 ---
 
 ## 7. Che cosa è stato verificato
 
-- **Finestre sintetiche.** Area e ritaglio, scritta fissa accanto a un contatore animato, finestra video con i margini del player, assenza di testo, pausa e ripresa con una finestra di un altro processo, arresto.
-- **Modello locale.** Traduzione con `Hy-MT3 1.8B` già installato.
-- **Gioco reale.** Menu di *Disco Elysium* in primo piano, con overlay visibile su **Entire window** e su **Custom**. Non sono stati inviati comandi al gioco.
-- **CLI.** Dallo stesso menu sono stati provati a parte la richiesta unita di testo e contesto e l'analisi di un'immagine, con Claude Code (Haiku e Sonnet) e Codex CLI (GPT-6.3 Astra). Tutti hanno dato risultati utilizzabili.
-- **API dirette.** Anthropic e OpenAI sono state provate solo con testo e immagine sintetici e hanno risposto.
+Con la 0.3.0.
+
+- **Motore nell'app compilata.** Avvio, traduzione di una schermata sintetica di dialogo con `Hy-MT3 1.8B`, riconoscimento della pagina invariata, riuso immediato, arresto e profilo salvato. Prima traduzione visibile in 0,2 s e pagina completa in 1,7 s su un Mac M5 con un gioco aperto.
+- **Deep analysis.** Una richiesta reale a Claude Code (Sonnet) sulla stessa schermata, con raggruppamento corretto in 5,4 s.
+- **Interfaccia.** Comandi manuali, seconda pressione, invio dell'immagine, profili e tempi massimi con un motore simulato. Overlay disegnato fuori schermo.
+
+Solo con la 0.2.0.
+
+- Menu reale di *Disco Elysium*, finestre sintetiche di un altro processo, Codex CLI e API dirette di Anthropic e OpenAI.
 
 Restano fuori da queste prove.
 
+- La prova completa `bash macos/test.sh` e un gioco reale con la 0.3.0.
 - Una sessione completa con un servizio esterno dall'avvio all'arresto.
 - Altri giochi e altre schermate di *Disco Elysium*.
 - Scheda HDMI fisica e OBS.
@@ -305,16 +319,17 @@ Restano fuori da queste prove.
 
 ## 8. Checklist rapida di collaudo locale
 
-- [ ] Titolo **Ludoglot 0.2.0** e nessun'altra copia aperta. Con una seconda copia compare **Another copy is open**.
+- [ ] Titolo **Ludoglot 0.3.0** e nessun'altra copia aperta. Con una seconda copia compare **Another copy is open**.
 - [ ] Permesso **Screen Recording** attivo per **Ludoglot**. Modelli e profili precedenti visibili.
 - [ ] Se compili, build riuscita con archivio `b13604` verificato e `bash macos/test.sh` chiuso da `STOP OK`.
 - [ ] Prova offline con `Hy-MT3 1.8B` su una frase ferma. **Entire window**, più scritte tradotte in posizione, pausa al cambio finestra, ripresa, **Stop** e `⌃⌥T`.
 - [ ] **Custom**. Trascinamento, `Enter`, `Esc`, **Edit area…**, ritorno a **Entire window** e nuova spunta di **Allow reading**.
 - [ ] Esito dell'ultima lettura. Schermata vuota, soli contatori, testo fermo, ritorno a Ludoglot con la lettura in pausa.
-- [ ] **Manual** con `⌃⌥R`, `⌃⌥G` o `⌃⌥Y`. Una lettura alla prima pressione, traduzione nascosta alla seconda, nessuna lettura senza comando.
-- [ ] **Modes**. **Use this model for context and graphics too**, comparsa delle opzioni narrative e grafiche con i ruoli attivi o con il modello unico, cambio di lingua e scheda senza perdere le scelte.
+- [ ] **Manual** con `⌃⌥R`, `⌃⌥G` o `⌃⌥Y`. Una lettura alla prima pressione, testo nuovo tradotto con una sola pressione, stessa pagina nascosta, nessuna lettura senza comando.
+- [ ] **Modes**. **Use this model for every task**, comparsa delle opzioni narrative con il contesto attivo o con il modello unico, cambio di lingua e scheda senza perdere le scelte.
 - [ ] **Reading preset**. **Fast**, **Balanced** e **Power saver** non cambiano modelli, glossario o area.
 - [ ] Consensi. **Start** resta bloccato senza il consenso per testo o immagini, usando solo chiavi fittizie. I consensi si azzerano al cambio di area o servizio.
 - [ ] **Glossary**. Regola in **My rules**, voce in **Added by the model** resa tua con **Pin** e **Save**, valori ritrovati dopo chiusura e riapertura.
-- [ ] **Saved styles**. Anteprime diverse per tipo, **Apply changes**, **Remove style**, riuso alla riapertura, nessun salvataggio con `No profile`.
+- [ ] **Deep analysis**. Prima pressione su un dialogo, stato `Learning this screen…`, pagina ricomposta, seconda schermata simile riconosciuta senza richieste, **Learn layout again**.
+- [ ] **Base style**. Carattere, dimensione, colori e opacità ritrovati alla riapertura.
 - [ ] Anteprima video in finestra con **Custom** sul solo video, se hai una scheda di acquisizione.

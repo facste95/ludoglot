@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from translate_game import live
+from translate_game.cli import CliError
 
 TIMEOUT = 5  # Only bounds a failing test.
 SETTLE_STEPS = 10
@@ -102,6 +103,90 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [])
         blocks.feed(reading)
         await self.shown(blocks, *(translated(*entry) for entry in scene))
+
+    async def test_replacement_waits_for_the_last_row_and_keeps_duplicate_positions(self) -> None:
+        blocks = self.session(together=True)
+        door = self.hold(DOOR)
+        blocks.feed([block(KEYS, LEFT), block(KEYS, RIGHT), block(DOOR, BOTTOM)], snapshot=True)
+        await self.requested(blocks, DOOR)
+        self.assertEqual(blocks.items, [])
+        self.assertEqual(blocks.outcome(3, 3)["phase"], "translating")
+        door.set()
+        await blocks.wait_for_labels()
+        self.assertEqual(self.calls, [KEYS, DOOR])
+        self.assertEqual(
+            blocks.items,
+            [translated(KEYS, LEFT), translated(KEYS, RIGHT), translated(DOOR, BOTTOM)],
+        )
+        self.assertEqual(blocks.outcome(3, 3)["shown"], 3)
+
+    async def test_delayed_batch_uses_only_current_rows_and_positions(self) -> None:
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def batch(lines: list[str]) -> dict[str, str]:
+            started.set()
+            await release.wait()
+            return {line: f"[{line}]" for line in lines}
+
+        blocks = self.session(together=True, translate_page=batch)
+        self.confirm(
+            blocks, block(KEYS, TOP), block(DOOR, LEFT), block("Save", RIGHT), block("Load", BOTTOM)
+        )
+        await asyncio.wait_for(started.wait(), TIMEOUT)
+        self.confirm(blocks, block(DOOR, TOP), block("Quit", RIGHT))
+        release.set()
+        await blocks.wait_for_labels()
+        self.assertEqual(self.calls, ["Quit"])
+        self.assertEqual(blocks.items, [translated(DOOR, TOP), translated("Quit", RIGHT)])
+
+    async def test_cached_menu_batches_two_new_lines_and_skips_unchanged_ones(self) -> None:
+        requests = []
+
+        async def batch(lines: list[str]) -> dict[str, str]:
+            requests.append(lines)
+            return {line: f"[{line}]" for line in lines}
+
+        blocks = self.session(together=True, translate_page=batch)
+        for a, b in [("Hint", "More"), ("New hint", "Next"), ("Hint", "More")]:
+            blocks.feed(
+                [block("Continue", TOP), block("Load", LEFT), block(a, RIGHT), block(b, BOTTOM)],
+                snapshot=True,
+            )
+            await blocks.wait_for_labels()
+            self.assertEqual(len(blocks.items), 4)
+            blocks.pause()
+        self.assertEqual(requests, [["Continue", "Load", "Hint", "More"], ["New hint", "Next"]])
+        self.assertFalse(self.calls)
+
+    async def test_large_invalid_batch_retries_smaller_groups(self) -> None:
+        sizes = []
+
+        async def batch(lines: list[str]) -> dict[str, str]:
+            sizes.append(len(lines))
+            return {} if len(lines) > 24 else {line: f"[{line}]" for line in lines}
+
+        blocks = self.session(together=True, translate_page=batch, allow_numbers=False)
+        lines = [block(f"Item {i}", TOP) for i in range(40)]
+        blocks.feed(lines, snapshot=True)
+        await blocks.wait_for_labels()
+        self.assertEqual(sizes, [40, 24, 16])
+        self.assertEqual(len(blocks.items), 40)
+        self.assertFalse(self.calls)
+
+    async def test_page_limit_counts_source_characters(self) -> None:
+        sizes = []
+
+        async def batch(lines: list[str]) -> dict[str, str]:
+            sizes.append(sum(map(len, lines)))
+            return {line: f"[{line}]" for line in lines}
+
+        blocks = self.session(together=True, translate_page=batch, allow_numbers=False)
+        lines = [block(str(i).zfill(400), TOP) for i in range(16)]
+        blocks.feed(lines, snapshot=True)
+        await blocks.wait_for_labels()
+        self.assertEqual(sizes, [3200, 3200])
+        self.assertEqual(len(blocks.items), 16)
+        self.assertFalse(self.calls)
 
     async def test_still_text_is_requested_once(self) -> None:
         blocks = self.session()
@@ -262,3 +347,58 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "TimeoutError") as failure:
             await self.watch(blocks, lambda: False, "timeout")
         self.assertNotIn(KEYS, str(failure.exception))
+
+    async def test_a_command_shows_each_block_as_soon_as_it_is_ready(self) -> None:
+        blocks = self.session(workers=2)
+        keys = self.hold(KEYS)
+        blocks.feed([block(KEYS, TOP), block(DOOR, BOTTOM)], snapshot=True)
+        await self.shown(blocks, translated(DOOR, BOTTOM))
+        self.assertEqual(self.calls, [KEYS, DOOR])
+        blocks.preview(KEYS, "[Take")
+        self.assertIn(block("[Take", TOP), blocks.items)
+        keys.set()
+        await self.shown(blocks, translated(KEYS, TOP), translated(DOOR, BOTTOM))
+        blocks.preview(KEYS, "[Take")
+        self.assertIn(translated(KEYS, TOP), blocks.items)
+
+    async def test_a_command_does_not_wait_for_the_automatic_interval(self) -> None:
+        blocks = self.session(interval=TIMEOUT * 10)
+        blocks.feed([block(KEYS, TOP), block(DOOR, BOTTOM)], snapshot=True)
+        await self.shown(blocks, translated(KEYS, TOP), translated(DOOR, BOTTOM))
+
+    async def test_a_new_page_takes_the_place_of_requests_nobody_will_read(self) -> None:
+        blocks = self.session()
+        self.hold(KEYS)
+        blocks.feed([block(KEYS, TOP)], snapshot=True)
+        await self.requested(blocks, KEYS)
+        blocks.feed([block(DOOR, TOP)], snapshot=True)
+        await self.shown(blocks, translated(DOOR, TOP))
+        await self.settled(blocks)
+        self.assertEqual(self.cancelled, [KEYS])
+
+    async def test_a_failed_command_explains_itself_and_can_be_repeated(self) -> None:
+        for error in (ValueError("private"), CliError("Usage limit reached.")):
+            with self.subTest(error=type(error).__name__):
+                replies: list[Any] = [error, error, "[ok]"]
+
+                async def translate(_: str, replies: list[Any] = replies) -> str:
+                    reply = replies.pop(0)
+                    if isinstance(reply, Exception):
+                        raise reply
+                    return str(reply)
+
+                blocks = live.Blocks(translate)
+                self.addAsyncCleanup(blocks.close)
+                page = [block(KEYS, TOP)]
+                blocks.feed(page, snapshot=True)
+                await blocks.wait_for_labels()
+                self.assertEqual(blocks.items, [])
+                self.assertEqual(blocks.outcome(1, 1)["phase"], "failed")
+                self.assertTrue(blocks.problem)
+                self.assertNotIn("private", blocks.problem)
+                blocks.pause()
+                del replies[:-1]
+                blocks.feed(page, snapshot=True)
+                await blocks.wait_for_labels()
+                self.assertEqual(blocks.items, [block("[ok]", TOP)])
+                self.assertFalse(blocks.problem)

@@ -178,7 +178,6 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
             "missing key": ai(HY, {**GEMINI, "token": ""}),
             "key sent to another address": ai({**CLAUDE, "base": "https://other.invalid/v1"}),
             "analysis on the translation-only model": ai(HY, HY),
-            "two local models": ai(QWEN, GEMMA),
         }.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 self.roles(config)

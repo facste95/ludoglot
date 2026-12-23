@@ -1,0 +1,85 @@
+"""Rebuild paragraphs from OCR lines without joining the labels of a menu."""
+
+import unittest
+from typing import Any
+
+from translate_game.grouping import paragraphs
+
+HEIGHT, STEP, CHARACTER = 0.02, 0.026, 0.006
+
+
+def column(*texts: str, top: float = 0.1, left: float = 0.7) -> list[dict[str, Any]]:
+    return [
+        {"text": text, "box": [left, top + i * STEP, len(text) * CHARACTER, HEIGHT]}
+        for i, text in enumerate(texts)
+    ]
+
+
+def joined(*texts: str) -> list[str]:
+    return [unit.get("lead", "") + unit["text"] for unit in paragraphs(column(*texts))]
+
+
+class ParagraphsTest(unittest.TestCase):
+    def test_a_dialogue_is_one_block_for_each_speaker(self) -> None:
+        self.assertEqual(
+            joined(
+                "INNKEEPER — You were the last one to leave the",
+                "bar that night. I had to carry your bag upstairs",
+                "because you could not stand up on your own.",
+                "Nobody else saw it.",
+                "LOGIC [Medium: Success] — If she carried the bag,",
+                "Ruby must know that the badge was not in it.",
+            ),
+            [
+                (
+                    "INNKEEPER — You were the last one to leave the bar that night. I had to carry "
+                    "your bag upstairs because you could not stand up on your own. Nobody else "
+                    "saw it."
+                ),
+                (
+                    "LOGIC [Medium: Success] — If she carried the bag, Ruby must know that the "
+                    "badge was not in it."
+                ),
+            ],
+        )
+
+    def test_numbered_choices_stay_apart_and_keep_their_second_line(self) -> None:
+        choices = (
+            "1. Tell her that you never had a badge in the first",
+            "place",
+            "2. Ask who else was in the bar that night.",
+            "3. Leave.",
+        )
+        self.assertEqual(joined(*choices), [f"{choices[0]} place", *choices[2:]])
+        self.assertEqual(paragraphs(column(*choices))[-1]["lead"], "3. ")
+        self.assertEqual(paragraphs(column(*choices))[-1]["text"], "Leave.")
+
+    def test_a_name_with_a_capital_does_not_split_a_quote(self) -> None:
+        lines = (
+            'He closes his notebook. "We should ask',
+            "Ruby about the lorry before she leaves.",
+        )
+        self.assertEqual(joined(*lines), [" ".join(lines)])
+
+    def test_menus_and_unnumbered_choices_stay_apart(self) -> None:
+        for lines in (
+            ("Continue", "New game", "Load game", "Options"),
+            ("Show subtitles for every character", "Enable motion blur in cutscenes"),
+            ("Tell him the truth about the badge.", "Leave without saying a word to him."),
+            ("MASTER VOLUME", "MUSIC VOLUME", "VOICE VOLUME"),
+        ):
+            with self.subTest(lines[0]):
+                self.assertEqual(joined(*lines), list(lines))
+
+    def test_a_wide_space_ends_a_paragraph(self) -> None:
+        above = column("The harbour is closed and the")
+        below = column("lorries wait in the street.", top=0.2)
+        self.assertEqual(len(paragraphs(above + below)), 2)
+
+    def test_a_block_covers_its_lines_and_knows_their_height(self) -> None:
+        (unit,) = paragraphs(column("The harbour is closed and the", "lorries wait."))
+        for value, expected in zip(
+            unit["box"], [0.7, 0.1, 29 * CHARACTER, STEP + HEIGHT], strict=True
+        ):
+            self.assertAlmostEqual(value, expected)
+        self.assertEqual((unit["line"], unit["rows"]), (HEIGHT, 2))

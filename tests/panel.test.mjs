@@ -52,7 +52,7 @@ async function ship(t) {
       if (view.fail === method) throw new Error("offline fixture");
       if (method === "start") {
         view.started = args[2];
-        return { active: true, message: "", text: "", layout: "here", regions: view.regions ?? [] };
+        return { active: true, message: "", text: "", layout: view.layout };
       }
       if (method === "heartbeat") {
         pulses.push(args[3]);
@@ -62,20 +62,12 @@ async function ship(t) {
           text: "",
           canSnap: !args[1],
           diag: view.diag,
+          layout: view.layout,
         };
       }
       if (method === "available") return true;
       if (method === "catalog") return view.busy ? { ...catalog, busy: "qwen3" } : catalog;
-      if (method === "save_styles") {
-        view.savedStyles = args;
-        if (view.rejectSave) return false;
-        view.dictionary.styles[args[1]] = args[2];
-        return true;
-      }
-      if (method === "correct") {
-        view.corrected = args;
-        return true;
-      }
+      if (method === "learn_layout") return true;
       if (method === "save_rules") {
         view.saved = args;
         if (view.rejectSave) return false;
@@ -388,45 +380,48 @@ test("modes group only the effective providers, their options and timing", async
 
   assert.ok(titles().includes("Modes"));
   assert.equal(field("Narrative options"), undefined);
-  assert.equal(field("Style options"), undefined);
+  assert.equal(field("Deep analysis"), undefined);
   await set("Frequency and timeouts", true);
   assert.ok(field("OCR · interval (ms)"));
   assert.equal(field("Narrative · timeout (s)"), undefined);
-  assert.equal(field("Graphics · timeout (s)"), undefined);
-  await set("Reading", { data: "manual" });
+  await set("Reading preset", { data: 0 });
   assert.equal(field("OCR · interval (ms)"), undefined);
   assert.ok(field("OCR · timeout (s)"));
   assert.ok(field("Translation · timeout (s)"));
   await provider(1, "local");
   await set("Narrative options", true);
-  assert.ok(field("Characters"));
+  assert.ok(field("Character names and aliases"));
   assert.ok(field("Narrative · interval (ms)"));
-  assert.ok(titles().indexOf("Narrative analysis") < titles().indexOf("Graphics analysis"));
-  await set("Update context", false);
+  assert.equal(field("Suggest terms"), undefined);
+  await set("Glossary and translation checks", true);
+  assert.ok(field("Suggest terms"));
+  await set("Character names and aliases", false);
+  await set("Places and setting", false);
+  await set("Current scene", false);
   assert.equal(field("Narrative · interval (ms)"), undefined);
-  await set("Characters", true);
+  await set("Character names and aliases", true);
   assert.ok(field("Narrative · interval (ms)"));
-  await provider(2, "local");
-  assert.ok(field("Style options"));
-  assert.ok(field("Graphics · timeout (s)"));
   await set("Local model", { data: "qwen3" });
   await provider(1, "joint");
   assert.equal(field("Narrative · timeout (s)"), undefined);
   assert.ok(field("Narrative options"));
   await set("Translate to", { data: "fr" });
   assert.equal(field("Local model").selectedOption, "qwen3");
-  assert.equal(field("Vision model").selectedOption, "gemma4-e2b");
 });
 
 test("a single model keeps separate image and text confirmation and restores other roles", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
+  const { field, plugin, render, settings, view } = await ship(t);
   t.after(() => plugin.onDismount());
+  settings.manual = true;
   await render();
   field("Provider").onChange({ data: "gemini" });
   await render();
   field("One model for everything").onChange(true);
   await render();
-  assert.ok(field("Narrative options") && field("Style options"));
+  assert.equal(field("Allow image sharing"), undefined);
+  field("Deep analysis").onChange(true);
+  await render();
+  assert.ok(field("Narrative options"));
   assert.equal(view.elements.filter((e) => e.props.label === "Provider").length, 1);
   field("Allow text sharing for this session").onChange(true);
   await render();
@@ -437,7 +432,7 @@ test("a single model keeps separate image and text confirmation and restores oth
   await render();
   assert.equal(field("Allow text sharing for this session").checked, false);
   assert.equal(field("Allow image sharing"), undefined);
-  assert.equal(field("Style options"), undefined);
+  assert.equal(field("Start").description, "Choose a model for Deep analysis.");
   assert.equal(field("Narrative options"), undefined);
 });
 
@@ -451,265 +446,84 @@ test("a saved custom interval stays selectable and a preset changes the effectiv
   assert.equal(field("Reading preset").selectedOption, -1);
   assert.ok(field("OCR · interval (ms)").rgOptions.some((v) => v.data === 375));
   assert.ok(field("OCR · timeout (s)").rgOptions.some((v) => v.data === 11));
+  field("Reading preset").onChange({ data: 0 });
+  await render();
+  assert.equal(field("Reading preset").selectedOption, 0);
+  assert.ok(field("Reading preset").rgOptions.some((v) => v.data === -1));
+  field("Reading preset").onChange({ data: -1 });
+  await render();
+  assert.equal(field("OCR · interval (ms)").selectedOption, 375);
+  assert.equal(field("OCR · timeout (s)").selectedOption, 11);
   field("Reading preset").onChange({ data: 1000 });
   await render();
   assert.equal(field("OCR · interval (ms)").selectedOption, 1000);
   assert.equal(field("Translation · interval (ms)").selectedOption, 1500);
-  field("Reading").onChange({ data: "manual" });
+  field("Reading preset").onChange({ data: 0 });
   await render();
+  assert.equal(field("Reading preset").selectedOption, 0);
+  assert.ok(field("Shortcut"));
   field("Reading preset").onChange({ data: 250 });
   await render();
   assert.equal(field("Reading preset").selectedOption, 250);
+  assert.equal(field("Shortcut"), undefined);
 });
 
-const menuStyle = {
-  kind: "menu",
-  align: "center",
-  font: "serif",
-  size: 28,
-  color: "#ffeeaa",
-  background: "#111111",
-  confidence: 0.24,
-  box: [0.2, 0.1, 0.6, 0.2],
-};
-const nameStyle = { ...menuStyle, kind: "name", confidence: 0.12 };
-
-test("the English style collection edits only the chosen region", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
-  t.after(() => plugin.onDismount());
-  const original = [menuStyle, nameStyle];
-  view.dictionary = { rules: {}, styles: { a: original, b: [nameStyle] } };
-  await render();
-  assert.equal(field("Translate to").rgOptions[0].label, "Italian");
-  assert.equal(field("Translate to").selectedOption, "it");
-  assert.ok(field("Start") && !field("Avvia"));
-  assert.equal(field("Saved styles").checked, false);
-  field("Saved styles").onChange(true);
-  await render();
-  assert.equal(field("Layout").rgOptions.length, 2);
-  assert.equal(field("Region").rgOptions.length, 2);
-  assert.ok(field("Settings"));
-  field("Region").onChange({ data: 1 });
-  await render();
-  assert.ok(field("Avery"));
-  field("Size").onChange({ target: { value: "30" } });
-  await render();
-  view.rejectSave = true;
-  field("Apply changes").onClick();
-  await render();
-  assert.equal(field("Size").value, "30", "rejection preserves the draft");
-  assert.equal(view.savedStyles[0], 123);
-  assert.deepEqual(view.savedStyles.slice(1), [
-    "a",
-    [menuStyle, { ...nameStyle, confidence: 1, size: 30 }],
-    original,
-  ]);
-  view.rejectSave = false;
-  field("Apply changes").onClick();
-  await render();
-  field("Remove style").onClick();
-  await render();
-  field("Confirm removal").onClick();
-  await render();
-  assert.equal(view.savedStyles[2].length, 1);
-  assert.deepEqual(view.savedStyles[2][0], menuStyle);
-  field("Layout").onChange({ data: "b" });
-  await render();
-  assert.ok(field("Avery"));
-});
-
-test("saved style commands cannot target a previous game", async (t) => {
-  const { field, plugin, render, switchGame, view } = await ship(t);
-  t.after(() => plugin.onDismount());
-  view.dictionary = { rules: {}, styles: { a: [nameStyle] } };
-  await render();
-  field("Saved styles").onChange(true);
-  await render();
-  const stale = field("Apply changes");
-  await switchGame(456);
-  const count = view.calls.length;
-  stale.onClick();
-  await settle();
-  assert.equal(view.calls.length, count);
-});
-
-test("profile defaults collect new styles, while No profile cannot persist them", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
-  t.after(() => plugin.onDismount());
-  view.dictionary = { rules: {}, styles: { a: [nameStyle] } };
-  await render();
-  view.elements.filter((e) => e.props.label === "Provider")[2].props.onChange({ data: "local" });
-  await render();
-  field("Style options").onChange(true);
-  await render();
-  for (const label of [
-    "Analyze new layouts automatically",
-    "Match font family",
-    "Save styles to profile",
-    "Reuse styles",
-  ])
-    assert.equal(field(label).checked, true, label);
-  field("Glossary profile").onChange({ data: 0 });
-  await render();
-  assert.equal(field("Saved styles"), undefined);
-  assert.equal(field("Style options").checked, false);
-  field("Style options").onChange(true);
-  await render();
-  assert.ok(field("Save styles to profile").disabled);
-  assert.equal(field("Save styles to profile").checked, false);
-  field("Alignment").onChange(false);
-  await render();
-  field("Glossary profile").onChange({ data: 123 });
-  await render();
-  assert.equal(field("Style options").checked, false);
-  field("Style options").onChange(true);
-  await render();
-  assert.equal(field("Save styles to profile").checked, true);
-});
-
-test("No profile disables saving for the session, even with a stored preference", async (t) => {
-  const { field, plugin, render, view, settings } = await ship(t);
-  t.after(() => plugin.onDismount());
-  settings.options = { visual: ["save", "auto", "size"] };
-  await render();
-  field("Glossary profile").onChange({ data: 0 });
-  await render();
-  field("Confirm offline play").onChange(true);
-  await render();
-  field("Start").onClick();
-  await render();
-  assert.deepEqual(view.started.ai.visual, ["auto", "size"]);
-});
-
-test("region bounds never allow a slider to overflow or collapse", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
-  t.after(() => plugin.onDismount());
-  view.dictionary = {
-    rules: {},
-    styles: {
-      a: [
-        { ...nameStyle, box: [0, 0, 1, 1] },
-        { ...menuStyle, box: [0.995, 0.985, 0.005, 0.01] },
-        { ...nameStyle, box: [0.8, 0, 0.2, 1] },
-      ],
-    },
-  };
-  await render();
-  field("Saved styles").onChange(true);
-  await render();
-  field("Region bounds").onChange(true);
-  await render();
-  assert.equal(field("Left"), undefined);
-  assert.ok(field("Left · 0%"));
-  assert.equal(field("Top"), undefined);
-  assert.ok(field("Top · 0%"));
-  field("Width").onChange(50);
-  await render();
-  assert.equal(field("Left").max, 50);
-  field("Region").onChange({ data: 1 });
-  await render();
-  assert.equal(field("Width"), undefined);
-  assert.ok(field("Width · 1%"));
-  assert.equal(field("Height"), undefined);
-  assert.ok(field("Height · 1%"));
-  field("Region").onChange({ data: 2 });
-  await render();
-  assert.equal(field("Width").max, 20);
-});
-
-test("live correction sends the exact previous layout without confirming nearby regions", async (t) => {
+test("deep analysis belongs to manual reading and starts from the translation service", async (t) => {
   const { field, plugin, render, settings, view } = await ship(t);
   t.after(() => plugin.onDismount());
-  await render();
-  view.regions = [nameStyle, menuStyle];
-  await plugin.content.props.controller.start(123, true, {
-    ...settings,
-    ai: { graphics: { provider: "off" } },
-  });
-  await render();
-  field("Font").onChange({ data: "mono" });
-  await render();
-  field("Apply changes").onClick();
-  await render();
-  assert.deepEqual(view.corrected, [
-    "here",
-    [{ ...nameStyle, font: "mono", confidence: 1 }, menuStyle],
-    view.regions,
-  ]);
-});
-
-test("linked visual options do not force automatic analysis on the separate model", async (t) => {
-  const { field, plugin, render, view, settings } = await ship(t);
-  settings.options = { visual: ["background", "reuse"] };
-  t.after(() => plugin.onDismount());
-  await render();
-  view.elements.filter((e) => e.props.label === "Provider")[2].props.onChange({ data: "local" });
-  await render();
-  field("Local model").onChange({ data: "gemma4-e2b" });
-  await render();
-  field("One model for everything").onChange(true);
-  await render();
-  field("Style options").onChange(true);
-  await render();
-  field("Background").onChange(false);
-  await render();
-  field("One model for everything").onChange(false);
-  await render();
-  field("Style options").onChange(true);
-  await render();
-  assert.equal(field("Background").checked, false);
-  assert.equal(field("Analyze new layouts automatically").checked, false);
-});
-
-test("in-game commands follow the actual visual model and the available regions", async (t) => {
-  const { field, plugin, render, settings, view } = await ship(t);
-  t.after(() => plugin.onDismount());
-  await render();
-  const controller = plugin.content.props.controller;
-  await controller.start(123, true, { ...settings, ai: { graphics: { provider: "off" } } });
-  await render();
-  assert.ok(!view.elements.some((e) => e.props.title === "Game styles"));
-  controller.stop();
-  await render();
-  view.regions = [{ kind: "name", size: 14 }];
-  for (const [provider, expected] of [
-    ["off", false],
-    ["local", true],
-  ]) {
-    await controller.start(123, true, { ...settings, ai: { graphics: { provider } } });
-    await render();
-    assert.equal(Boolean(field("Analyze screen now")), expected);
-    assert.ok(field("Reset layout"));
-    controller.stop();
-    await render();
-  }
-});
-
-test("one visual model sends auto only to the session", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
-  t.after(() => plugin.onDismount());
+  settings.manual = true;
+  settings.options = { baseStyle: { font: "serif", size: 24 } };
+  view.dictionary = { rules: {}, layouts: 2 };
   await render();
   field("Provider").onChange({ data: "codex" });
   await render();
-  field("One model for everything").onChange(true);
+  field("Deep analysis").onChange(true);
   await render();
-  field("Allow image sharing").onChange(true);
+  assert.match(field("Deep analysis").description, /2 layouts learned/);
+  assert.match(field("Allow image sharing").description, /Codex/);
   field("Allow text sharing for this session").onChange(true);
+  await render();
+  assert.equal(field("Start").description, "Allow image sharing.");
+  field("Allow image sharing").onChange(true);
   field("Confirm offline play").onChange(true);
   await render();
-  assert.equal(field("Start").disabled, false);
   field("Start").onClick();
   await render();
-  assert.ok(view.started.ai.visual.includes("auto"));
-  assert.ok(!view.started.options.visual?.includes("auto"));
-  assert.ok(field("Analyze screen now"));
+  const { ai } = view.started;
+  assert.deepEqual([ai.deep, ai.imageConsent, ai.layout.provider], [true, true, "codex"]);
+  assert.deepEqual(ai.baseStyle, { font: "serif", size: 24 });
+  plugin.content.props.controller.stop();
+  await render();
+  field("Reading preset").onChange({ data: 500 });
+  await render();
+  assert.equal(field("Deep analysis"), undefined);
+  assert.equal(field("Allow image sharing"), undefined);
+});
+
+test("a session shows what was learned and can learn the screen again", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  const { controller } = plugin.content.props;
+  await controller.start(123, true, { ...settings, manual: true });
+  await render();
+  assert.equal(field("Learn layout again"), undefined);
+  controller.stop();
+  view.layout = { state: "ready", count: 1 };
+  await controller.start(123, true, { ...settings, manual: true });
+  await render();
+  assert.ok(field("Layout recognized · 1 layout saved"));
+  field("Learn layout again").onClick();
+  await render();
+  assert.ok(view.calls.includes("learn_layout"));
+  assert.match(field("Learn layout again").description, /next command/);
 });
 
 test("reloading saved settings also drops the discarded providers", async (t) => {
   const { field, plugin, render, view } = await ship(t);
   t.after(() => plugin.onDismount());
   await render();
-  view.elements.filter((e) => e.props.label === "Provider")[2].props.onChange({ data: "codex" });
+  view.elements.filter((e) => e.props.label === "Provider")[1].props.onChange({ data: "codex" });
   await render();
   view.fail = "profile";
   field("Translate to").onChange({ data: "fr" });
@@ -717,9 +531,9 @@ test("reloading saved settings also drops the discarded providers", async (t) =>
   view.fail = undefined;
   field("Reload saved profile").onClick();
   await render();
-  assert.equal(field("Allow image sharing"), undefined);
+  assert.equal(field("Allow text sharing for this session"), undefined);
   assert.equal(
-    view.elements.filter((e) => e.props.label === "Provider")[2].props.selectedOption,
+    view.elements.filter((e) => e.props.label === "Provider")[1].props.selectedOption,
     "off",
   );
 });
@@ -764,8 +578,8 @@ test("a delayed profile cannot inherit a different game's language or settings",
     await render();
     assert.equal(field("Translate to").selectedOption, "fr");
     assert.equal(field("Area to read").selectedOption, "whole");
-    assert.equal(field("Reading").selectedOption, "auto");
-    field("Reading").onChange({ data: "manual" });
+    assert.equal(field("Reading preset").selectedOption, 500);
+    field("Reading preset").onChange({ data: 0 });
     await render();
     assert.equal(field("Shortcut").selectedOption, "upper");
     field("Shortcut").onChange({ data: "lower" });

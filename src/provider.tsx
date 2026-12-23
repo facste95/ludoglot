@@ -12,7 +12,7 @@ import { names, type Catalog } from "./models";
 
 type Props = {
   analysis?: boolean;
-  graphics?: boolean;
+  layout?: boolean;
   allowJoint?: boolean;
   value: Choice;
   change: (value: Choice) => void;
@@ -20,13 +20,13 @@ type Props = {
   local: string;
 };
 
-export function Provider({ analysis, graphics, allowJoint, value, change, catalog, local }: Props) {
+export function Provider({ analysis, layout, allowJoint, value, change, catalog, local }: Props) {
   const options = Object.entries(providers).filter(
     ([id]) =>
-      (id !== "off" || analysis || graphics) && (id !== "joint" || (analysis && allowJoint)),
+      (id !== "off" || analysis || layout) && (id !== "joint" || (analysis && allowJoint)),
   );
   const select = (provider: string) => {
-    const model = graphics ? "gemma4-e2b" : analysis && local === "hy-mt3" ? "qwen3" : local;
+    const model = layout ? "gemma4-e2b" : analysis && local === "hy-mt3" ? "qwen3" : local;
     change(
       choice(
         provider,
@@ -43,7 +43,7 @@ export function Provider({ analysis, graphics, allowJoint, value, change, catalo
   const localOptions = Object.keys(catalog.models).filter((id) => !analysis || id !== "hy-mt3");
   return (
     <PanelSection
-      title={graphics ? "Graphics analysis" : analysis ? "Context analysis" : "Translation"}
+      title={layout ? "Layout model" : analysis ? "Context analysis" : "Translation"}
     >
       <Row>
         <DropdownItem
@@ -56,9 +56,9 @@ export function Provider({ analysis, graphics, allowJoint, value, change, catalo
       {value.provider === "local" && (
         <Row>
           <DropdownItem
-            label={graphics ? "Vision model" : analysis ? "Context model" : "Local model"}
+            label={layout ? "Vision model" : analysis ? "Context model" : "Local model"}
             selectedOption={value.model}
-            rgOptions={(graphics ? ["gemma4-e2b"] : localOptions).map((data) => ({
+            rgOptions={(layout ? ["gemma4-e2b"] : localOptions).map((data) => ({
               data,
               label: names[data],
             }))}
@@ -108,6 +108,20 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
   }, [request, provider, model, effort, base, token]);
   const cli = ["codex", "claude-code"].includes(value.provider);
   const custom = value.provider === "compatible";
+  const extraEfforts = (id: string) =>
+    (provider === "openai" && id === "gpt-6-luna") ||
+    (provider === "claude" && id === "claude-haiku-5-5");
+  const levels = ["", "low", "medium", "high", "xhigh"];
+  if (extraEfforts(model)) {
+    levels.splice(1, 0, "none");
+    levels.push("max");
+  }
+  const selectModel = (id: string) =>
+    change({
+      ...value,
+      model: id,
+      effort: !extraEfforts(id) && (effort === "none" || effort === "max") ? "" : effort,
+    });
   return (
     <>
       {custom && (
@@ -129,19 +143,20 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
           />
         </Row>
       )}
-      {cli ? (
+      {(cli || provider === "claude" || provider === "openai") && (
         <Row>
           <DropdownItem
             label="Reasoning effort"
             selectedOption={value.effort || ""}
-            rgOptions={["", "low", "medium", "high", "xhigh"].map((data) => ({
+            rgOptions={levels.map((data) => ({
               data,
               label: data || "Default",
             }))}
             onChange={(o) => change({ ...value, effort: o.data })}
           />
         </Row>
-      ) : (
+      )}
+      {!cli && (
         <Row>
           <TextField
             label={custom ? "Optional token" : "API key"}
@@ -177,7 +192,7 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
             disabled={busy}
             selectedOption={value.model}
             rgOptions={models.map((data) => ({ data, label: data }))}
-            onChange={(o) => change({ ...value, model: o.data })}
+            onChange={(o) => selectModel(o.data)}
           />
         </Row>
       )}
@@ -187,7 +202,7 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
           placeholder="Select a model or type its ID"
           disabled={busy}
           value={value.model}
-          onChange={(e) => change({ ...value, model: e.target.value.trim() })}
+          onChange={(e) => selectModel(e.target.value.trim())}
         />
       </Row>
     </>

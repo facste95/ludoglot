@@ -74,7 +74,77 @@ extension Check {
         let box = line["box"] as? [Double]
       else { preconditionFailure("Missing position") }
       let top = band == "whole" ? box[1] : crop.minY + box[1] * crop.height
-      precondition(abs(top - 220 / size.height) < 0.04 && result.png == nil)
+      precondition(abs(top - 220 / size.height) < 0.04 && result.picture == nil)
+      precondition((line["background"] as? String)?.count == 7, "flat background without an image")
     }
+  }
+}
+
+extension Check {
+  @MainActor static func checkRowBounds() {
+    let rows = [90, 144, 120].enumerated().map { n, w in
+      CGRect(x: 40, y: n * 30, width: w, height: 20)
+    }
+    precondition(TranslationCanvas.columnAlignment(rows[1], in: rows) == "left")
+    precondition(TranslationCanvas.columnAlignment(rows[1], in: [rows[1]]) == nil)
+    let long = "Apri il cancello e consegna le chiavi alla guardia."
+    let view = TranslationCanvas(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+    view.blocks = (0..<20).map { i in
+      ["text": long, "box": [0.25, Double(i) / 20, 0.5, 0.04]] as Message
+    }
+    func alpha(_ bitmap: NSBitmapImageRep, _ x: Int, _ y: Int) -> CGFloat {
+      bitmap.colorAt(x: x, y: y)!.alphaComponent
+    }
+    let rowsImage = drawing(view)
+    for i in 0..<20 {
+      let y = i * 30 + 12
+      precondition(
+        alpha(rowsImage, 79, y) == 0 && alpha(rowsImage, 240, y) == 0
+          && alpha(rowsImage, 160, y) == 1)
+      precondition(alpha(rowsImage, 160, y + 15) == 0, "translation leaked between lines")
+    }
+    view.blocks = [["text": "Test", "box": [0.0, 0.0, 1.0, 1.0],
+      "style": ["background": "#552277", "opacity": 40] as Message]]
+    precondition(abs(alpha(drawing(view), 10, 10) - 0.4) < 0.01, "background opacity")
+  }
+
+  /// What the overlay would put on screen, without showing any window.
+  @MainActor static func drawing(_ view: TranslationCanvas) -> NSBitmapImageRep {
+    let size = view.bounds.size
+    let bitmap = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let context = NSGraphicsContext(bitmapImageRep: bitmap)!
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context.cgContext, flipped: true)
+    context.cgContext.translateBy(x: 0, y: size.height)
+    context.cgContext.scaleBy(x: 1, y: -1)
+    view.draw(view.bounds)
+    return bitmap
+  }
+
+  /// A paragraph keeps the size of the original, then uses the free space, then gets smaller.
+  @MainActor static func checkParagraphs() {
+    let sentence = "Apri il cancello e consegna le chiavi alla guardia prima di notte. "
+    func fit(_ text: String, rows: Int, height: CGFloat, room: CGFloat) -> TranslationCanvas.Fit {
+      TranslationCanvas.fit(
+        text, wanted: 18, width: 300, height: height, room: room, rows: rows,
+        font: { .systemFont(ofSize: $0, weight: .medium) })
+    }
+    let short = fit("Apri il cancello.", rows: 2, height: 50, room: 200)
+    precondition(short.size == 18 && short.height == 50 && short.pages.count == 1)
+    let grown = fit(sentence, rows: 2, height: 30, room: 200)
+    precondition(grown.size == 18 && grown.height > 30 && grown.height <= 200, "\(grown)")
+    let smaller = fit(sentence, rows: 2, height: 30, room: 38)
+    precondition(smaller.size < 18 && smaller.height <= 38 && smaller.pages.count == 1, "\(smaller)")
+    let entry = fit("Impostazioni avanzate della partita online", rows: 1, height: 20, room: 60)
+    precondition(entry.size < 18 && entry.height == 20, "one line first \(entry)")
+    let text = String(repeating: sentence, count: 20)
+    let long = fit(text, rows: 2, height: 30, room: 60)
+    precondition(long.pages.count > 1 && long.height <= 60)
+    precondition(
+      long.pages.map { (text as NSString).substring(with: $0) }.joined() == text, "nothing lost")
   }
 }

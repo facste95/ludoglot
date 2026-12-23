@@ -7,11 +7,11 @@ from threading import Event
 from typing import Any
 
 from .assets import Assets, Paths
-from .capture import HEADER, TOP, Capture, rectangle
+from .capture import MANUAL_RATE, TOP, Capture, rectangle
 from .catalog import validate
 from .cli import CliError
 from .live import ReadingTimeout, recognize
-from .region import geometry, lines, picture
+from .region import lines, picture
 from .roles import Roles
 from .scene import Scene
 from .session import Session
@@ -76,17 +76,17 @@ class Running:
         self.can_snap = False
         self.requested = False
         self.scanned = False
+        self.compare = False  # The next reading may find what was just hidden.
         self.awaiting_clear = False
         self.capture_epoch = 0
         self.capture = Capture(
             self.band,
             area=config.get("area"),
-            color=bool(roles.graphics.model) and roles.display != "classic",
+            color=roles.deep,
+            **({"rate": MANUAL_RATE} if self.manual else {}),
         )
         self.live = scene.live
         self.replace_until = 0.0
-        self.cleared_at = 0.0
-        self.last_replaced = ""
         self.ready = False
         self.enabled = asyncio.Event()
         self.cancel = Event()
@@ -124,6 +124,13 @@ class Running:
             return
         size = self.capture.size
         detected = lines(table, *size)
+        compare, self.compare = self.compare, False
+        if compare and self.scene.unchanged(detected, self.area):
+            # The same page as before, so the command only meant to hide its translation.
+            self.scene.pause()
+            self.enabled.clear()
+            await self.capture.pause()
+            return
         found = self.scene.page(
             detected,
             self.area,
@@ -145,11 +152,10 @@ class Running:
             line = await recognize(paths.ocr, paths.data, frame, timeout=timing[1])
         else:
             line = await recognize(paths.ocr, paths.data, frame)
-        if token != self._frame_id or self.replace_until:
+        if token != self._frame_id:
             return
         try:
-            box = geometry(frame[len(HEADER) :]) if self.roles.display != "classic" and line else []
-            self.scene.frame(self.band, box, lambda: picture(self.capture.rgb))
+            self.scene.sync()
             self.live.feed(line)
             self.warning = ""
         except ValueError:
@@ -228,8 +234,14 @@ class Running:
     async def _manual(self, trigger: bool, clear: bool) -> None:
         self.can_snap = True
         if trigger is True:
-            if self.scanned or self.enabled.is_set() or self.requested:
-                self.requested = self.scanned = False
+            if self.scanned and self.scene.blocks.items:
+                # Hide the translation, which the capture would see, and read again. A new
+                # dialogue replaces it with one command. The same page stays hidden.
+                self.scanned = False
+                self.compare = self.requested = True
+                self.capture_epoch += 1
+            elif self.scanned or self.enabled.is_set() or self.requested:
+                self.requested = self.scanned = self.compare = False
                 self.capture_epoch += 1
                 self.enabled.clear()
                 self.scene.pause()
@@ -260,28 +272,8 @@ class Running:
                 if self.full:
                     await self._refresh(now, clear)
                     return ""
-                text = self.live.text
-                if self.replace_until:
-                    if now < self.replace_until:
-                        return text
-                    # One heartbeat removes the in-band overlay. Resume only on a later
-                    # heartbeat. Capture discards buffered frames on resumption.
-                    if not self.cleared_at:
-                        self.cleared_at = now
-                    if now < self.cleared_at + 0.65:
-                        return ""
-                    self.replace_until = 0
-                if self.last_replaced != text:
-                    self.last_replaced = ""
-                    if self.roles.display == "replace" and self._fits(text):
-                        self.last_replaced = text
-                        self.cleared_at = 0.0
-                        self.replace_until = now + SHOW_SECONDS
-                        self.enabled.clear()
-                        await self.capture.pause()
-                        return text
                 self.enabled.set()
-                return text
+                return self.live.text
             except CliError as error:
                 self.finish(str(error))
             except (RuntimeError, OSError):
@@ -290,7 +282,7 @@ class Running:
             self.finish("Game changed")
         elif self.ready:
             if self.manual:
-                self.can_snap = self.requested = False
+                self.can_snap = self.requested = self.compare = False
                 if self.scanned:
                     self.scene.pause()
             if self.full:
@@ -314,13 +306,6 @@ class Running:
                 except (RuntimeError, OSError):
                     self.finish("Capture interrupted")
         return ""
-
-    def _fits(self, text: str) -> bool:
-        style = self.scene.info().get("style")
-        if not text or not style or style["confidence"] < 0.9 or len(text) > 50:
-            return False
-        _, _, w, h = style["box"]
-        return bool(h * 240 >= 46 and w * 1280 >= len(text) * 26 + 26)
 
     def finish(self, message: str) -> asyncio.Task[None]:
         if not self.closing:

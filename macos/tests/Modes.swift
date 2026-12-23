@@ -26,32 +26,15 @@ extension Check {
     let simple = try await labels()
     precondition(
       simple.contains("modes") && !simple.contains("analysis and timing"), "mode navigation")
-    precondition(!simple.contains("narrative analysis") && !simple.contains("style options"))
+    precondition(!simple.contains("narrative analysis") && !simple.contains("deep analysis"))
     state.translation.model = "gemma4-e2b"
     state.linked = true
+    state.manual = true
+    state.deep = true
     let linked = try await labels()
     precondition(
-      linked.contains("narrative analysis") && linked.contains("style options"),
-      "the single model still has narrative and visual options")
-    state.linked = false
-    state.active = true
-    state.regions = [["kind": "dialogue", "font": "sans", "align": "left"]]
-    let reused = try await labels()
-    precondition(
-      reused.contains("edit styles") && !reused.contains("analyze screen"),
-      "local corrections remain available without analysis")
-    state.active = false
-    engine.profile["styles"] = ["sample": state.regions]
-    state.mode = "manual"
-    state.profileName = "Sample"
-    try await expect("layout", within: 3) { !state.library.isEmpty }
-    let saved = try await labels()
-    precondition(saved.contains("saved styles") && saved.contains("reuse saved styles"), saved)
-    engine.profile = ["rules": [String: String](), "stylesUnavailable": true]
-    state.target = "fr"
-    try await expect("unavailable styles", within: 3) { state.stylesUnavailable }
-    let unavailable = try await labels()
-    precondition(unavailable.contains("cannot read saved styles") && !unavailable.contains("reuse saved styles"), unavailable)
+      linked.contains("narrative analysis") && linked.contains("deep analysis"),
+      "the single model still has its narrative options and learns layouts")
   }
 
   @MainActor static func checkModeLanguage() async throws {
@@ -66,12 +49,23 @@ extension Check {
     state.mode = "manual"
     state.profileName = "Fixture"
     try await expect("saved model", within: 3) { state.translation.model == "qwen3" }
+    state.extras.baseStyle = BaseStyle(["color": "#fedcba", "background": "#123456", "opacity": 64, "font": "serif", "size": 24])
+    let custom = state.extras.baseStyle
     state.translation.model = "gemma4-e2b"
     state.linked = true
     engine.profile["rules"] = ["Gate": "Porte"]
     state.target = "fr"
     try await expect("new glossary", within: 3) { state.terms.first?.target == "Porte" }
     precondition(state.linked && state.translation.model == "gemma4-e2b")
+    precondition(state.extras.baseStyle == custom)
+    state.profileName = "Different"
+    try await expect("new profile uses automatic style", within: 3) {
+      !state.editingLocked && state.extras.baseStyle == BaseStyle()
+    }
+    state.profileName = "Fixture"
+    try await expect("restored style", within: 3) {
+      !state.editingLocked && state.extras.baseStyle == custom
+    }
   }
 
   @MainActor static func checkModeTiming() {
@@ -86,10 +80,9 @@ extension Check {
     state.manual = false
     precondition(state.timingRows.first?.showInterval == true)
     state.analysis.provider = "local"
-    state.graphics.provider = "local"
-    precondition(state.timingRows.map(\.key) == always + ["analysis", "graphics"])
+    precondition(state.timingRows.map(\.key) == always + ["analysis"])
     state.extras.story = []
-    precondition(state.timingRows.map(\.key) == always + ["graphics"])
+    precondition(state.timingRows.map(\.key) == always)
     state.extras.story = ["characters"]
     state.extras.timing["analysis"] = [5000, 60]
     precondition(state.activePreset == nil)
@@ -103,8 +96,47 @@ extension Check {
       state.extras.timing["translation"] == [1000, 90],
       "hidden timing must not change provider defaults")
     state.linked = true
-    precondition(state.timingRows.map(\.key) == always + ["graphics"])
+    precondition(state.timingRows.map(\.key) == always)
     state.preset("eco")
     precondition(state.activePreset == "eco")
+  }
+
+  /// One choice covers manual reading, the automatic presets and edited times.
+  @MainActor static func checkReadingChoice() {
+    let state = MacState(engine: ScriptedEngine())
+    precondition(state.reading == "balanced" && !state.manual)
+    for name in ["fast", "eco", "balanced"] {
+      state.offline = true
+      state.reading = name
+      precondition(state.reading == name && !state.manual, name)
+      precondition(state.extras.timing == Extras.pace(name, remote: false), name)
+      precondition(!state.offline, "a new pace changes request frequency and resets consent")
+    }
+    state.offline = true
+    state.reading = "manual"
+    precondition(state.manual && !state.offline, "manual reading needs a new confirmation")
+    precondition(state.activePreset == "balanced")
+    precondition(state.timingRows.first?.showInterval == false)
+
+    // A timeout edited in manual mode survives the return to automatic reading.
+    state.extras.timing["ocr"] = [350, 20]
+    precondition(state.reading == "manual" && state.activePreset == nil)
+    state.reading = "custom"
+    precondition(!state.manual && state.reading == "custom")
+    precondition(state.extras.timing["ocr"] == [350, 20])
+
+    // So does an interval that manual mode does not show.
+    state.extras.timing["ocr"] = [500, 8]
+    state.reading = "manual"
+    precondition(state.activePreset == nil && state.extras.timing["ocr"] == [500, 8])
+    state.reading = "fast"
+    precondition(!state.manual && state.reading == "fast")
+    precondition(state.extras.timing["ocr"] == [150, 8])
+
+    // Times saved by earlier versions are still recognized.
+    state.extras.restore(["timing": Extras.pace("eco", remote: false)])
+    precondition(state.reading == "eco")
+    state.extras.restore(["timing": ["ocr": [700, 8]]])
+    precondition(state.reading == "custom")
   }
 }

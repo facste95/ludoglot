@@ -178,6 +178,30 @@ async def _translate_free(text: str, translate: Translate) -> str:
     return before + await translate(words, {}) + after
 
 
+def fixed(text: str, rules: dict[str, str]) -> str | None:
+    """The translation of a text made only of glossary terms, which needs no model."""
+    terms = _find(text, rules, re.IGNORECASE)
+    result, start = "", 0
+    for term in terms:
+        result += text[start : term.start] + rules[term.phrase]
+        start = term.end
+    rest = text
+    for term in reversed(terms):
+        rest = rest[: term.start] + rest[term.end :]
+    return result + text[start:] if terms and not _has_letters(rest) else None
+
+
+def hints(text: str, rules: dict[str, str]) -> dict[str, str]:
+    """The rules that apply to a text."""
+    return {term.phrase: rules[term.phrase] for term in _find(text, rules, re.IGNORECASE)}
+
+
+def honored(text: str, result: str, rules: dict[str, str]) -> bool:
+    """Tell whether a translation contains every fixed term as its rule says."""
+    required = Counter(rules[term.phrase] for term in _find(text, rules, re.IGNORECASE))
+    return required <= Counter(span.phrase for span in _find(result, required))
+
+
 async def render(
     text: str, rules: dict[str, str], translate: Translate, *, single: bool = False
 ) -> str:

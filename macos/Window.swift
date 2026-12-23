@@ -74,7 +74,8 @@ enum WindowOCR {
     var text = ""
     var box: [Double] = []
     var lines: [Message] = []
-    var png: String?
+    /// A small copy of the area that was read. It is encoded only if the engine asks for it.
+    var picture: CGImage?
     var timedOut = false
   }
   typealias Candidate = (text: String, confidence: Float, box: CGRect)
@@ -102,6 +103,34 @@ enum WindowOCR {
     }
   }
 
+  static func png(_ image: CGImage) -> String? {
+    NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+      .base64EncodedString()
+  }
+
+  /// Loads the accurate recognizer, which can take many seconds the first time on a Mac.
+  static func warm() {
+    let size = CGSize(width: 320, height: 60)
+    guard
+      let context = CGContext(
+        data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    else { return }
+    context.setFillColor(.white)
+    context.fill(CGRect(origin: .zero, size: size))
+    context.textPosition = CGPoint(x: 20, y: 20)
+    CTLineDraw(
+      CTLineCreateWithAttributedString(
+        NSAttributedString(
+          string: "Open the gate", attributes: [.font: NSFont.systemFont(ofSize: 28)])), context)
+    guard let image = context.makeImage() else { return }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages = ["en-US"]
+    try? VNImageRequestHandler(cgImage: image).perform([request])
+  }
+
   private static func result(_ hits: [Candidate], threshold: Float) -> Result {
     var result = Result()
     var frame = CGRect.null
@@ -118,6 +147,53 @@ enum WindowOCR {
       result.box = [frame.minX, 1 - frame.maxY, frame.width, frame.height]
     }
     return result
+  }
+
+  // Keep just one flat colour per row. The pixels never leave this scan.
+  private static func backgrounds(_ image: CGImage, lines: inout [Message]) {
+    guard !lines.isEmpty else { return }
+    let w = image.width, h = image.height
+    let bounds = CGRect(x: 0, y: 0, width: w, height: h)
+    guard let ctx = CGContext(
+      data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+      let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self)
+    else { return }
+    defer { withExtendedLifetime(ctx) {} }
+    ctx.draw(image, in: bounds)
+    let rows = lines.map { line -> CGRect in
+      guard let b = line["box"] as? [Double] else { return .zero }
+      return CGRect(x: b[0], y: b[1], width: b[2], height: b[3]).scaled(to: bounds.size)
+    }
+    for i in lines.indices.prefix(96) {
+      let row = rows[i]
+      // Vision sometimes excludes antialiased edge pixels. Reserve a small margin
+      // only inside the selected crop and only if both neighbouring rows have room.
+      let mask = row.insetBy(dx: -2, dy: -2).intersection(bounds)
+      if !rows.enumerated().contains(where: {
+        $0.offset != i && $0.element.insetBy(dx: -2, dy: -2).intersects(mask)
+      }) {
+        lines[i]["box"] = [
+          mask.minX / bounds.width, mask.minY / bounds.height,
+          mask.width / bounds.width, mask.height / bounds.height,
+        ] as [Double]
+      }
+      var samples: [Int] = []
+      for k in 1...7 {
+        let x = min(w - 1, max(0, Int(row.minX + row.width * CGFloat(k) / 8)))
+        for y in [Int(mask.minY), Int(mask.maxY) - 1] where y >= 0 && y < h {
+          samples.append(4 * (y * w + x))
+        }
+      }
+      guard !samples.isEmpty else { continue }
+      func median(_ channel: Int) -> Int {
+        let values = samples.map { pixels[$0 + channel] }.sorted()
+        return Int(values[values.count / 2])
+      }
+      lines[i]["background"] = String(
+        format: "#%02x%02x%02x", median(0), median(1), median(2))
+    }
   }
 
   static func scan(
@@ -153,6 +229,7 @@ enum WindowOCR {
           })
       else { return nil }
       if result.timedOut { return result }
+      backgrounds(area, lines: &result.lines)
       if picture {
         let scale = min(1, 900.0 / Double(max(area.width, area.height)))
         let w = max(1, Int(Double(area.width) * scale))
@@ -162,11 +239,7 @@ enum WindowOCR {
           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         {
           ctx.draw(area, in: CGRect(x: 0, y: 0, width: w, height: h))
-          if let img = ctx.makeImage(),
-            let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
-          {
-            result.png = png.base64EncodedString()
-          }
+          result.picture = ctx.makeImage()
         }
       }
       return result

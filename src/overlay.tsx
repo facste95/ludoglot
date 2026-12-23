@@ -1,8 +1,7 @@
-import type { CSSProperties } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Block } from "./session";
 import type { Position } from "./display";
-import { labelLook, labelWidths, subtitlePages } from "./display";
+import { fitLabel, labelLook, labelBounds, subtitlePages } from "./display";
 
 export function Outline({ box }: { box: number[] }) {
   return (
@@ -27,16 +26,9 @@ export function Outline({ box }: { box: number[] }) {
 const CJK_LIMIT = 54;
 const DEFAULT_LIMIT = 86;
 const PAGE_MS = 3600;
+const LINE_HEIGHT = 1.12;
 
-export function Subtitle({
-  text,
-  position,
-  appearance,
-}: {
-  text: string;
-  position: Position;
-  appearance?: Record<string, unknown>;
-}) {
+export function Subtitle({ text, position }: { text: string; position: Position }) {
   const pages = subtitlePages(
     text,
     /[\u3000-\u9fff\uac00-\ud7af]/u.test(text) ? CJK_LIMIT : DEFAULT_LIMIT,
@@ -47,37 +39,6 @@ export function Subtitle({
     const timer = setInterval(() => setPage((n) => (n + 1) % pages.length), PAGE_MS);
     return () => clearInterval(timer);
   }, [pages.length]);
-  const box = appearance?.box as number[] | undefined;
-  const look: CSSProperties = appearance
-    ? {
-        ...labelLook(appearance),
-        fontSize: appearance.replace
-          ? "2.7vh"
-          : Math.min(3.5, Math.max(2.4, Number(appearance.size) / 8)) + "vh",
-        ...(box && appearance.replace
-          ? {
-              left: box[0] * 100 + "vw",
-              top:
-                (appearance.replace === "top" ? 0 : appearance.replace === "middle" ? 35 : 70) +
-                box[1] * 30 +
-                "vh",
-              bottom: "auto",
-              transform: "none",
-              width: box[2] * 100 + "vw",
-              maxWidth: "100vw",
-              height: box[3] * 30 + "vh",
-
-              padding: ".1em",
-              display: "grid",
-              alignItems: "center",
-            }
-          : box && appearance.confidence
-            ? {
-                left: Math.max(42, Math.min(58, 100 * (box[0] + box[2] / 2))) + "%",
-              }
-            : {}),
-      }
-    : {};
   return (
     <div
       role="status"
@@ -101,7 +62,6 @@ export function Subtitle({
         textAlign: "center",
         overflowWrap: "anywhere",
         whiteSpace: "normal",
-        ...look,
       }}
     >
       {pages[page]}
@@ -114,40 +74,26 @@ export function Subtitle({
   );
 }
 
-function Label({ block, neighbours }: { block: Block; neighbours: Block[] }) {
+function Label({ block }: { block: Block }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [, y, , h] = block.box;
-  const style = block.style;
+  const { text, style, line, rows = 1, room } = block;
+  const height = block.box[3];
   useLayoutEffect(() => {
     const node = ref.current;
     const view = node?.ownerDocument.defaultView;
     if (!node || !view) return;
-    const fit = () => {
-      let size = Math.max(
-        12,
-        Math.min(36, (Number(style?.size ?? h * 720) * view.innerHeight) / 800),
-      );
-      node.style.fontSize = size + "px";
-      const overflow = () =>
-        node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth;
-      for (const { left, right } of labelWidths(block, neighbours)) {
-        node.style.left = left * 100 + "%";
-        node.style.width = (right - left) * 100 + "%";
-        if (!overflow()) break;
-      }
-      while (size > 11 && overflow()) node.style.fontSize = --size + "px";
-    };
+    const fit = () => fitLabel(node, view.innerHeight, { height, line, rows, room, size: style?.size });
     fit();
     view.addEventListener("resize", fit);
     return () => view.removeEventListener("resize", fit);
-  }, [block, neighbours, h, style]);
+  }, [text, height, line, rows, room, style?.size, style?.font]);
   useEffect(() => {
     // A Deck refresh unmounts every label. Use the same clock across refreshes
     // so text longer than two pages can still be read in full.
     const advance = () => {
       const node = ref.current;
       if (!node || node.scrollHeight <= node.clientHeight) return;
-      const line = Number.parseFloat(node.style.fontSize) * 1.04;
+      const line = Number.parseFloat(node.style.fontSize) * LINE_HEIGHT;
       const step = Math.max(line, node.clientHeight - line);
       const pages = 1 + Math.ceil((node.scrollHeight - node.clientHeight) / step);
       node.scrollTop = (Math.floor(performance.now() / 3000) % pages) * step;
@@ -161,19 +107,18 @@ function Label({ block, neighbours }: { block: Block; neighbours: Block[] }) {
       ref={ref}
       style={{
         position: "absolute",
-        top: y * 100 + "%",
-        height: h * 100 + "%",
-        ...labelLook(style, h < 0.065),
+        ...labelBounds(block.box),
+        ...labelLook(style, rows < 2),
         boxSizing: "border-box",
         padding: "0 2px",
         overflow: "hidden",
         overflowWrap: "anywhere",
         fontWeight: 500,
-        lineHeight: 1.04,
+        lineHeight: LINE_HEIGHT,
         whiteSpace: "normal",
       }}
     >
-      {block.text}
+      {text}
     </div>
   );
 }
@@ -190,7 +135,7 @@ export function Page({ blocks }: { blocks: Block[] }) {
       }}
     >
       {blocks.map((block, i) => (
-        <Label key={i + "-" + block.text} block={block} neighbours={blocks} />
+        <Label key={i} block={block} />
       ))}
     </div>
   );

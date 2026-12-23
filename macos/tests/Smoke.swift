@@ -8,7 +8,6 @@ import SwiftUI
   var profile: Message = ["rules": [String: String]()]
   var starting: Message = [:]
   var saved: Message = [:]
-  var stylesReply: Message = [:]
   var stopped: Message = [:]
   var reading: Message = ["blocks": [["text": "Prova", "box": [0.1, 0.1, 0.3, 0.1]]]]
   var feeds: [Message] { sent.filter { $0.command == "feed" }.map { $0.data } }
@@ -21,7 +20,6 @@ import SwiftUI
     if cmd == "start" { answer.merge(starting) { _, new in new } }
     if cmd == "profile" { answer.merge(profile) { _, new in new } }
     if cmd == "save" { answer.merge(saved) { _, new in new } }
-    if cmd == "save_styles" || cmd == "correct" { answer.merge(stylesReply) { _, new in new } }
     if cmd == "stop" { answer.merge(stopped) { _, new in new } }
     if count("feed") > 0 { answer.merge(reading) { _, new in new } }
     DispatchQueue.main.async { reply(answer) }
@@ -75,15 +73,19 @@ import SwiftUI
     precondition(state.needsConsent && state.translation.valid)
     state.analysis.provider = "joint"
     precondition(state.analysis.valid && !state.analysis.remote)
-    state.extras.display = "adaptive"
-    state.graphics.provider = "claude-code"
-    state.graphics.model = "sonnet"
+    state.manual = true
+    state.deep = true
+    state.reader.provider = "claude-code"
+    state.reader.model = "sonnet"
     state.imageConsent = true
-    state.graphics.model = "opus"
-    precondition(!state.imageConsent && state.graphics.valid)
-    state.graphics.provider = "local"
-    precondition(state.graphics.model == "gemma4-e2b" && state.required.contains("gemma-vision"))
-    state.graphics.provider = "off"
+    state.reader.model = "opus"
+    precondition(!state.imageConsent && state.reader.valid)
+    state.reader.provider = "local"
+    precondition(state.reader.model == "gemma4-e2b" && state.required.contains("gemma-vision"))
+    state.reader.provider = "off"
+    precondition(state.configurationIssue != nil, "deep analysis needs a model")
+    state.deep = false
+    state.manual = false
     state.analysis.provider = "off"
     state.translation.provider = "local"
     checkReaderChoice()
@@ -91,16 +93,14 @@ import SwiftUI
     try await checkModes()
     try await checkModeLanguage()
     checkModeTiming()
+    checkReadingChoice()
     try await checkGlossary()
-    try await checkStyleLibrary()
+    try await checkProfiles()
     checkArea(state)
     checkSelection()
     checkPickerFit()
-    let rows = [10, 29, 48].map { CGRect(x: 200, y: $0, width: 80, height: 18) }
-    let card = TranslationCanvas.expanded(
-      1, in: rows, bounds: CGRect(x: 0, y: 0, width: 600, height: 100)
-    ) { $0.width >= 200 }
-    precondition(card.width >= 200 && !card.intersects(rows[0]) && !card.intersects(rows[2]))
+    checkRowBounds()
+    checkParagraphs()
     checkLinkedModel(state)
     checkPresets(state)
     state.analysis.provider = "joint"
@@ -134,7 +134,8 @@ import SwiftUI
     let readings = try await checkScene(window, rect)
     checkShortcuts()
     try await checkManual(window)
-    try await checkManualPicture(window)
+    try await checkSecondPress(window)
+    try await checkLayoutPicture(window)
     try await checkLocalShortcut(window, state)
     let label = NSTextField(labelWithString: "")
     label.alignment = .center
@@ -218,7 +219,7 @@ import SwiftUI
             ? translated.lowercased().contains("cancell") : translated.contains("14"))
       )
       let info = WindowOCR.scan(mock, band: "bottom", picture: true, timeout: 10)
-      precondition(info?.png?.hasPrefix("iVBOR") == true && info?.box.count == 4)
+      precondition(info?.picture.flatMap(WindowOCR.png)?.hasPrefix("iVBOR") == true && info?.box.count == 4)
       state.pageOverlay.show(
         [
           [
@@ -308,7 +309,7 @@ import SwiftUI
     return (state, engine)
   }
 
-  /// One reading per press, hidden by the next press or by a loss of focus.
+  /// One reading per press, and nothing on screen after a loss of focus.
   @MainActor static func checkManual(_ window: NSWindow) async throws {
     var focused = true
     let (state, engine) = manualState(window) { focused }
@@ -348,53 +349,115 @@ import SwiftUI
     precondition(engine.sent.last?.command == "status", "results are polled")
     precondition(overlay()?.ignoresMouseEvents == true, "passive overlay")
 
+    engine.reading = ["unchanged": true]
     fire(.g)
-    precondition(overlay() == nil && engine.sent.last?.command == "pause", "hidden")
+    try await expect("hidden", within: 3) { overlay() == nil }
+    precondition(engine.feeds.count == 2 && engine.feeds[1]["again"] as? Bool == true, "compared")
     try await pause(0.6)
     precondition(engine.sent.last?.command == "pause", "idle after hiding")
+    engine.reading = ["blocks": [["text": "Prova", "box": [0.1, 0.1, 0.3, 0.1]]]]
 
     fire(.g)
     try await pause(2)
-    precondition(engine.feeds.count == 2 && overlay() != nil, "second reading")
+    precondition(engine.feeds.count == 3 && overlay() != nil, "second reading")
     focused = false
     try await pause(0.3)
     precondition(overlay() == nil && engine.sent.last?.command == "pause", "focus lost")
     focused = true
     try await pause(0.6)
-    precondition(engine.feeds.count == 2 && overlay() == nil, "idle when the focus returns")
+    precondition(engine.feeds.count == 3 && overlay() == nil, "idle when the focus returns")
 
     fire(.g)
     fire(.g)
     try await pause(2)
-    precondition(engine.feeds.count == 2 && overlay() == nil, "cancelled reading")
+    precondition(engine.feeds.count == 3 && overlay() == nil, "cancelled reading")
 
     state.stop()
     precondition(Shortcut(.g, exclusive: true) {}.registered, "released on stop")
   }
 
-  /// The only reading of a press carries the picture that automatic styles may need.
-  @MainActor static func checkManualPicture(_ window: NSWindow) async throws {
+  /// With a translation in view, new text replaces it and the same page only hides it.
+  @MainActor static func checkSecondPress(_ window: NSWindow) async throws {
     let (state, engine) = manualState(window) { true }
     engine.loading = false
-    state.graphics.provider = "local"
-    state.extras.visual.removeAll { $0 == "auto" }
-    state.offline = true
+    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.start()
     try await pause(0.3)
-    state.analyze()
-    try await pause(0.3)
-    precondition(engine.feeds.isEmpty, "analysis must wait for a press")
     fire(.g)
-    try await pause(2)
-    precondition(engine.feeds.count == 1 && engine.feeds[0]["image"] is String, "requested image")
+    try await expect("first page", within: 2) { overlay() != nil }
+    precondition(engine.feeds.last?["again"] == nil)
+
+    engine.reading = ["blocks": [["text": "Nuova", "box": [0.1, 0.1, 0.3, 0.1]]]]
+    fire(.g)
+    try await expect("one press for new text", within: 2) {
+      shown().first?["text"] as? String == "Nuova"
+    }
+    precondition(engine.feeds.count == 2 && engine.count("pause") == 0, "never hidden meanwhile")
+    precondition(engine.feeds.last?["again"] as? Bool == true)
+
+    engine.reading = ["unchanged": true]
+    fire(.g)
+    try await expect("the same page is hidden", within: 2) { overlay() == nil }
+    precondition(engine.feeds.count == 3 && engine.count("pause") == 1)
+    try await pause(0.3)
+    precondition(state.status.hasPrefix("Press") && engine.feeds.count == 3, state.status)
+
+    engine.reading = ["blocks": [["text": "Prova", "box": [0.1, 0.1, 0.3, 0.1]]]]
+    fire(.g)
+    try await expect("shown again", within: 2) { overlay() != nil }
+    precondition(engine.feeds.last?["again"] == nil)
+    state.scan = { _, _, _, _, _, _ in WindowOCR.Result() }
+    fire(.g)
+    try await expect("a page without text hides the old one", within: 2) { overlay() == nil }
     state.stop()
-    state.extras.visual.append("auto")
+  }
+
+  /// The engine receives one picture, only for a screen it does not know.
+  @MainActor static func checkLayoutPicture(_ window: NSWindow) async throws {
+    let (state, engine) = manualState(window) { true }
+    engine.loading = false
+    state.deep = true
     state.offline = true
+    precondition(!state.canStart, "deep analysis needs a model")
+    state.reader.provider = "local"
+    state.offline = true
+    let drawing = CGContext(
+      data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    state.scan = { _, _, picture, _, _, _ in
+      precondition(picture, "the page to learn is the one just read")
+      return WindowOCR.Result(lines: [["text": "Test"]], picture: drawing?.makeImage())
+    }
     state.start()
+    let ai = engine.sent.first { $0.command == "start" }?.data["ai"] as? Message
+    precondition(ai?["deep"] as? Bool == true && ai?["layout"] != nil, "deep session")
     try await pause(0.3)
+    let block: Message = ["text": "Prova", "box": [0.1, 0.1, 0.3, 0.1]]
+    engine.reading = [
+      "blocks": [block], "picture": true, "layout": ["state": "new", "count": 0] as Message,
+    ]
     fire(.g)
-    try await pause(2)
-    precondition(engine.feeds.count == 2 && engine.feeds[1]["image"] is String, "one picture")
+    try await expect("picture", within: 2) { engine.count("picture") > 0 }
+    try await pause(0.4)
+    precondition(engine.count("picture") == 1, "one picture for each reading")
+    precondition(engine.feeds.allSatisfy { $0["image"] == nil }, "translation does not wait for it")
+    precondition(
+      engine.sent.first { $0.command == "picture" }?.data["image"] as? String != nil, "encoded")
+    engine.reading = ["blocks": [block], "layout": ["state": "ready", "count": 1] as Message]
+    try await expect("learned", within: 2) { state.layoutState == "ready" && state.layoutCount == 1 }
+    state.learnAgain()
+    precondition(engine.count("learn") == 1)
+    state.stop()
+
+    state.deep = false
+    state.offline = true
+    state.scan = { _, _, picture, _, _, _ in
+      precondition(!picture)
+      return WindowOCR.Result(lines: [["text": "Test"]])
+    }
+    state.start()
+    precondition(
+      (engine.sent.last { $0.command == "start" }?.data["ai"] as? Message)?["deep"] as? Bool == false)
     state.stop()
   }
 
@@ -429,6 +492,7 @@ import SwiftUI
       precondition(shown().count == 4, "manual translation")
       print("manual OCR + overlay", shown().count, Date().timeIntervalSince(start))
       fire(.g)
+      while !shown().isEmpty && Date() < deadline { try await pause(0.05) }
       precondition(shown().isEmpty, "dismiss")
     }
   }
@@ -486,27 +550,36 @@ import SwiftUI
 
   /// One service for everything also decides where the images go.
   @MainActor static func checkLinkedModel(_ state: MacState) {
-    state.extras.display = "adaptive"
+    state.manual = true
+    state.deep = true
     state.translation.provider = "codex"
-    state.graphics.provider = "local"
+    state.reader.provider = "local"
     state.linked = false
     precondition(
-      state.effectiveGraphics.json == state.graphics.json && !state.needsImages, "separate")
+      state.effectiveReader.json == state.reader.json && !state.needsImages, "separate")
     state.consent = true
     state.imageConsent = true
     state.linked = true
     precondition(!state.consent && !state.imageConsent, "linking changes the destination")
-    precondition(state.effectiveGraphics.json == state.translation.json, "linked")
+    precondition(state.effectiveReader.json == state.translation.json, "linked")
     precondition(state.needsConsent && state.needsImages, "linked consents")
     state.translation.provider = "claude-code"
-    precondition(state.effectiveGraphics.provider == "claude-code", "follows the translator")
+    precondition(state.effectiveReader.provider == "claude-code", "follows the translator")
     state.consent = true
     precondition(!state.imageConsent)
     state.imageConsent = true
     state.linked = false
     precondition(!state.consent && !state.imageConsent, "unlinking changes the destination")
-    precondition(state.effectiveGraphics.provider == "local", "separate choice kept")
-    state.graphics.provider = "off"
+    precondition(state.effectiveReader.provider == "local", "separate choice kept")
+    state.reader.provider = "off"
+    state.deep = false
+    state.deep = true
+    precondition(
+      state.reader.provider == "claude-code", "the translation service is the first choice")
+    state.deep = false
+    state.manual = false
+    precondition(!state.needsImages)
+    state.reader.provider = "off"
     state.translation.provider = "local"
   }
 
@@ -516,7 +589,7 @@ import SwiftUI
     state.area = CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
     func choices() -> [String] {
       [
-        "\(state.translation)", "\(state.analysis)", "\(state.graphics)", "\(state.linked)",
+        "\(state.translation)", "\(state.analysis)", "\(state.reader)", "\(state.linked)",
         "\(state.terms)", state.band, "\(state.area)",
       ]
     }
@@ -598,9 +671,8 @@ import SwiftUI
     precondition(
       abs(local.midX - 0.5) < 0.05 && abs(local.midY - 0.5) < 0.1 && local.width > 0.4,
       "box relative to the crop \(local)")
-    let png = part?.png.flatMap { Data(base64Encoded: $0) }.flatMap { NSBitmapImageRep(data: $0) }
     let expected: CGFloat = area.width * frame.width / (area.height * frame.height)
-    let ratio = CGFloat(png?.pixelsWide ?? 0) / CGFloat(png?.pixelsHigh ?? 1)
+    let ratio = CGFloat(part?.picture?.width ?? 0) / CGFloat(part?.picture?.height ?? 1)
     precondition(abs(ratio - expected) < 0.1, "picture limited to the crop")
     return lines
   }

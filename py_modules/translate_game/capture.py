@@ -17,6 +17,8 @@ ROW_ALIGNMENT = 4  # GStreamer pads the rows of raw video to a multiple of this 
 EXIT_TIMEOUT = 1.5
 PROBE_TIMEOUT = 3
 RESUME_DISCARD_FRAMES = 2
+RATE = 4  # Frames per second of a continuous reading.
+MANUAL_RATE = 12  # A one-shot reading waits for the discarded frames, so they must be short.
 
 
 def _header(width: int, height: int) -> bytes:
@@ -121,11 +123,17 @@ class Capture:
     """
 
     def __init__(
-        self, band: str, *, area: Sequence[float] | None = None, color: bool = False
+        self,
+        band: str,
+        *,
+        area: Sequence[float] | None = None,
+        color: bool = False,
+        rate: int = RATE,
     ) -> None:
         self._left, self._top, self._width, self._height = rectangle(band, area)
         self.rgb = b""
         self._color = color
+        self._rate = rate
         self._row_bytes = self._width * (RGB_CHANNELS if color else 1)
         self._stride = -(-self._row_bytes // ROW_ALIGNMENT) * ROW_ALIGNMENT
         self._frame_bytes = self._stride * self._height
@@ -157,7 +165,8 @@ class Capture:
         pixel_format = "RGB" if self._color else "GRAY8"
         pipeline = (
             f"pipewiresrc target-object={serial} keepalive-time=250 do-timestamp=true "
-            "stream-properties=p,node.dont-fallback=(string)true ! videorate drop-only=true ! video/x-raw,framerate=4/1 "
+            "stream-properties=p,node.dont-fallback=(string)true "
+            f"! videorate drop-only=true ! video/x-raw,framerate={self._rate}/1 "
             "! videoscale add-borders=false ! videoconvert "
             f"! video/x-raw,format={pixel_format},width={WIDTH},height={HEIGHT},pixel-aspect-ratio=1/1 "
             f"! videocrop left={self._left} right={right} top={self._top} bottom={bottom} "

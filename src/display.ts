@@ -32,25 +32,38 @@ export function areaFor(x: number, y: number, width: number, height: number) {
   return [left, top, clamp(width, 5, 100 - left), clamp(height, 5, 100 - top)].map((n) => n / 100);
 }
 
-type Zone = { box: number[] };
-const MARGINS = [0, 0.005, 0.015, 0.035, 0.08];
-export function labelWidths(block: Zone, neighbours: Zone[]) {
-  const [x, y, w, h] = block.box;
-  let min = 0,
-    max = 1;
-  for (const other of neighbours) {
-    const [a, b, c, d] = other.box;
-    if (other === block || b >= y + h || b + d <= y) continue;
-    // Share each gap so independently expanding labels cannot touch.
-    if (a + c <= x) min = Math.max(min, (x + (a + c)) / 2);
-    else if (a >= x + w) max = Math.min(max, (x + w + a) / 2);
-    else {
-      min = x;
-      max = x + w;
-      break;
+export function labelBounds([x, y, w, h]: number[]) {
+  return {
+    left: x * 100 + "%",
+    top: y * 100 + "%",
+    width: w * 100 + "%",
+    height: h * 100 + "%",
+  };
+}
+
+const MIN_FONT = 11;
+type Room = { height: number; line?: number; rows?: number; room?: number; size?: unknown };
+/** Use the size of the original text, then the free space below it, and only then smaller text. */
+export function fitLabel(node: HTMLElement, screen: number, label: Room) {
+  const height = label.height * screen;
+  const room = Math.max(height, (label.room ?? 0) * screen);
+  // A chosen size refers to the 800 pixels of the Deck screen.
+  const wanted =
+    typeof label.size === "number"
+      ? (label.size * screen) / 800
+      : Math.min(36, Math.max(12, (label.line ?? label.height) * screen * 0.9));
+  // A menu entry looks better slightly smaller than on two lines.
+  const growing = (label.rows ?? 1) > 1 ? wanted : wanted * 0.75;
+  for (let size = wanted; ; size = Math.max(MIN_FONT, size - 1)) {
+    node.style.fontSize = size + "px";
+    node.style.height = height + "px";
+    const wide = node.scrollWidth > node.clientWidth;
+    if (!wide && node.scrollHeight <= node.clientHeight) return;
+    if ((!wide && size <= growing && node.scrollHeight <= room) || size <= MIN_FONT) {
+      node.style.height = Math.min(room, node.scrollHeight) + "px";
+      return;
     }
   }
-  return MARGINS.map((m) => ({ left: Math.max(min, x - m), right: Math.min(max, x + w + m) }));
 }
 
 export function afterClear(
@@ -76,10 +89,17 @@ const ink = (v: unknown, fallback: string) =>
 export function labelLook(style?: Record<string, unknown>, center = true): CSSProperties {
   const bg = ink(style?.background, "#0c111a"),
     fg = ink(style?.color, "#ffffff");
+  const opacity = style?.opacity;
+  const alpha =
+    typeof opacity === "number" && opacity >= 0 && opacity < 100
+      ? Math.round((opacity * 255) / 100).toString(16).padStart(2, "0")
+      : "";
   return {
-    background: bg,
+    background: bg + alpha,
     color:
-      Math.abs(brightness(fg) - brightness(bg)) > 105 ? fg : brightness(bg) > 130 ? "#000" : "#fff",
+      style?.customInk === true || Math.abs(brightness(fg) - brightness(bg)) > 105
+        ? fg
+        : brightness(bg) > 130 ? "#000" : "#fff",
     fontFamily:
       style?.font === "mono" ? "monospace" : style?.font === "serif" ? "serif" : "sans-serif",
     textAlign:

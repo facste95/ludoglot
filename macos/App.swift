@@ -8,6 +8,10 @@ struct MacChoice {
   var base = ""
   var models: [String] = []
   var remote: Bool { !["off", "local", "joint"].contains(provider) }
+  var extraEfforts: Bool {
+    (provider == "openai" && model == "gpt-6-luna")
+      || (provider == "claude" && model == "claude-haiku-5-5")
+  }
   var valid: Bool {
     if ["off", "joint"].contains(provider) { return true }
     return !model.isEmpty
@@ -30,6 +34,7 @@ struct MacChoice {
     } else if token != old.token {
       models = []
     }
+    if !extraEfforts && ["none", "max"].contains(effort) { effort = "" }
   }
 }
 
@@ -67,6 +72,9 @@ struct Term: Identifiable {
   @Published var languages = ["it": "Italian"]
   @Published var target = "it" { didSet { if oldValue != target { reload() } } }
   @Published var mode = "none" { didSet { reload() } }
+  @Published private(set) var cacheLimit = 0
+  @Published private(set) var cacheCount = 0
+  @Published private(set) var changingCache = false
   @Published var savedProfiles = UserDefaults.standard.stringArray(forKey: "namedProfiles") ?? []
   @Published var profileName = "" { didSet { reload() } }
   @Published var area = Selection.unit { didSet { revoke() } }
@@ -74,6 +82,17 @@ struct Term: Identifiable {
   @Published var delay = 5 { didSet { revoke() } }
   @Published var accurateOCR = false { didSet { revoke() } }
   @Published var manual = false { didSet { revoke() } }
+  /// Learns how each new screen is organized. It works on request only.
+  @Published var deep = false {
+    didSet {
+      guard deep != oldValue else { return }
+      // The service that already translates is the simplest first choice.
+      if deep && !linked && layoutModel.provider == "off" && translator.remote {
+        layoutModel = translator
+      }
+      revoke()
+    }
+  }
   @Published var readKey = HotKey.r
   @Published var offline = false
   @Published var consent = false
@@ -81,34 +100,31 @@ struct Term: Identifiable {
   @Published private var analyst = MacChoice(provider: "off")
   @Published var extras = Extras() { didSet { revoke() } }
   @Published var imageConsent = false
-  @Published var regions: [Message] = []
-  @Published private(set) var library: [String: [Message]] = [:]
-  @Published private(set) var stylesUnavailable = false
-  @Published private var styleRequest: UUID?
-  var savingStyles: Bool { styleRequest != nil }
-  @Published var layout = ""
+  /// What the engine knows about the screen of this session: new, learning, ready or failed.
+  @Published private(set) var layoutState = ""
+  @Published private(set) var layoutCount = 0
   @Published var suggestions: [String: String] = [:]
-  @Published private var visualModel = MacChoice(provider: "off")
-  var graphics: MacChoice {
-    get { visualModel }
+  @Published private var layoutModel = MacChoice(provider: "off")
+  var reader: MacChoice {
+    get { layoutModel }
     set {
       var c = newValue
-      c.changed(from: visualModel, local: "gemma4-e2b")
-      visualModel = c
+      c.changed(from: layoutModel, local: "gemma4-e2b")
+      layoutModel = c
       revoke()
     }
   }
   @Published var linked = false { didSet { revoke() } }
   var canLink: Bool { translation.remote || translation.model == "gemma4-e2b" }
-  var effectiveGraphics: MacChoice { linked ? translation : graphics }
+  var effectiveReader: MacChoice { linked ? translation : reader }
   var effectiveAnalysis: MacChoice { linked ? MacChoice(provider: "joint") : analysis }
   var canJoin: Bool { translation.remote || translation.model != "hy-mt3" }
-  var visualEnabled: Bool { extras.display != "classic" && effectiveGraphics.provider != "off" }
-  var needsImages: Bool { visualEnabled && effectiveGraphics.remote }
+  var deepActive: Bool { manual && deep }
+  var needsImages: Bool { deepActive && effectiveReader.remote }
   var required: Set<String> {
     var models = Set(
       [translation, effectiveAnalysis].filter { $0.provider == "local" }.map { $0.model })
-    if visualEnabled && effectiveGraphics.provider == "local" {
+    if deepActive && effectiveReader.provider == "local" {
       models.remove("gemma4-e2b")
       models.insert("gemma-vision")
     }
@@ -190,7 +206,7 @@ struct Term: Identifiable {
   enum GlossaryAccess { case ready, stale, repair }
   @Published private(set) var glossaryAccess = GlossaryAccess.ready
   var editingLocked: Bool {
-    active || savingStyles || loadingProfile || syncingTerms || glossaryAccess == .stale
+    active || changingCache || loadingProfile || syncingTerms || glossaryAccess == .stale
   }
   var proposals: [String: String] {
     let used = Set(terms.map { $0.source.lowercased() })
@@ -225,7 +241,10 @@ struct Term: Identifiable {
     if effectiveAnalysis.provider == "joint" && !canJoin {
       return "Hy-MT3 only translates. Choose another model for context."
     }
-    if !translation.valid || !effectiveAnalysis.valid || (visualEnabled && !effectiveGraphics.valid)
+    if deepActive && effectiveReader.provider == "off" {
+      return "Choose the Deep analysis model in Modes."
+    }
+    if !translation.valid || !effectiveAnalysis.valid || (deepActive && !effectiveReader.valid)
       || (linked && !canLink)
     {
       return "Finish setup in Modes."
@@ -248,7 +267,10 @@ struct Term: Identifiable {
     offline = false
     consent = false
   }
-  private var sendPicture = false
+  /// The last page read, until the engine says whether it needs to learn its layout.
+  private var picture: CGImage?
+  private var warmed = false
+  var warm: () -> Void = WindowOCR.warm
   private var nextRead = Date.distantPast
   func preset(_ name: String) {
     extras.timing = Extras.pace(name, remote: translation.remote)
@@ -293,68 +315,28 @@ struct Term: Identifiable {
     }
   }
 
-  func analyze() {
-    guard active, visualEnabled else { return }
-    engine.send("analyze") { reply in
-      if reply["ok"] as? Bool == true { self.sendPicture = true }
-    }
-    showNotice("Analysis requested. Return to the selected window.")
+  func learnAgain() {
+    guard active, deepActive else { return }
+    engine.send("learn")
+    showNotice("Press \(readKey.label) to learn this screen again.")
   }
-  private func readStyles(_ reply: Message) {
-    stylesUnavailable = reply["stylesUnavailable"] as? Bool == true
-    library = reply["styles"] as? [String: [Message]] ?? [:]
+  private func readCache(_ reply: Message) {
+    cacheLimit = reply["cacheLimit"] as? Int ?? 0
+    cacheCount = reply["cacheCount"] as? Int ?? 0
   }
 
-  private static func edited(_ previous: [Message], index: Int?, style: Message?) -> [Message]? {
-    guard let index else { return [] }
-    guard previous.indices.contains(index) else { return nil }
-    var items = previous
-    if var style {
-      style["confidence"] = 1.0
-      items[index] = style
-    } else {
-      items.remove(at: index)
-    }
-    return items
-  }
-
-  /// Send the values shown when the editor opened so a delayed draft cannot replace a new estimate.
-  func updateStyle(_ key: String, previous: [Message], index: Int?, style: Message?) {
-    guard !savingStyles, checkCopies(), !key.isEmpty else { return }
-    let live = active
-    if live {
-      guard key == layout else { return }
-    } else {
-      guard !editingLocked, !profile.isEmpty, !stylesUnavailable else { return }
-    }
-    guard let current = live ? regions : library[key], !current.isEmpty,
-      NSArray(array: current).isEqual(to: previous)
-    else { return }
-    guard let items = Self.edited(previous, index: index, style: style) else { return }
-    let request = UUID()
-    var payload: Message = ["layout": key, "regions": items, "previous": previous]
-    if !live { payload["profile"] = profile }
-    styleRequest = request
-    engine.send(live ? "correct" : "save_styles", payload) { [weak self] reply in
-      guard let self else { return }
-      guard self.styleRequest == request else {
-        if !live, reply["ok"] as? Bool != true, !self.active, !self.savingStyles {
-          self.status = "Could not save styles for the previous profile."
-        }
-        return
-      }
-      self.styleRequest = nil
+  func updateCache(_ limit: Int, clear: Bool = false) {
+    guard !editingLocked, !profile.isEmpty else { return }
+    let version = profileVersion
+    changingCache = true
+    engine.send("cache", ["profile": profile, "limit": limit, "clear": clear]) { reply in
+      self.changingCache = false
+      guard version == self.profileVersion else { return }
       guard reply["ok"] as? Bool == true else {
-        self.showNotice("Check the values or reselect the profile if its styles changed.")
+        self.showNotice("Could not update the translation cache.")
         return
       }
-      if live {
-        guard self.layout == key else { return }
-        self.regions = items
-      } else {
-        self.readStyles(reply)
-      }
-      self.showNotice("Styles updated.")
+      self.readCache(reply)
     }
   }
 
@@ -365,7 +347,7 @@ struct Term: Identifiable {
       }
       var v = MacChoice(provider: provider)
       v.changed(from: MacChoice(provider: ""), local: "")
-      let old = ["translation": translator, "analysis": analyst, "graphics": visualModel][name]
+      let old = ["translation": translator, "analysis": analyst, "layout": layoutModel][name]
       if let old, old.provider == provider { v = old }
       v.model = c["model"] ?? ""
       v.effort = c["effort"] ?? ""
@@ -373,14 +355,19 @@ struct Term: Identifiable {
     }
     translator = choice("translation", MacChoice(provider: "local", model: "hy-mt3"))
     analyst = choice("analysis", MacChoice(provider: "off"))
-    visualModel = choice("graphics", MacChoice(provider: "off"))
-    // A profile saved before visual options existed keeps its initial defaults.
-    let visual = extras.visual
+    layoutModel = choice("layout", MacChoice(provider: "off"))
     extras = Extras()
-    extras.visual = visual
     extras.restore(data)
-    extras.display = "replace"
     linked = data["linked"] as? Bool == true && canLink
+    deep = data["deep"] as? Bool == true
+    let reading = data["reading"] as? Message ?? [:]
+    manual = reading["manual"] as? Bool ?? manual
+    accurateOCR = reading["accurate"] as? Bool ?? accurateOCR
+    if let key = (reading["key"] as? String).flatMap(HotKey.init) { readKey = key }
+    if let n = reading["area"] as? [Double], n.count == 4 {
+      area = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+      band = "custom"
+    }
   }
 
   func open() {
@@ -469,27 +456,23 @@ struct Term: Identifiable {
     engine.send("install", ["model": model]) { _ in self.catalog() }
   }
   func cancelInstall() { engine.send("cancel") }
-  func loadModels(analysis isAnalysis: Bool, visual: Bool = false) {
-    guard !listing, !active else { return }
-    let choice = visual ? graphics : isAnalysis ? analysis : translation
+  enum Role { case translation, analysis, layout }
+  private static let choices: [Role: ReferenceWritableKeyPath<MacState, MacChoice>] = [
+    .translation: \.translation, .analysis: \.analysis, .layout: \.reader,
+  ]
+  func loadModels(_ role: Role) {
+    guard !listing, !active, let path = Self.choices[role] else { return }
+    let choice = self[keyPath: path]
     listing = true
     status = "Loading models…"
     engine.send("models", ["choice": choice.json]) { reply in
       self.listing = false
-      guard
-        (visual ? self.graphics : isAnalysis ? self.analysis : self.translation).json == choice.json
-      else {
+      guard self[keyPath: path].json == choice.json else {
         self.status = ""
         return
       }
       let list = (reply["models"] as? [String]) ?? []
-      if visual {
-        self.graphics.models = list
-      } else if isAnalysis {
-        self.analysis.models = list
-      } else {
-        self.translation.models = list
-      }
+      self[keyPath: path].models = list
       self.status =
         list.isEmpty
         ? "No models available. Check the key or enter a model ID." : "Model list updated."
@@ -499,43 +482,39 @@ struct Term: Identifiable {
   private var lastProfile = ""
   // Options belong to the profile. A glossary failure only affects one language.
   private var optionsLoaded = false
-  private var anonymousVisual: [String]?
+  private var anonymousBase = BaseStyle()
   private var lastRules: [String: String] = [:]
   private var lastAutomatic: Set<String> = []
   private var drafts: [String: Message] = [:]
   private var options: Message {
     var data = extras.json
     for (name, value) in [
-      ("translation", translator), ("analysis", analyst), ("graphics", visualModel),
+      ("translation", translator), ("analysis", analyst), ("layout", layoutModel),
     ] {
       data[name] = ["provider": value.provider, "model": value.model, "effort": value.effort]
     }
     data["linked"] = linked
+    data["deep"] = deep
+    var reading: Message = ["manual": manual, "accurate": accurateOCR, "key": readKey.rawValue]
+    if band == "custom" { reading["area"] = area.fractions }
+    data["reading"] = reading
     return data
   }
   private func switchProfile() {
     guard lastProfile != profile else { return }
     if lastProfile.isEmpty {
-      anonymousVisual = extras.visual
+      anonymousBase = extras.baseStyle
     } else {
       if optionsLoaded { drafts[lastProfile] = options }
-      extras.visual = Extras().visual
     }
     optionsLoaded = false
     lastProfile = profile
-    if profile.isEmpty {
-      extras.visual = anonymousVisual ?? extras.visual
-      extras.visual.removeAll { $0 == "save" }
-    } else if !extras.visual.contains("save") {
-      extras.visual.append("save")
-    }
+    extras.baseStyle = profile.isEmpty ? anonymousBase : BaseStyle()
   }
 
   private func reload() {
     profileVersion += 1
-    styleRequest = nil
-    library = [:]
-    stylesUnavailable = false
+    layoutCount = 0
     glossaryAccess = .ready
     syncingTerms = false
     let version = profileVersion
@@ -545,13 +524,15 @@ struct Term: Identifiable {
     lastAutomatic = []
     suggestions = [:]
     switchProfile()
+    readCache([:])
     let before = NSDictionary(dictionary: options)
     loadingProfile = !profile.isEmpty
     guard loadingProfile else { return }
     engine.send("profile", ["profile": profile, "target": target]) { reply in
       guard self.profileVersion == version else { return }
       self.loadingProfile = false
-      self.readStyles(reply)
+      self.readCache(reply)
+      self.layoutCount = reply["layouts"] as? Int ?? 0
       guard self.applyTerms(reply) else {
         self.glossaryAccess = .repair
         self.status = "Cannot read the glossary. You can replace it in Glossary."
@@ -646,16 +627,13 @@ struct Term: Identifiable {
       "translation": translation.json, "analysis": effectiveAnalysis.json, "consent": consent,
     ]
     ai.merge(extras.json) { _, v in v }
-    ai["graphics"] = visualEnabled ? effectiveGraphics.json : MacChoice(provider: "off").json
+    ai["layout"] = effectiveReader.json
+    ai["deep"] = deepActive
     ai["imageConsent"] = imageConsent
-    if linked && !(ai["visual"] as? [String] ?? []).contains("auto") {
-      ai["visual"] = extras.visual + ["auto"]
-    }
     lastOutcome = ""
     nextRead = Date.distantPast
-    sendPicture = false
-    regions = []
-    layout = ""
+    picture = nil
+    layoutState = ""
     let payload: Message = [
       "profile": profile, "offline": offline, "target": target,
       "options": options, "model": managed.isEmpty ? "hy-mt3" : managed, "ai": ai,
@@ -667,6 +645,7 @@ struct Term: Identifiable {
     deadline = Date().addingTimeInterval(Double(delay))
     active = true
     status = "Starting…"
+    if accurateOCR { prepareReader() }
     engine.send("start", payload) { [self] reply in
       guard self.generation == version else { return }
       self.handle(reply)
@@ -686,8 +665,23 @@ struct Term: Identifiable {
     }
   }
 
+  /// The first accurate scan on a Mac can take many seconds. Spend them while the model loads.
+  private func prepareReader() {
+    guard !warmed, scanVersion == nil else { return }
+    warmed = true
+    scanVersion = generation
+    let warm = self.warm
+    Task {
+      await Task.detached(priority: .userInitiated) { warm() }.value
+      scanVersion = nil
+      if status == Self.preparing { status = manual ? readPrompt : "" }
+      idleStatus = readPrompt
+    }
+  }
+  private static let preparing = "Preparing accurate OCR…"
+
   private func reset() {
-    styleRequest = nil
+    picture = nil
     timer?.invalidate()
     timer = nil
     readShortcut = nil
@@ -716,19 +710,19 @@ struct Term: Identifiable {
         self.syncingTerms = false
         return
       }
-      // Refresh styles even if stop already returned the latest glossary.
+      // Refresh the counters even if stop already returned the latest glossary.
       self.engine.send("profile", ["profile": self.profile, "target": self.target]) { saved in
         guard self.profileVersion == version, self.generation == run else { return }
         self.syncingTerms = false
-        self.readStyles(saved)
+        self.readCache(saved)
+        self.layoutCount = saved["layouts"] as? Int ?? 0
         if !updated && !self.applyTerms(saved, afterStop: true) {
           self.glossaryAccess = .stale
           self.status = "Cannot read the glossary. Select the profile again."
         }
       }
     }
-    regions = []
-    layout = ""
+    layoutState = ""
   }
 
   private func current() -> (GameWindow, Bool)? {
@@ -776,12 +770,17 @@ struct Term: Identifiable {
       stop(reply["message"] as? String ?? "Service stopped.")
       return
     }
-    if let items = reply["regions"] as? [Message] {
-      regions = items
-      layout = reply["layout"] as? String ?? ""
+    if reply["unchanged"] as? Bool == true {
+      idleStatus = readPrompt
+      pause()
+      return
     }
+    if let layout = reply["layout"] as? Message {
+      layoutState = layout["state"] as? String ?? ""
+      layoutCount = layout["count"] as? Int ?? 0
+    }
+    if reply["picture"] as? Bool == true { teach() }
     if let picks = reply["suggestions"] as? [String: String] { suggestions = picks }
-    sendPicture = reply["picture"] as? Bool == true
     ready = reply["loading"] as? Bool != true
     let message = reply["message"] as? String ?? ""
     let blocks = reply["blocks"] as? [Message] ?? []
@@ -801,7 +800,7 @@ struct Term: Identifiable {
       } else {
         status =
           blocks.isEmpty
-          ? "Scan requested…" : "Press \(readKey.label) to hide the translation."
+          ? "Scan requested…" : "Press \(readKey.label) to hide this, or to translate new text."
       }
     } else {
       status = "Reading the selected window."
@@ -811,6 +810,19 @@ struct Term: Identifiable {
       return
     }
     pageOverlay.show(blocks, on: window.frame)
+  }
+
+  /// Sends the page being translated, once, so the engine can learn its layout meanwhile.
+  private func teach() {
+    guard let image = picture else { return }
+    picture = nil
+    let version = generation
+    Task {
+      let png = await Task.detached(priority: .userInitiated) { WindowOCR.png(image) }.value
+      guard generation == version, active, !paused, let png, png.utf8.count <= 5 * 1024 * 1024
+      else { return }
+      engine.send("picture", ["image": png])
+    }
   }
 
   private func request(_ command: String, _ data: Message = [:]) {
@@ -842,10 +854,12 @@ struct Term: Identifiable {
     }
   }
 
-  /// In manual mode a press asks for one reading, the next one hides it.
+  /// In manual mode a press asks for one reading. With a translation in view the next press reads
+  /// again: new text replaces it, and the same page only hides it.
   private func toggleReading() {
     guard active, ready, deadline <= Date() else { return }
-    guard paused else {
+    let again = !paused && outcomeIsCurrent && scanVersion == nil && pageOverlay.visible
+    guard paused || again else {
       idleStatus = readPrompt
       pause()
       return
@@ -856,9 +870,15 @@ struct Term: Identifiable {
       return
     }
     idleStatus = readPrompt
-    paused = false
-    status = "Recognizing text…"
-    read(window)
+    if again {
+      // Replies about the old page must not count for the new reading.
+      generation += 1
+      pending = false
+    } else {
+      paused = false
+      status = "Recognizing text…"
+    }
+    read(window, again: again)
   }
 
   private func tick() {
@@ -883,11 +903,15 @@ struct Term: Identifiable {
       return
     }
     if manual && paused {
-      status = idleStatus
+      status = scanVersion == generation ? Self.preparing : idleStatus
       return
     }
     if let scanVersion {
-      if scanVersion != generation { status = "Waiting for the previous scan to finish…" }
+      if scanVersion != generation {
+        status = "Waiting for the previous scan to finish…"
+      } else if paused {
+        status = Self.preparing
+      }
       return
     }
     guard !pending else { return }
@@ -903,7 +927,7 @@ struct Term: Identifiable {
     read(window)
   }
 
-  private func read(_ window: GameWindow) {
+  private func read(_ window: GameWindow, again: Bool = false) {
     let timing = extras.timing["ocr"] ?? [250, 4]
     nextRead = Date().addingTimeInterval(Double(timing[0]) / 1000)
     let snapshot = manual
@@ -911,8 +935,7 @@ struct Term: Identifiable {
     let region = band
     let crop = area
     // A single reading cannot wait for the engine to ask for the picture of a new layout.
-    let automaticStyles = linked || extras.visual.contains("auto")
-    let withPicture = visualEnabled && (sendPicture || (snapshot && automaticStyles))
+    let withPicture = deepActive
     scanVersion = version
     let scan = self.scan
     let accurate = accurateOCR
@@ -943,6 +966,10 @@ struct Term: Identifiable {
         expired(after: timing[1])
         return
       }
+      if again && result.lines.isEmpty {
+        pause()
+        return
+      }
       if snapshot && result.lines.isEmpty {
         lastOutcome = Self.emptyReading
         status = "Press \(readKey.label) to try again."
@@ -950,8 +977,9 @@ struct Term: Identifiable {
         return
       }
       var payload: Message = ["blocks": result.lines, "area": crop.fractions]
-      if let png = result.png, png.utf8.count <= 5 * 1024 * 1024 { payload["image"] = png }
+      picture = result.picture
       if snapshot { payload["snapshot"] = true }
+      if again { payload["again"] = true }
       outcomeIsCurrent = true
       request("feed", payload)
     }

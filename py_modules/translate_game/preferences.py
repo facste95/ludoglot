@@ -1,14 +1,18 @@
 """Persist functional choices only. Never copy a connection or a consent from disk."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from .providers import MODEL_PATH
 from .storage import save_private
-from .styles import FLAGS as VISUAL
-from .styles import MODES
 
+COLOR = re.compile(r"#[0-9a-f]{6}", re.ASCII)
+FONTS = ("sans", "serif", "mono")
+MIN_SIZE, MAX_SIZE = 8, 80  # Pixels on a screen 800 pixels high.
+MODES = ("classic", "adaptive", "replace")
+SHORTCUTS = ("r", "g", "y")
 STORY = {
     "characters",
     "setting",
@@ -20,7 +24,7 @@ STORY = {
     "tone",
     "review",
 }
-FUNCTIONS = ("translation", "analysis", "graphics")
+FUNCTIONS = ("translation", "analysis", "layout")
 PROVIDERS = (
     "local",
     "gemini",
@@ -43,6 +47,8 @@ def flags(value: Any, allowed: set[str]) -> list[str]:
 def limits(value: Any) -> dict[str, list[int]]:
     if not isinstance(value, dict):
         raise ValueError("Invalid timing")  # noqa: TRY004
+    # Versions up to 0.2.0 also saved the times of the graphics analysis.
+    value = {key: pair for key, pair in value.items() if key != "graphics"}
     for key, pair in value.items():
         if (
             key not in (*FUNCTIONS, "ocr")
@@ -56,8 +62,57 @@ def limits(value: Any) -> dict[str, list[int]]:
     return {k: [v[0], v[1]] for k, v in value.items()}
 
 
+def base_style(value: object) -> dict[str, Any]:
+    """Only explicit overrides survive. Missing values keep automatic contrast and sampling."""
+    result: dict[str, Any] = {}
+    if isinstance(value, dict):
+        for key in ("background", "color"):
+            color = value.get(key)
+            if isinstance(color, str) and COLOR.fullmatch(color.lower()):
+                result[key] = color.lower()
+        if value.get("font") in FONTS:
+            result["font"] = value["font"]
+        size = value.get("size")
+        if (
+            not isinstance(size, bool)
+            and isinstance(size, int | float)
+            and MIN_SIZE <= size <= MAX_SIZE
+        ):
+            result["size"] = size
+        opacity = value.get("opacity")
+        if type(opacity) is int and 0 <= opacity < 100:
+            result["opacity"] = opacity
+    return result
+
+
+def reading(value: object) -> dict[str, Any]:
+    """How the Mac app reads this game. The Deck keeps the same choices in its settings."""
+    result: dict[str, Any] = {}
+    if isinstance(value, dict):
+        for key in ("manual", "accurate"):
+            if type(value.get(key)) is bool:
+                result[key] = value[key]
+        if value.get("key") in SHORTCUTS:
+            result["key"] = value["key"]
+        area = value.get("area")
+        if (
+            isinstance(area, list)
+            and len(area) == 4
+            and all(type(n) in (int, float) and 0 <= n <= 1 for n in area)
+            and area[2] > 0
+            and area[3] > 0
+            and area[0] + area[2] <= 1
+            and area[1] + area[3] <= 1
+        ):
+            result["area"] = area
+    return result
+
+
 def _public(data: dict[str, Any]) -> dict[str, Any]:
     safe: dict[str, Any] = {}
+    if "layout" not in data and "graphics" in data:
+        # Up to 0.2.0 this model looked at the graphics. The same connection can read layouts.
+        data = {**data, "layout": data["graphics"]}
     for key in FUNCTIONS:
         c = data.get(key, {})
         if not isinstance(c, dict) or c.get("provider") not in PROVIDERS:
@@ -66,17 +121,20 @@ def _public(data: dict[str, Any]) -> dict[str, Any]:
         if (
             isinstance(model, str)
             and (not model or MODEL_PATH.fullmatch(model))
-            and effort in ("", "low", "medium", "high", "xhigh")
+            and effort in ("", "none", "low", "medium", "high", "xhigh", "max")
         ):
             safe[key] = {"provider": c["provider"], "model": model, "effort": effort}
-    if data.get("linked") is True:
-        safe["linked"] = True
+    if style := base_style(data.get("baseStyle")):
+        safe["baseStyle"] = style
+    for key in ("linked", "deep"):
+        if data.get(key) is True:
+            safe[key] = True
+    if choices := reading(data.get("reading")):
+        safe["reading"] = choices
     if "timing" in data:
         safe["timing"] = limits(data["timing"])
     if "story" in data:
         safe["story"] = flags(data["story"], STORY)
-    if "visual" in data:
-        safe["visual"] = flags(data["visual"], VISUAL)
     if data.get("display") in MODES:
         safe["display"] = data["display"]
     return safe
