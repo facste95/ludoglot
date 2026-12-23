@@ -323,14 +323,18 @@ class LocalRuntime:
                 raise RuntimeError("Unreliable model response")
             return stripped, (cleaned.upper() if uppercase else cleaned)
 
-        translated = dict(
-            await asyncio.gather(
-                *(
-                    translate_fragment(stripped, prepared, instruction)
-                    for stripped, (prepared, instruction) in unique.items()
-                )
-            )
-        )
+        tasks = [
+            asyncio.create_task(translate_fragment(stripped, prepared, instruction))
+            for stripped, (prepared, instruction) in unique.items()
+        ]
+        try:
+            translated = dict(await asyncio.gather(*tasks))
+        except BaseException:
+            # gather propagates the first failure while siblings still occupy model slots.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
         parts: list[str] = []
         for is_num, chunk in raw_parts:

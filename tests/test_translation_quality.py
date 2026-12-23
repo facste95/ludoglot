@@ -1,5 +1,6 @@
 """Targeted tests for Hy-MT3 menu/dialogue accuracy, OCR cleanup, controls, numbers and quality."""
 
+import asyncio
 import json
 import unittest
 from pathlib import Path
@@ -185,6 +186,29 @@ class RuntimeQualityTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(runtime, "generate", side_effect=replies) as gen:
             self.assertEqual(await runtime.translate("+15% Damage", "Italian"), "+15% Danni")
         self.assertEqual(gen.await_count, 2)
+
+    async def test_failed_numeric_repair_releases_other_fragments(self) -> None:
+        runtime = LocalRuntime(Path("server"), Path("model"), "hy-mt3")
+        waiting = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def generate(prompt: str, **kwargs: object) -> str:
+            if prompt.endswith("Gold 12 Coins"):
+                return "Oro"
+            if prompt.endswith("Gold"):
+                await waiting.wait()
+                raise RuntimeError("failed")
+            waiting.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+            raise AssertionError
+
+        with patch.object(runtime, "generate", side_effect=generate):
+            with self.assertRaises(RuntimeError):
+                await runtime.translate("Gold 12 Coins", "Italian")
+            self.assertTrue(stopped.is_set())
 
     async def test_never_returns_a_second_corrupt_number(self) -> None:
         runtime = LocalRuntime(Path("unused"), Path("unused"), "hy-mt3")
