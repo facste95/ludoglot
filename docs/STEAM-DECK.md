@@ -95,7 +95,10 @@ For the first test, choose a still screen with a simple English sentence.
   - **Edit area** reopens the sliders on an area you already confirmed.
   - Adjusting the area does not start any reading and sends nothing. OCR and images for **Deep analysis** stay inside the confirmed area. An unconfirmed selection is discarded if you close the panel or change game.
 - **Reading preset.** Choose **Manual**, **On input** or an automatic frequency: **Fast**, **Balanced** (default) or **Power saver**.
-- **Shortcuts.** **Shortcut** translates in **Manual** and defaults to **L4 + R4**. **Hide shortcut** turns the translation off or back on in every mode and defaults to **L5 + R5**. With **Record shortcut** you record one to four buttons. **Record on device** appears if the plugin can read `/dev/input`, and also accepts keyboards, mice and gamepads that Steam does not forward. Connected controllers appear with their own name.
+- **Shortcuts.** **Shortcut** translates in **Manual** and defaults to **L4 + R4**. **Hide shortcut** turns the translation off or back on in every mode and defaults to **L5 + R5**. **Open or stop shortcut** is off at first. During a session it stops it. Before one, it opens Decky, where you confirm offline play and press **Start**. A shortcut never confirms for you.
+  - With **Record shortcut** you record one to four buttons.
+  - **Record on device** appears if the plugin can read `/dev/input`. It adds a combination of a keyboard, a mouse or a gamepad that Steam does not forward, and the buttons keep working. These combinations work only during a session. **Remove device combination** deletes it.
+  - A combination contained in another one, such as **L1** and **L1 + Y**, is refused. Connected controllers appear with their own name.
 - **Wait 5 seconds.** It is on at first. The countdown begins at **Start**. Reading begins only when the delay has passed and all Steam menus are closed.
 
 ### In-place translation and automatic refresh
@@ -331,7 +334,7 @@ Follow the steps in order in an offline game session **without unsaved progress*
 - [ ] **Result of the last reading.** Reopen the panel on an empty screen, on counters only and on translated text. Check that the line at the top matches.
 - [ ] **On input.** Translation after each press, no reading while the controls are idle. Write down whether button presses come from Steam or from `/dev/input`.
 - [ ] **Hide translation** from the panel and with **L5 + R5** in every reading mode.
-- [ ] **Record shortcut** and, if it appears, **Record on device**. Correct controller name.
+- [ ] **Record shortcut** and, if it appears, **Record on device**, both on the same action. **Open or stop shortcut** before and during a session. Correct controller name.
 - [ ] **Manual.** Try **L4 + R4** and **Translate when the menu closes**. The first press reads once, the second translates new text or hides the same page, and opening the menus clears the screen.
 - [ ] **Custom with the controller.** The outline is visible over the game while you adjust **Left**, **Top**, **Width** and **Height**. Try **Cancel** and **Confirm area**. Only text in the chosen area is translated. No reading starts before **Start**. Then go back to **Entire screen**.
 - [ ] 5 s delay. No reading before 5 s. If you close the menu after 8 s, reading starts from there. **Stop** during the countdown cancels it.

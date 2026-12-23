@@ -2,7 +2,7 @@
 
 import os
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fcntl import ioctl
 from pathlib import Path
@@ -69,8 +69,7 @@ def shortcut(value: Any) -> tuple[int, ...]:
 @dataclass
 class Input:
     presses: int = 0
-    translate: bool = False
-    pause: bool = False
+    actions: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -151,10 +150,14 @@ class Devices:
                         yield device, code, value
 
     def poll(
-        self, translate: tuple[int, ...], pause: tuple[int, ...], *, count: bool = True
+        self, shortcuts: Mapping[str, Sequence[tuple[int, ...]]], *, count: bool = True
     ) -> Input:
-        """Between polls retain only the buttons of configured shortcuts."""
+        """Between polls retain only the buttons of configured shortcuts.
+
+        Each action can have several combinations, for example one of a keyboard and one of a pad.
+        """
         result = Input()
+        used = {code for chords in shortcuts.values() for chord in chords for code in chord}
         for device, code, down in self._events():
             if not allowed(code):
                 continue
@@ -165,12 +168,11 @@ class Devices:
                 continue
             if count:
                 result.presses += 1
-            if code in translate or code in pause:
+            if code in used:
                 device.held.add(code)
-                if code in translate and device.held.issuperset(translate):
-                    result.translate = True
-                if code in pause and device.held.issuperset(pause):
-                    result.pause = True
+                for action, chords in shortcuts.items():
+                    if any(code in chord and device.held.issuperset(chord) for chord in chords):
+                        result.actions.add(action)
         return result
 
     def record(self) -> list[int] | None:

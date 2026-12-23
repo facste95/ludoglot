@@ -244,15 +244,32 @@ function codes(value: Shortcut) {
     ? value.keys
     : steamKeys(value).map((k) => padCodes[k]);
 }
-export function sameShortcut(a: Shortcut, b: Shortcut) {
-  const left = codes(a),
-    right = codes(b);
-  return left.length > 0 && left.length === right.length && left.every((k) => right.includes(k));
+/** With one combination inside another, the short one would answer before the long one. */
+export function overlapping(a: Shortcut, b: Shortcut) {
+  const [short, long] = [codes(a), codes(b)].sort((x, y) => x.length - y.length);
+  return short.length > 0 && short.every((k) => long.includes(k));
 }
-export function pauseBinding(config: { shortcut?: Shortcut; pauseShortcut?: Shortcut }): Shortcut {
+export type ShortcutAction = "shortcut" | "pauseShortcut" | "sessionShortcut";
+type Bindings = Partial<Record<ShortcutAction, Shortcut>> & {
+  deviceKeys?: Partial<Record<ShortcutAction, number[]>>;
+};
+export function pauseBinding(config: Bindings): Shortcut {
   return (
-    config.pauseShortcut ?? (sameShortcut(config.shortcut ?? "upper", "lower") ? "upper" : "lower")
+    config.pauseShortcut ?? (overlapping(config.shortcut ?? "upper", "lower") ? "upper" : "lower")
   );
+}
+export function binding(config: Bindings, action: ShortcutAction): Shortcut {
+  if (action === "pauseShortcut") return pauseBinding(config);
+  return config[action] ?? (action === "shortcut" ? "upper" : "panel");
+}
+/** The action, maybe the same one, that already uses the buttons of a combination. */
+export function conflict(config: Bindings, action: ShortcutAction, device: boolean) {
+  const all = (["shortcut", "pauseShortcut", "sessionShortcut"] as const).flatMap((name) => [
+    { name, device: false, value: binding(config, name) },
+    { name, device: true, value: { device: "evdev", keys: config.deviceKeys?.[name] ?? [] } as const },
+  ]);
+  const own = all.find((v) => v.name === action && v.device === device);
+  return own && all.find((v) => v !== own && overlapping(v.value, own.value))?.name;
 }
 export const SHORTCUTS: { data: Shortcut; label: string; buttons: number[] }[] = [
   { data: "upper", label: "L4 + R4", buttons: [44, 45] },

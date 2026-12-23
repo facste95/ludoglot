@@ -35,6 +35,8 @@ DEFAULTS: dict[str, Any] = {
     "delay": 5,
 }
 Status = dict[str, Any]
+# What a shortcut can do, by the name of its setting.
+TRANSLATE, PAUSE, SESSION = SHORTCUTS = ("shortcut", "pauseShortcut", "sessionShortcut")
 
 
 def settings(config: dict[str, Any]) -> dict[str, Any]:
@@ -50,14 +52,23 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
             values[key] = config[key]
     if values.get("manual") and values.get("onInput"):
         raise ValueError("Invalid mode")
-    for key in ("shortcut", "pauseShortcut"):
+    for key in SHORTCUTS:
         if key in config:
             values[key] = config[key]
-    translate = shortcut(values.get("shortcut", "upper"))
-    pause = shortcut(
-        values.get("pauseShortcut", "upper" if translate == shortcut("lower") else "lower")
-    )
-    if translate and translate == pause:
+    translate = shortcut(values.get(TRANSLATE, "upper"))
+    used = [
+        translate,
+        shortcut(values.get(PAUSE, "upper" if translate == shortcut("lower") else "lower")),
+        shortcut(values.get(SESSION, "panel")),
+    ]
+    if "deviceKeys" in config:
+        extra = config["deviceKeys"]
+        if not isinstance(extra, dict) or not extra.keys() <= set(SHORTCUTS):
+            raise ValueError("Invalid shortcut")
+        used += [_device_keys(keys) for keys in extra.values()]
+        values["deviceKeys"] = extra
+    used = [keys for keys in used if keys]
+    if len(set(used)) != len(used):
         raise ValueError("Choose different shortcuts")
     if band == "custom":
         area = config.get("area")
@@ -74,8 +85,16 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
-def _native(value: Any) -> tuple[int, ...]:
-    return shortcut(value) if isinstance(value, dict) else ()
+def _device_keys(keys: Any) -> tuple[int, ...]:
+    return shortcut({"device": "evdev", "keys": keys})
+
+
+def _native(config: Status, action: str) -> list[tuple[int, ...]]:
+    """The combinations of an action that Steam does not report, so the plugin reads them."""
+    found = [shortcut(value)] if isinstance(value := config.get(action), dict) else []
+    if keys := config.get("deviceKeys", {}).get(action):
+        found.append(_device_keys(keys))
+    return found
 
 
 class Running:
@@ -96,8 +115,9 @@ class Running:
         self.suspended = False
         self.devices = Devices()
         self.device_scan = 0.0
-        self.translate_keys = _native(config.get("shortcut"))
-        self.pause_keys = _native(config.get("pauseShortcut"))
+        self.native = {
+            action: chords for action in SHORTCUTS if (chords := _native(config, action))
+        }
         self.next_read = 0.0
         self.reschedule = asyncio.Event()
         self.previous: list[str] | None = None
@@ -367,17 +387,22 @@ class Running:
         allowed = self.session.update(app, hidden, self.ready, now)
         if allowed:
             try:
-                translate = self.translate_keys if self.manual and not self.suspended else ()
+                shortcuts = self.native
+                if not self.manual or self.suspended:
+                    shortcuts = {k: v for k, v in shortcuts.items() if k != TRANSLATE}
                 count = self.on_input and not self.suspended
-                if count or translate or self.pause_keys:
+                if count or shortcuts:
                     if now >= self.device_scan:
                         self.devices.scan()
                         self.device_scan = now + 1
-                    events = self.devices.poll(translate, self.pause_keys, count=count)
-                    if events.pause:
+                    events = self.devices.poll(shortcuts, count=count)
+                    if SESSION in events.actions:
+                        self.finish("Translation stopped")
+                        return ""
+                    if PAUSE in events.actions:
                         await self.suspend(not self.suspended)
                         return ""
-                    snapshot = snapshot or events.translate
+                    snapshot = snapshot or TRANSLATE in events.actions
                     pressed = pressed or bool(events.presses)
                 if self.suspended:
                     return ""

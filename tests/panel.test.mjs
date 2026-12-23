@@ -5,7 +5,7 @@ import { setImmediate as settle } from "node:timers/promises";
 let copies = 0;
 // Drive the shipped panel and overlay without a Steam client. Run effects after rendering.
 async function ship(t) {
-  const view = { visible: true, mounted: true, calls: [] };
+  const view = { visible: true, mounted: true, calls: [], opened: [] };
   const delayed = Promise.withResolvers();
   const ticks = new Set();
   t.mock.method(globalThis, "setInterval", (fn) => {
@@ -65,7 +65,8 @@ async function ship(t) {
           layout: view.layout,
         };
       }
-      if (method === "input_devices") return [];
+      if (method === "input_devices") return view.devices ?? [];
+      if (method === "record_shortcut") return args[0] === "poll" ? view.chord : null;
       if (method === "suspend") return true;
       if (method === "screens") return view.screens ?? [];
       if (method === "save_screens") {
@@ -138,6 +139,8 @@ async function ship(t) {
         GamepadUIMainWindowInstance: { MenuStore: { IsAnySideMenuVisible: () => false } },
       },
     },
+    Navigation: { OpenQuickAccessMenu: (tab) => view.opened.push(tab) },
+    QuickAccessTab: { Decky: 999 },
     findModuleExport: () => (layer) => view.layers.push(layer),
   };
   const { default: init } = await import(`../dist/index.js?copy=${++copies}`);
@@ -872,6 +875,91 @@ test("recorded shortcuts show button names and On input ignores motion", async (
   view.buttonEvent(0, 2, true);
   await settle();
   assert.equal(view.calls.filter((m) => m === "suspend").length, 1);
+});
+
+test("one shortcut opens Ludoglot before a session and stops it during one", async (t) => {
+  const { plugin, field, view, render, ticks, settings } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const controller = plugin.content.props.controller;
+  const chord = () => {
+    view.buttonEvent?.(0, 30, true);
+    view.buttonEvent?.(0, 9, true);
+    view.buttonEvent?.(0, 9, false);
+    view.buttonEvent?.(0, 30, false);
+  };
+  const tick = async () => {
+    for (const fn of ticks) fn();
+    await settle();
+  };
+  await render();
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await tick();
+  assert.equal(view.buttonEvent, undefined, "nothing listens until a shortcut is chosen");
+  controller.drafts.set(123, { ...settings, band: "whole", sessionShortcut: [30, 9] });
+  await tick();
+  chord();
+  assert.deepEqual(view.opened, [999]);
+  assert.ok(!view.calls.includes("start"), "the shortcut never confirms by itself");
+  view.focusEvent({ focusedApp: { appid: 0 } });
+  chord();
+  assert.equal(view.opened.length, 1, "another window has the buttons");
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await controller.start(123, true, controller.drafts.get(123));
+  await tick();
+  chord();
+  await settle();
+  assert.equal(controller.snapshot().active, false);
+  assert.equal(view.opened.length, 1);
+  assert.ok(view.calls.includes("stop"));
+  await render();
+  assert.ok(field("Open or stop shortcut"));
+});
+
+test("the shortcut of a saved profile works before the panel is opened", async (t) => {
+  const { plugin, settings, view, ticks } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.sessionShortcut = "lower";
+  view.fail = "profile";
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await settle();
+  view.fail = undefined;
+  for (let n = 0; n < 5; n++) for (const fn of ticks) fn();
+  assert.equal(view.calls.filter((m) => m === "profile").length, 1, "no request at every tick");
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await settle();
+  for (const fn of ticks) fn();
+  view.buttonEvent(0, 32, true);
+  view.buttonEvent(0, 33, true);
+  assert.deepEqual(view.opened, [999]);
+});
+
+test("a keyboard is added to the buttons, and similar combinations are refused", async (t) => {
+  const { plugin, field, view, render, ticks } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.devices = ["Keyboard"];
+  const draft = () => plugin.content.props.controller.drafts.get(123);
+  const press = async (label, chord) => {
+    field(label).onClick();
+    await render();
+    view.chord = chord;
+    for (let n = 0; n < 3; n++) {
+      for (const fn of ticks) fn();
+      await render();
+    }
+  };
+  await render();
+  await render();
+  await press("Record on device", [29, 20]);
+  assert.deepEqual(draft().deviceKeys, { pauseShortcut: [29, 20] });
+  assert.equal(field("Hide shortcut").selectedOption, "lower");
+  assert.match(field("Remove device combination").description, /Ctrl \+ T/);
+  await press("Record on device", [29, 20, 30]);
+  assert.deepEqual(draft().deviceKeys, { pauseShortcut: [29, 20] });
+  const problem = view.elements.find((el) => el.props.role === "status").props.children;
+  assert.match(problem, /Too similar to the combination of “Hide shortcut”/);
+  field("Remove device combination").onClick();
+  await render();
+  assert.deepEqual(draft().deviceKeys, {});
 });
 
 test("saved screens can be skipped, edited and forgotten", async (t) => {

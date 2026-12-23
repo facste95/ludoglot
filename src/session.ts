@@ -1,5 +1,5 @@
 import type { AI } from "./ai";
-import type { Band, Position, Shortcut } from "./display";
+import type { Band, Position, Shortcut, ShortcutAction } from "./display";
 
 export type PanelBox = {
   box: number[];
@@ -94,6 +94,9 @@ export type Settings = {
   enhancedOCR?: boolean;
   shortcut?: Shortcut;
   pauseShortcut?: Shortcut;
+  sessionShortcut?: Shortcut;
+  /** Combinations of a keyboard, a mouse or a pad that Steam does not report. */
+  deviceKeys?: Partial<Record<ShortcutAction, number[]>>;
   position: Position;
   delay: number;
 };

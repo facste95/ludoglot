@@ -170,9 +170,11 @@ test("custom ink and opacity apply only to the selected part of the overlay", ()
   assert.equal(display.labelLook({ opacity: 101 }).background, "#0c111a");
 });
 
-test("equivalent Steam and Linux pad shortcuts conflict even when reversed", () => {
-  assert.equal(display.sameShortcut("upper", { device: "evdev", keys: [549, 548] }), true);
-  assert.equal(display.sameShortcut([1, 4], { device: "evdev", keys: [544, 305] }), true);
-  assert.equal(display.sameShortcut([1], { device: "evdev", keys: [1] }), false);
-  assert.equal(display.sameShortcut("panel", []), false);
+test("a combination conflicts with an equivalent, a shorter and a longer one", () => {
+  assert.equal(display.overlapping("upper", { device: "evdev", keys: [549, 548] }), true);
+  assert.equal(display.overlapping([1, 4], { device: "evdev", keys: [544, 305] }), true);
+  assert.equal(display.overlapping([1], { device: "evdev", keys: [1] }), false);
+  assert.equal(display.overlapping([30], [30, 3]), true);
+  assert.equal(display.overlapping([30, 2], [30, 3]), false);
+  assert.equal(display.overlapping("panel", []), false);
 });

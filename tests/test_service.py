@@ -150,6 +150,7 @@ class FakeRuntime:
         language: str,
         glossary: dict[str, str] | None = None,
         progress: Callable[[str], None] | None = None,
+        before: list[tuple[str, str]] | None = None,
     ) -> str:
         self._deck.translated.append(text)
         await self._deck.step("translate", lambda: self.closed)
@@ -825,8 +826,15 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             {"device": "evdev", "keys": [316]},
         ):
             self.assertFalse((await plugin.start(GAME, True, {**PAGE, "shortcut": bad}))["active"])
+        bad_pair: dict[str, Any]
         for bad_pair in (
             {"shortcut": "upper", "pauseShortcut": [45, 44]},
+            {"sessionShortcut": "upper"},
+            {"deviceKeys": {"sessionShortcut": [548, 549]}},
+            {"deviceKeys": {"shortcut": [29, 20], "pauseShortcut": [20, 29]}},
+            {"deviceKeys": {"shortcut": []}},
+            {"deviceKeys": {"other": [30]}},
+            {"deviceKeys": [30]},
             {"manual": True, "onInput": True},
             {"enhancedOCR": 1},
         ):
@@ -838,6 +846,8 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             "enhancedOCR": True,
             "shortcut": [1, 4],
             "pauseShortcut": {"device": "evdev", "keys": [29, 36]},
+            "sessionShortcut": [30, 9],
+            "deviceKeys": {"shortcut": [29, 20], "sessionShortcut": [29, 31]},
         }
         self.assertTrue((await plugin.start(GAME, True, config))["active"])
         await plugin.stop()
@@ -971,6 +981,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             "manual": True,
             "shortcut": {"device": "evdev", "keys": [30]},
             "pauseShortcut": {"device": "evdev", "keys": [31]},
+            "deviceKeys": {"pauseShortcut": [32], "sessionShortcut": [33]},
         }
         with mock.patch("translate_game.supervisor.Devices", lambda: Devices(self.settings)):
             await plugin.start(GAME, True, settings)
@@ -986,9 +997,12 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         status = await plugin.heartbeat(GAME, False, True)
         self.assertTrue(status["suspended"])
         self.assertNotIn("48", str(status))
-        press(31)
+        press(32)
         self.assertFalse((await plugin.heartbeat(GAME, False, True))["suspended"])
         await self.beat(plugin, times=3)
         self.assertEqual(self.deck.reads, 1)
+        press(33)
+        status = await plugin.heartbeat(GAME, False, True)
+        self.assertEqual((status["active"], status["message"]), (False, "Translation stopped"))
         await plugin.stop()
         self.assertNotIn("48", (self.settings / f"{GAME}.json").read_text())
