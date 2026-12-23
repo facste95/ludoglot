@@ -82,7 +82,9 @@ struct Term: Identifiable {
   @Published var delay = 5 { didSet { revoke() } }
   @Published var accurateOCR = false { didSet { revoke() } }
   @Published var manual = false { didSet { revoke() } }
-  /// Learns how each new screen is organized. It works on request only.
+  /// Reads after each key, click or controller button instead of at regular intervals.
+  @Published var onInput = false { didSet { revoke() } }
+  /// Learns the zones of each new screen: what they are, how to group them and their colours.
   @Published var deep = false {
     didSet {
       guard deep != oldValue else { return }
@@ -93,7 +95,10 @@ struct Term: Identifiable {
       revoke()
     }
   }
-  @Published var readKey = HotKey.r
+  @Published private(set) var shortcuts = Shortcuts.standard
+  @Published private(set) var controllers: [String] = []
+  /// Off for a while: no reading and no translation in view, with the session still open.
+  @Published private(set) var suspended = false
   @Published var offline = false
   @Published var consent = false
   @Published private var translator = MacChoice(provider: "local", model: "hy-mt3")
@@ -103,6 +108,8 @@ struct Term: Identifiable {
   /// What the engine knows about the screen of this session: new, learning, ready or failed.
   @Published private(set) var layoutState = ""
   @Published private(set) var layoutCount = 0
+  @Published private(set) var layoutScreen = ""
+  @Published var screens: [LearnedScreen] = []
   @Published var suggestions: [String: String] = [:]
   @Published private var layoutModel = MacChoice(provider: "off")
   var reader: MacChoice {
@@ -119,7 +126,7 @@ struct Term: Identifiable {
   var effectiveReader: MacChoice { linked ? translation : reader }
   var effectiveAnalysis: MacChoice { linked ? MacChoice(provider: "joint") : analysis }
   var canJoin: Bool { translation.remote || translation.model != "hy-mt3" }
-  var deepActive: Bool { manual && deep }
+  var deepActive: Bool { deep }
   var needsImages: Bool { deepActive && effectiveReader.remote }
   var required: Set<String> {
     var models = Set(
@@ -167,7 +174,7 @@ struct Term: Identifiable {
   }
   @Published private(set) var lastOutcome = ""
   @Published var permission = CGPreflightScreenCaptureAccess()
-  @Published var shortcut = ""
+  @Published private(set) var sessionShortcut = false
   @Published var listing = false
 
   let engine: Engine
@@ -196,8 +203,22 @@ struct Term: Identifiable {
   }
 
   let pageOverlay = PageOverlay()
+  private let pads = Controllers()
+  /// False in the checks, which must not touch the shortcuts of the user.
+  private var listening = false
+  /// Receives the buttons of a controller while the user records a combination.
+  private var recordPad: (([String]) -> Void)?
+  private var recorded: Set<String> = []
   private var hotkey: Shortcut?
-  private var readShortcut: Shortcut?
+  private var sessionKeys: [Shortcut] = []
+  var inputs: () -> UInt64 = InputCounter.total
+  private var inputCount: UInt64 = 0
+  private var lastInput = Date.distantPast
+  private var inputsSince = Date.distantPast
+  /// How many more times to look at the screen after an input, and how many were already made.
+  private var looks = 0
+  private var looked = 0
+  private var changedSinceInput = false
   private var idleStatus = ""  // Shown in manual mode while no translation is requested.
   private var timer: Timer?
   private var profileVersion = 0
@@ -318,7 +339,11 @@ struct Term: Identifiable {
   func learnAgain() {
     guard active, deepActive else { return }
     engine.send("learn")
-    showNotice("Press \(readKey.label) to learn this screen again.")
+    if manual {
+      showNotice("Press \(readLabel) to learn this screen again.")
+    } else {
+      followNow()
+    }
   }
   private func readCache(_ reply: Message) {
     cacheLimit = reply["cacheLimit"] as? Int ?? 0
@@ -337,6 +362,24 @@ struct Term: Identifiable {
         return
       }
       self.readCache(reply)
+    }
+  }
+
+  func loadScreens() {
+    guard !active, !profile.isEmpty else { return }
+    let version = profileVersion
+    engine.send("screens", ["profile": profile]) { reply in
+      guard version == self.profileVersion, let rows = reply["screens"] as? [Message] else { return }
+      self.screens = rows.map { LearnedScreen(data: $0) }
+      self.layoutCount = rows.count
+    }
+  }
+
+  func saveScreens() {
+    guard !active, !profile.isEmpty else { return }
+    layoutCount = screens.count
+    engine.send("saveScreens", ["profile": profile, "screens": screens.map(\.data)]) { reply in
+      if reply["ok"] as? Bool != true { self.showNotice("Could not save the screens.") }
     }
   }
 
@@ -362,8 +405,14 @@ struct Term: Identifiable {
     deep = data["deep"] as? Bool == true
     let reading = data["reading"] as? Message ?? [:]
     manual = reading["manual"] as? Bool ?? manual
+    onInput = !manual && reading["input"] as? Bool ?? (onInput && !manual)
     accurateOCR = reading["accurate"] as? Bool ?? accurateOCR
-    if let key = (reading["key"] as? String).flatMap(HotKey.init) { readKey = key }
+    // Up to 0.3.0 each profile had its own reading shortcut, among three letters.
+    if let key = ["g": HotKey.g, "y": .y][reading["key"] as? String ?? ""],
+      shortcuts[.translate] == Shortcuts.standard[.translate]
+    {
+      setKey(key, for: .translate)
+    }
     if let n = reading["area"] as? [Double], n.count == 4 {
       area = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
       band = "custom"
@@ -382,25 +431,115 @@ struct Term: Identifiable {
       engine.failure?()
       return
     }
-    hotkey = Shortcut(.t) { [weak self] in
+    shortcuts = Shortcuts(saved: UserDefaults.standard.dictionary(forKey: "shortcuts"))
+    listening = true
+    registerSession()
+    pads.changed = { [weak self] in
       guard let self else { return }
-      if self.active {
-        self.stop()
-        return
-      }
-      self.start()
-      if !self.active {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
-      }
+      controllers = pads.names
     }
-    if hotkey?.registered == true { shortcut = HotKey.t.label }
+    pads.pressed = { [weak self] held, new in self?.pressed(held, new) }
+    pads.start()
     refresh()
     catalog()
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(sleeping),
       name: NSWorkspace.willSleepNotification, object: nil)
   }
+
+  // MARK: Shortcuts
+
+  private func toggleSession() {
+    if active {
+      stop()
+      return
+    }
+    start()
+    if !active {
+      NSApp.activate(ignoringOtherApps: true)
+      NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+    }
+  }
+
+  private func registerSession() {
+    hotkey = nil
+    hotkey = shortcuts[.session].key.map { Shortcut($0) { [weak self] in self?.toggleSession() } }
+    sessionShortcut = hotkey?.registered == true
+  }
+
+  private func perform(_ action: ShortcutAction) {
+    switch action {
+    case .session: toggleSession()
+    case .translate: translateNow()
+    case .overlay: toggleOverlay()
+    }
+  }
+
+  private func pressed(_ held: Set<String>, _ new: Set<String>) {
+    if let finish = recordPad {
+      recorded.formUnion(new)
+      if held.isEmpty && !recorded.isEmpty { finish(recorded.sorted()) }
+      return
+    }
+    guard !new.isEmpty, !otherCopy else { return }
+    for action in ShortcutAction.allCases {
+      let pad = Set(shortcuts[action].pad)
+      if pad.isSubset(of: held) && !pad.isDisjoint(with: new) { perform(action) }
+    }
+  }
+
+  /// While a combination is being recorded, no shortcut must act on it.
+  func beginRecording(pad: (([String]) -> Void)? = nil) {
+    hotkey = nil
+    recorded = []
+    recordPad = pad.map { finish in { [weak self] in
+      self?.endRecording()
+      finish($0)
+    } }
+  }
+  func endRecording() {
+    recordPad = nil
+    registerSession()
+  }
+
+  /// Returns why the combination cannot be used, if there is a reason.
+  @discardableResult
+  func setKey(_ key: HotKey?, for action: ShortcutAction) -> String? {
+    if let key {
+      if let other = shortcuts.conflict(key, for: action) { return "Already used by “\(other.title)”." }
+      if key.usedBySystem { return "macOS already uses \(key.label)." }
+    }
+    shortcuts[action].key = key
+    saveShortcuts()
+    return nil
+  }
+  @discardableResult
+  func setPad(_ pad: [String], for action: ShortcutAction) -> String? {
+    if !pad.isEmpty, let other = shortcuts.conflict(pad, for: action) {
+      return "Too similar to the combination of “\(other.title)”."
+    }
+    shortcuts[action].pad = pad
+    saveShortcuts()
+    return nil
+  }
+  func resetShortcuts() {
+    shortcuts = .standard
+    saveShortcuts()
+  }
+  private func saveShortcuts() {
+    guard listening else { return }
+    UserDefaults.standard.set(shortcuts.saved, forKey: "shortcuts")
+    registerSession()
+  }
+  func label(_ action: ShortcutAction) -> String {
+    let combination = shortcuts[action]
+    return combination.key?.label
+      ?? (combination.pad.isEmpty ? "" : Controllers.label(combination.pad))
+  }
+  var readLabel: String { label(.translate).isEmpty ? "the Translate button" : label(.translate) }
+
+  // MARK: Session
+
   @objc private func sleeping() { if active { stop() } }
   func refresh() {
     permission = CGPreflightScreenCaptureAccess()
@@ -495,7 +634,7 @@ struct Term: Identifiable {
     }
     data["linked"] = linked
     data["deep"] = deep
-    var reading: Message = ["manual": manual, "accurate": accurateOCR, "key": readKey.rawValue]
+    var reading: Message = ["manual": manual, "accurate": accurateOCR, "input": onInput]
     if band == "custom" { reading["area"] = area.fractions }
     data["reading"] = reading
     return data
@@ -515,6 +654,7 @@ struct Term: Identifiable {
   private func reload() {
     profileVersion += 1
     layoutCount = 0
+    screens = []
     glossaryAccess = .ready
     syncingTerms = false
     let version = profileVersion
@@ -614,15 +754,21 @@ struct Term: Identifiable {
 
   func start() {
     guard checkCopies(), canStart, let game else { return }
-    if manual {
-      let shortcut = Shortcut(readKey, exclusive: true) { [weak self] in self?.toggleReading() }
+    var keys: [Shortcut] = []
+    for action in [ShortcutAction.translate, .overlay] {
+      guard let key = shortcuts[action].key else { continue }
+      let shortcut = Shortcut(key, exclusive: true) { [weak self] in self?.perform(action) }
       guard shortcut.registered else {
-        status = "\(readKey.label) is in use. Choose another shortcut in Window."
+        status = "\(key.label) is in use. Choose another combination in Shortcuts."
         return
       }
-      readShortcut = shortcut
-      idleStatus = readPrompt
+      keys.append(shortcut)
     }
+    sessionKeys = keys
+    idleStatus = readPrompt
+    suspended = false
+    followNow()
+    inputCount = inputs() &+ pads.count
     var ai: Message = [
       "translation": translation.json, "analysis": effectiveAnalysis.json, "consent": consent,
     ]
@@ -674,7 +820,7 @@ struct Term: Identifiable {
     Task {
       await Task.detached(priority: .userInitiated) { warm() }.value
       scanVersion = nil
-      if status == Self.preparing { status = manual ? readPrompt : "" }
+      if status == Self.preparing { status = manual || onInput ? readPrompt : "" }
       idleStatus = readPrompt
     }
   }
@@ -684,7 +830,10 @@ struct Term: Identifiable {
     picture = nil
     timer?.invalidate()
     timer = nil
-    readShortcut = nil
+    sessionKeys = []
+    suspended = false
+    looks = 0
+    layoutScreen = ""
     generation += 1
     pending = false
     active = false
@@ -764,20 +913,28 @@ struct Term: Identifiable {
     }
   }
 
-  private func handle(_ reply: Message) {
+  private func handle(_ reply: Message, fed: Bool = false) {
     guard reply["ok"] as? Bool == true, reply["active"] as? Bool == true else {
       catalog()
       stop(reply["message"] as? String ?? "Service stopped.")
       return
     }
     if reply["unchanged"] as? Bool == true {
+      if onInput {
+        // The page was only checked. Its translation stays in view.
+        if fed && changedSinceInput { looks = 0 }
+        return
+      }
       idleStatus = readPrompt
       pause()
       return
     }
+    if fed { changedSinceInput = true }
+    if fed && onInput && looked < Self.mostLooks { looks = max(looks, 2) }
     if let layout = reply["layout"] as? Message {
       layoutState = layout["state"] as? String ?? ""
       layoutCount = layout["count"] as? Int ?? 0
+      layoutScreen = layout["screen"] as? String ?? ""
     }
     if reply["picture"] as? Bool == true { teach() }
     if let picks = reply["suggestions"] as? [String: String] { suggestions = picks }
@@ -786,7 +943,7 @@ struct Term: Identifiable {
     let blocks = reply["blocks"] as? [Message] ?? []
     if let diag = reply["diag"] as? Message {
       record(diag)
-      if manual && !paused && blocks.isEmpty && diag["kept"] as? Int == 0 {
+      if (manual || onInput) && !paused && blocks.isEmpty && diag["kept"] as? Int == 0 {
         status = message.isEmpty ? readPrompt : message
         endReading()
         return
@@ -800,8 +957,10 @@ struct Term: Identifiable {
       } else {
         status =
           blocks.isEmpty
-          ? "Scan requested…" : "Press \(readKey.label) to hide this, or to translate new text."
+          ? "Scan requested…" : "Press \(readLabel) to hide this, or to translate new text."
       }
+    } else if onInput {
+      status = Self.waitingForInput
     } else {
       status = "Reading the selected window."
     }
@@ -809,8 +968,9 @@ struct Term: Identifiable {
       pageOverlay.hide()
       return
     }
-    pageOverlay.show(blocks, on: window.frame)
+    pageOverlay.show(blocks, panels: reply["panels"] as? [Message] ?? [], on: window.frame)
   }
+  private static let waitingForInput = "Reading after each key, click or controller button."
 
   /// Sends the page being translated, once, so the engine can learn its layout meanwhile.
   private func teach() {
@@ -831,14 +991,16 @@ struct Term: Identifiable {
     engine.send(command, data) { reply in
       guard self.generation == version else { return }
       self.pending = false
-      self.handle(reply)
+      self.handle(reply, fed: command == "feed")
     }
   }
 
-  private var readPrompt: String { "Press \(readKey.label) to translate the window." }
+  private var readPrompt: String {
+    manual ? "Press \(readLabel) to translate the window." : Self.waitingForInput
+  }
 
   /// Hides the translation and drops the reading in progress.
-  private func pause() {
+  private func pause(_ command: String = "pause") {
     let updateOutcome = outcomeIsCurrent
     outcomeIsCurrent = false
     pageOverlay.hide()
@@ -846,7 +1008,7 @@ struct Term: Identifiable {
     generation += 1
     pending = false
     let version = generation
-    engine.send("pause") { [weak self] reply in
+    engine.send(command) { [weak self] reply in
       guard let self, updateOutcome, generation == version, active, paused,
         let diag = reply["diag"] as? Message
       else { return }
@@ -854,10 +1016,87 @@ struct Term: Identifiable {
     }
   }
 
+  /// Asks for a reading without waiting for the next input.
+  func translateNow() {
+    if manual {
+      toggleReading()
+    } else if active, ready, !suspended {
+      followNow()
+    }
+  }
+
+  private func followNow() {
+    lastInput = .distantPast
+    nextRead = .distantPast
+    looks = Self.delays.count
+    looked = 0
+    changedSinceInput = false
+  }
+
+  /// Turns the reading and the translations off without closing the session, or on again.
+  func toggleOverlay() {
+    guard active else { return }
+    suspended.toggle()
+    if suspended {
+      pause("suspend")
+      status = suspendedStatus
+      return
+    }
+    idleStatus = readPrompt
+    status = readPrompt
+    followNow()
+  }
+  private var suspendedStatus: String {
+    let key = label(.overlay)
+    return "Reading is off." + (key.isEmpty ? "" : " Press \(key) to turn it on.")
+  }
+
+  /// A page can take a while to appear after a press, and its text can be written one letter at a
+  /// time. So one press leads to a few readings, until two of them agree.
+  private static let delays = [0.35, 0.4, 0.7, 1.1]
+  private static let mostLooks = 10
+  /// Inputs that go on for this long are an action, not the choice of a line.
+  private static let action = 1.2
+
+  private func follow(_ window: GameWindow) {
+    let now = Date()
+    let count = inputs() &+ pads.count
+    if count != inputCount {
+      inputCount = count
+      if now.timeIntervalSince(lastInput) > 0.6 { inputsSince = now }
+      followNow()
+      lastInput = now
+      nextRead = now.addingTimeInterval(Self.delays[0])
+      if !paused && now.timeIntervalSince(inputsSince) > Self.action { pause() }
+    }
+    guard scanVersion == nil else {
+      if paused { status = Self.preparing }
+      return
+    }
+    if looks > 0 && now >= nextRead {
+      let again = !paused && outcomeIsCurrent
+      if again {
+        generation += 1
+        pending = false
+      }
+      paused = false
+      looked += 1
+      looks -= 1
+      read(window, again: again)
+      nextRead = now.addingTimeInterval(Self.delays[min(looked, Self.delays.count - 1)])
+      return
+    }
+    if paused {
+      status = idleStatus
+    } else if outcomeIsCurrent && !pending {
+      request("status")
+    }
+  }
+
   /// In manual mode a press asks for one reading. With a translation in view the next press reads
   /// again: new text replaces it, and the same page only hides it.
   private func toggleReading() {
-    guard active, ready, deadline <= Date() else { return }
+    guard active, ready, !suspended, deadline <= Date() else { return }
     let again = !paused && outcomeIsCurrent && scanVersion == nil && pageOverlay.visible
     guard paused || again else {
       idleStatus = readPrompt
@@ -866,7 +1105,7 @@ struct Term: Identifiable {
     }
     guard let (window, focused) = current(), focused else { return }
     guard scanVersion == nil else {
-      idleStatus = "Finishing the previous scan. Press \(readKey.label) again."
+      idleStatus = "Finishing the previous scan. Press \(readLabel) again."
       return
     }
     idleStatus = readPrompt
@@ -891,15 +1130,24 @@ struct Term: Identifiable {
       if !pending { request("status") }
       return
     }
+    if suspended {
+      status = suspendedStatus
+      return
+    }
     if deadline > Date() {
       status = "Waiting before reading the window…"
       return
     }
     guard focused else {
       if !paused { pause() }
+      if onInput { followNow() }
       if !keepNoticeOnPause {
         status = "Paused. Bring the selected window to the front."
       }
+      return
+    }
+    if onInput {
+      follow(window)
       return
     }
     if manual && paused {
@@ -930,7 +1178,7 @@ struct Term: Identifiable {
   private func read(_ window: GameWindow, again: Bool = false) {
     let timing = extras.timing["ocr"] ?? [250, 4]
     nextRead = Date().addingTimeInterval(Double(timing[0]) / 1000)
-    let snapshot = manual
+    let snapshot = manual || onInput
     let version = generation
     let region = band
     let crop = area
@@ -967,12 +1215,14 @@ struct Term: Identifiable {
         return
       }
       if again && result.lines.isEmpty {
+        changedSinceInput = true
+        idleStatus = readPrompt
         pause()
         return
       }
       if snapshot && result.lines.isEmpty {
         lastOutcome = Self.emptyReading
-        status = "Press \(readKey.label) to try again."
+        status = manual ? "Press \(readLabel) to try again." : readPrompt
         endReading()
         return
       }
@@ -980,6 +1230,7 @@ struct Term: Identifiable {
       picture = result.picture
       if snapshot { payload["snapshot"] = true }
       if again { payload["again"] = true }
+      if onInput { payload["exact"] = true }
       outcomeIsCurrent = true
       request("feed", payload)
     }
@@ -989,10 +1240,10 @@ struct Term: Identifiable {
     lastOutcome = "Text recognition timed out (\(seconds) s)."
     if accurateOCR { lastOutcome += " Turn off accurate OCR and reopen Ludoglot." }
     status =
-      manual
+      manual || onInput
       ? readPrompt : (accurateOCR ? "Accurate OCR timed out." : "Slow OCR. Increase the timeout.")
     outcomeIsCurrent = false
-    if manual {
+    if manual || onInput {
       endReading()
     } else {
       // Only this scan expired. Keep work on the previous page alive.
@@ -1055,5 +1306,17 @@ struct Term: Identifiable {
         state.engine.quit()
       }
     }.defaultSize(width: 840, height: 660)
+    MenuBarExtra(
+      "Ludoglot",
+      systemImage: state.suspended ? "captions.bubble" : "captions.bubble.fill",
+      isInserted: Binding(get: { state.active }, set: { _ in })
+    ) {
+      Button(state.suspended ? "Turn reading on" : "Turn reading off") { state.toggleOverlay() }
+      if state.manual || state.onInput {
+        Button("Translate now") { state.translateNow() }.disabled(state.suspended)
+      }
+      Divider()
+      Button("Stop") { state.stop() }
+    }
   }
 }

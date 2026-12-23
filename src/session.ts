@@ -1,7 +1,16 @@
 import type { AI } from "./ai";
 import type { Band, Position, Shortcut } from "./display";
 
+export type PanelBox = {
+  box: number[];
+  room: number;
+  style?: Record<string, unknown>;
+  count: number;
+};
 export type Block = {
+  panel?: number;
+  /** The edges that a longer label can reach beside its original. */
+  sides?: number[];
   text: string;
   box: number[];
   line?: number;
@@ -19,10 +28,17 @@ export type Status = {
   diag?: Reading;
   canSnap?: boolean;
   blocks?: Block[];
+  panels?: PanelBox[];
+  suspended?: boolean;
   active: boolean;
   message: string;
   text: string;
-  layout?: { state: "off" | "new" | "learning" | "ready" | "failed"; count: number };
+  layout?: {
+    state: "off" | "new" | "learning" | "ready" | "failed";
+    count: number;
+    screen?: string;
+    skip?: boolean;
+  };
   suggestions?: Record<string, string>;
 };
 // The menu pauses capture. Describe the last read separately from the current action.
@@ -48,7 +64,7 @@ export function lastReading({ phase, raw, kept, shown }: Reading) {
   }
 }
 
-export function layoutStatus({ state, count }: NonNullable<Status["layout"]>) {
+export function layoutStatus({ state, count }: NonNullable<Status["layout"]>, automatic = false) {
   const saved = count === 1 ? "1 layout saved" : `${count} layouts saved`;
   switch (state) {
     case "learning":
@@ -58,6 +74,7 @@ export function layoutStatus({ state, count }: NonNullable<Status["layout"]>) {
     case "failed":
       return "Could not learn this layout. The text is grouped automatically.";
     default:
+      if (automatic) return saved;
       return `A new screen will be learned at the next command · ${saved}`;
   }
 }
@@ -72,7 +89,9 @@ export type Settings = {
   band: Band;
   area?: number[];
   manual?: boolean;
+  onInput?: boolean;
   shortcut?: Shortcut;
+  pauseShortcut?: Shortcut;
   position: Position;
   delay: number;
 };
@@ -83,7 +102,13 @@ type Backend = {
   available(): Promise<boolean>;
   start(id: number, offline: boolean, config: Settings): Promise<Status>;
   stop(): Promise<void>;
-  heartbeat(id: number | null, hidden: boolean, snapshot: boolean): Promise<Status>;
+  suspend(on: boolean): Promise<boolean>;
+  heartbeat(
+    id: number | null,
+    hidden: boolean,
+    snapshot: boolean,
+    pressed: boolean,
+  ): Promise<Status>;
 };
 
 const idle = { active: false, text: "", message: "" };
@@ -114,11 +139,47 @@ export class Controller {
   private listeners = new Set<() => void>();
   private state: ViewState = idle;
   private revision = 0;
-  private pending: "start" | "heartbeat" | null = null;
+  private pending: "start" | "heartbeat" | "suspend" | null = null;
   private hidden = true;
   private request: "keys" | "panel" | null = null;
+  private pressed = false;
+  get focused() {
+    return this.state.active && !this.hidden && this.pending !== "start";
+  }
+  press() {
+    if (
+      !this.focused ||
+      !this.settings.onInput ||
+      this.state.suspended ||
+      this.pending === "suspend"
+    )
+      return;
+    if (this.pending === "heartbeat") {
+      this.revision++;
+      this.pending = null;
+    }
+    this.pressed = true;
+    this.publish({ ...this.state, blocks: [], text: "" });
+  }
+  async suspend(on: boolean) {
+    if (!this.state.active || this.pending === "start" || this.pending === "suspend") return;
+    const token = ++this.revision;
+    this.pending = "suspend";
+    this.request = null;
+    this.pressed = false;
+    this.publish({ ...this.state, suspended: on, text: "", blocks: [], canSnap: false });
+    try {
+      if (!(await timed(this.backend.suspend(on))) && token === this.revision)
+        this.stop("Could not change translation visibility");
+    } catch (error) {
+      report("suspend", error);
+      if (token === this.revision) this.stop("Lost connection to the game");
+    } finally {
+      if (token === this.revision) this.pending = null;
+    }
+  }
   requestPage(fromPanel = false) {
-    if (!this.state.active || !this.settings.manual) return;
+    if (!this.state.active || !this.settings.manual || this.state.suspended) return;
     if (fromPanel) this.request = "panel";
     else if (!this.hidden && this.state.canSnap) this.request = "keys";
   }
@@ -168,6 +229,7 @@ export class Controller {
     const token = ++this.revision;
     this.pending = null;
     this.request = null;
+    this.pressed = false;
     this.app = null;
     this.publish({ ...idle, message });
     void timed(this.backend.stop()).catch((error) => {
@@ -205,6 +267,7 @@ export class Controller {
       ++this.revision;
       this.pending = null;
     }
+    if (hidden) this.pressed = false;
     if (hidden && this.request === "keys") this.request = null;
     this.hidden = hidden;
     if (hidden && (this.state.text || this.state.blocks?.length || this.state.canSnap))
@@ -220,7 +283,9 @@ export class Controller {
     try {
       const shot = !!(this.request && !hidden && this.state.canSnap);
       if (shot) this.request = null;
-      const next = await timed(this.backend.heartbeat(id, hidden, shot));
+      const pressed = this.pressed;
+      this.pressed = false;
+      const next = await timed(this.backend.heartbeat(id, hidden, shot, pressed));
       if (token === this.revision && next.suggestions && this.settings.glossary !== 0)
         this.picks = {
           game: this.settings.glossary ?? id,
@@ -230,11 +295,13 @@ export class Controller {
       if (token === this.revision)
         this.publish({
           ...next,
-          ...(this.settings.manual && (hidden || this.hidden || !next.active)
+          ...(this.settings.manual && (hidden || this.hidden || next.suspended || !next.active)
             ? { canSnap: false }
             : {}),
-          ...(next.blocks && (hidden || this.hidden || !next.active) ? { blocks: [] } : {}),
-          text: hidden || this.hidden || !next.active ? "" : next.text,
+          ...(next.blocks && (hidden || this.hidden || next.suspended || !next.active)
+            ? { blocks: [] }
+            : {}),
+          text: hidden || this.hidden || next.suspended || !next.active ? "" : next.text,
         });
     } catch (error) {
       report("heartbeat", error);

@@ -10,7 +10,8 @@ from typing import Any
 from unittest.mock import patch
 
 from translate_game.assets import Paths
-from translate_game.layout import MAX_FAILURES, Layouts, fit, learned, read_layouts, units
+from translate_game.layout import MAX_FAILURES, Layouts, fit, read_screens, units
+from translate_game.layout import learned as learned_screen
 from translate_game.providers import Remote
 from translate_game.roles import Roles
 from translate_game.scene import Scene
@@ -40,6 +41,11 @@ ANSWER: dict[str, Any] = {
 }
 REPLY = "Here it is:\n```json\n" + json.dumps(ANSWER) + "\n```"
 MENU = lines("Continue", "New game", "Load game", "Options", left=0.05)
+
+
+def learned(reply: str, screen: list[Line]) -> list[Line]:
+    zones: list[Line] = learned_screen(reply, screen)["zones"]
+    return zones
 
 
 def texts(found: list[Line]) -> list[str]:
@@ -171,7 +177,7 @@ class LayoutsTest(unittest.IsolatedAsyncioTestCase):
         self.path.parent.mkdir()
         for content in ("", "[]", '{"layouts":[[{"box":[0,0,2,1]}]]}', '{"layouts":3}'):
             self.path.write_text(content)
-            self.assertEqual(read_layouts(self.path), [])
+            self.assertEqual(read_screens(self.path), [])
 
 
 class DeepSceneTest(unittest.IsolatedAsyncioTestCase):
@@ -226,7 +232,9 @@ class DeepSceneTest(unittest.IsolatedAsyncioTestCase):
         await self.settle(scene)
         info = scene.info()
         self.assertEqual(images, [b"picture"])
-        self.assertEqual(info["layout"], {"state": "ready", "count": 1})
+        self.assertEqual(
+            info["layout"], {"state": "ready", "count": 1, "screen": "Screen 1", "skip": False}
+        )
         self.assertFalse(info["picture"])
         self.assertNotIn("HEALTH POINTS", texts(info["blocks"]))
         self.assertEqual(info["blocks"][0]["style"]["align"], "left")

@@ -97,3 +97,12 @@ class LinesTest(unittest.TestCase):
         row = "5\t1\t{}\t1\t1\t1\t64\t80\t180\t32\t{}\t{}"
         table = "\n".join((row.format(1, 96.5, "Open"), row.format(2, 12.1, "Wx~")))
         self.assertEqual([line["text"] for line in lines(table, 1280, 800)], ["Open"])
+
+    def test_colours_follow_the_row_and_ignore_the_speaker_ink(self) -> None:
+        row = "5\t1\t1\t1\t1\t1\t10\t5\t100\t20\t96\tReply"
+        base = bytes.fromhex("142136")
+        gold = bytes.fromhex("edc367")
+        line = base * 10 + (b"\xff" * 3 + base * 2) * 13 + (gold + base * 2) * 20 + base
+        rgb = bytes(110 * 5 * 3) + line * 20
+        found = lines(row, 110, 25, rgb)[0]
+        self.assertEqual((found["background"], found["ink"]), ("#142136", "#edc367"))

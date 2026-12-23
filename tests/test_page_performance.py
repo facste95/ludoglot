@@ -147,6 +147,7 @@ class PagePerformanceTest(unittest.IsolatedAsyncioTestCase):
                         "line": 1,
                         "rows": 1,
                         "room": 1,
+                        "sides": [0, 1],
                         "style": {
                             "color": "#f2e0a3",
                             "background": "#152535",

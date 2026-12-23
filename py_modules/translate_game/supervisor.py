@@ -10,6 +10,8 @@ from .assets import Assets, Paths
 from .capture import MANUAL_RATE, TOP, Capture, rectangle
 from .catalog import validate
 from .cli import CliError
+from .devices import Devices, shortcut
+from .grouping import SENTENCE_END
 from .live import ReadingTimeout, recognize
 from .region import lines, picture
 from .roles import Roles
@@ -21,6 +23,9 @@ FRAME_TIMEOUT = 8.0
 SHOW_SECONDS = 3.6
 PAGE_OCR_TIMEOUT = 8
 MAX_TIMEOUTS = 3
+QUIET = 0.35
+RECHECK = 0.5
+MAX_RECHECKS = 3
 DEFAULTS: dict[str, Any] = {
     "source": "en",
     "target": "it",
@@ -38,14 +43,22 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
     values = {key: config[key] for key in DEFAULTS}
     validate(values["source"], values["target"], values["model"])
     band = values["band"]
-    if "manual" in config:
-        if type(config["manual"]) is not bool or band not in ("whole", "custom"):
-            raise ValueError("Invalid mode")
-        values["manual"] = config["manual"]
-        if "shortcut" in config:
-            if config["shortcut"] not in ("upper", "lower", "panel"):
-                raise ValueError("Invalid shortcut")
-            values["shortcut"] = config["shortcut"]
+    for key in ("manual", "onInput"):
+        if key in config:
+            if type(config[key]) is not bool or band not in ("whole", "custom"):
+                raise ValueError("Invalid mode")
+            values[key] = config[key]
+    if values.get("manual") and values.get("onInput"):
+        raise ValueError("Invalid mode")
+    for key in ("shortcut", "pauseShortcut"):
+        if key in config:
+            values[key] = config[key]
+    translate = shortcut(values.get("shortcut", "upper"))
+    pause = shortcut(
+        values.get("pauseShortcut", "upper" if translate == shortcut("lower") else "lower")
+    )
+    if translate and translate == pause:
+        raise ValueError("Choose different shortcuts")
     if band == "custom":
         area = config.get("area")
         if not isinstance(area, list):
@@ -61,6 +74,10 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
+def _native(value: Any) -> tuple[int, ...]:
+    return shortcut(value) if isinstance(value, dict) else ()
+
+
 class Running:
     def __init__(
         self, assets: Assets, session: Session, config: Status, roles: Roles, scene: Scene
@@ -73,8 +90,20 @@ class Running:
         self.area = config.get("area", [0, 0, 1, 1])
         self.full = self.band in ("whole", "custom")
         self.manual = config.get("manual", False)
+        self.on_input = config.get("onInput", False)
+        self.snapshot = self.manual or self.on_input
+        self.suspended = False
+        self.devices = Devices()
+        self.device_scan = 0.0
+        self.translate_keys = _native(config.get("shortcut"))
+        self.pause_keys = _native(config.get("pauseShortcut"))
+        self.next_read = 0.0
+        self.reschedule = asyncio.Event()
+        self.previous: list[str] | None = None
+        self.rechecks = 0
+        self.ocr: asyncio.Task[None] | None = None
+        self.requested = self.on_input
         self.can_snap = False
-        self.requested = False
         self.scanned = False
         self.compare = False  # The next reading may find what was just hidden.
         self.awaiting_clear = False
@@ -82,8 +111,8 @@ class Running:
         self.capture = Capture(
             self.band,
             area=config.get("area"),
-            color=roles.deep,
-            **({"rate": MANUAL_RATE} if self.manual else {}),
+            color=self.full,
+            **({"rate": MANUAL_RATE} if self.snapshot else {}),
         )
         self.live = scene.live
         self.replace_until = 0.0
@@ -123,7 +152,23 @@ class Running:
         if token != self._frame_id or not self.enabled.is_set():
             return
         size = self.capture.size
-        detected = lines(table, *size)
+        detected = lines(table, *size, self.capture.rgb)
+        if self.on_input:
+            if self.scene.texts and self.scene.unchanged(detected, self.area, exact=True):
+                self.scanned = True
+                self.enabled.clear()
+                await self.capture.pause()
+                return
+            # Do not translate fragments just to compare readings: only the final one
+            # goes to Scene.page, which can also start learning and story analysis.
+            texts = [row["text"] for row in detected]
+            complete = texts and SENTENCE_END.search(texts[-1])
+            if not complete and texts != self.previous and self.rechecks < MAX_RECHECKS:
+                self.previous = texts
+                self.rechecks += 1
+                self.next_read = time.monotonic() + RECHECK
+                return
+            self.previous = None
         compare, self.compare = self.compare, False
         if compare and self.scene.unchanged(detected, self.area):
             # The same page as before, so the command only meant to hide its translation.
@@ -135,11 +180,11 @@ class Running:
             detected,
             self.area,
             lambda: picture(self.capture.rgb, *size),
-            snapshot=self.manual,
+            snapshot=self.snapshot,
         )
         self.scanned = found
         self.warning = ""
-        if self.manual:
+        if self.snapshot:
             self.enabled.clear()
             if not detected:
                 self.warning = "No text detected."
@@ -163,32 +208,45 @@ class Running:
 
     async def loop(self, paths: Paths) -> None:
         timing = self.roles.timing.get("ocr")
-        next_read = 0.0
         timeouts = 0
         while self.session.active:
             await self.enabled.wait()
-            if timing and not self.manual:
-                await asyncio.sleep(max(0, next_read - time.monotonic()))
-                next_read = time.monotonic() + timing[0] / 1000
             if not self.enabled.is_set():
                 continue
             token = self._frame_id
+            delay = self.next_read - time.monotonic()
+            if delay > 0:
+                self.reschedule.clear()
+                try:
+                    await asyncio.wait_for(self.reschedule.wait(), delay)
+                except TimeoutError:
+                    pass
+                continue
+            if timing and not self.snapshot:
+                self.next_read = time.monotonic() + timing[0] / 1000
             try:
                 async with asyncio.timeout(FRAME_TIMEOUT):
                     frame = await self.capture.read()
                 if token != self._frame_id or self.replace_until:
                     continue
-                if self.full:
-                    await self._read_page(
-                        paths, frame, token, timing[1] if timing else PAGE_OCR_TIMEOUT
-                    )
-                    timeouts = 0
-                else:
-                    await self._read_band(paths, frame, token)
+                reading = (
+                    self._read_page(paths, frame, token, timing[1] if timing else PAGE_OCR_TIMEOUT)
+                    if self.full
+                    else self._read_band(paths, frame, token)
+                )
+                self.ocr = asyncio.create_task(reading)
+                try:
+                    await self.ocr
+                except asyncio.CancelledError:
+                    if self.worker.cancelling() or token == self._frame_id:
+                        raise
+                finally:
+                    self.ocr = None
+                timeouts = 0
             except ReadingTimeout:
                 if token != self._frame_id:
                     continue
-                if self.manual:
+                if self.snapshot:
                     self.enabled.clear()
                     self.warning = "OCR is slow. Try again with a longer timeout."
                     await self.capture.pause()
@@ -241,11 +299,9 @@ class Running:
                 self.compare = self.requested = True
                 self.capture_epoch += 1
             elif self.scanned or self.enabled.is_set() or self.requested:
-                self.requested = self.scanned = self.compare = False
-                self.capture_epoch += 1
-                self.enabled.clear()
                 self.scene.pause()
-                await self.capture.pause()
+                await self._interrupt()
+                self.can_snap = True
             else:
                 self.requested = True
         if self.requested and clear is True:
@@ -255,17 +311,77 @@ class Running:
         if not self.scanned and not self.enabled.is_set():
             self.message = "Waiting for the shortcut"
 
+    async def _interrupt(self) -> None:
+        self.capture_epoch += 1
+        self.enabled.clear()
+        if self.ocr and not self.ocr.cancelling():
+            self.ocr.cancel()
+        self.previous = None
+        self.rechecks = 0
+        self.scanned = self.compare = self.can_snap = False
+        self.requested = self.on_input
+        self.next_read = self.replace_until = 0
+        self.reschedule.set()
+        await self.capture.pause()
+
+    async def suspend(self, on: bool) -> None:
+        if self.suspended == on:
+            return
+        self.suspended = on
+        self.devices.close()
+        self.device_scan = 0
+        self.warning = ""
+        if on:
+            self.message = "Translation hidden"
+            self.scene.suspend()
+            self.awaiting_clear = self.full
+            await self._interrupt()
+        else:
+            self.message = "Translation active"
+
+    async def _input(self, now: float, pressed: bool, clear: bool) -> None:
+        if pressed:
+            await self._interrupt()
+            self.next_read = now + QUIET
+        if self.requested and clear is True:
+            self.requested = False
+            self.warning = ""
+            self.enabled.set()
+
     async def beat(
-        self, app: int | None, hidden: bool, clear: bool = False, snapshot: bool = False
+        self,
+        app: int | None,
+        hidden: bool,
+        clear: bool = False,
+        snapshot: bool = False,
+        pressed: bool = False,
     ) -> str:
         now = time.monotonic()
         if now - self.last >= HEARTBEAT_LIMIT:
             self.finish("Connection to Decky lost")
             return ""
         self.last = now
-        if self.session.update(app, hidden, self.ready, now):
-            self.message = "Translation active"
+        allowed = self.session.update(app, hidden, self.ready, now)
+        if allowed:
             try:
+                translate = self.translate_keys if self.manual and not self.suspended else ()
+                count = self.on_input and not self.suspended
+                if count or translate or self.pause_keys:
+                    if now >= self.device_scan:
+                        self.devices.scan()
+                        self.device_scan = now + 1
+                    events = self.devices.poll(translate, self.pause_keys, count=count)
+                    if events.pause:
+                        await self.suspend(not self.suspended)
+                        return ""
+                    snapshot = snapshot or events.translate
+                    pressed = pressed or bool(events.presses)
+                if self.suspended:
+                    return ""
+                self.message = "Translation active"
+                if self.on_input:
+                    await self._input(now, pressed is True, clear)
+                    return ""
                 if self.manual:
                     await self._manual(snapshot, clear)
                     return ""
@@ -281,28 +397,20 @@ class Running:
         elif not self.session.active:
             self.finish("Game changed")
         elif self.ready:
-            if self.manual:
-                self.can_snap = self.requested = self.compare = False
-                if self.scanned:
-                    self.scene.pause()
-            if self.full:
-                self.scanned = False
-                if self.awaiting_clear or self.replace_until:
-                    self.awaiting_clear = True
-                    self.replace_until = 0
-                    self.scene.pause()
-            if self.replace_until:
-                self.replace_until = 0
-                self.scene.pause()
+            self.devices.close()
+            self.device_scan = 0
+            if self.suspended:
+                return ""
             self.message = (
                 "Close the Steam menus" if hidden is not False else "Waiting before reading…"
             )
-            if self.enabled.is_set():
-                self.enabled.clear()
-                # Stop the in-flight translator as well as the optional summary.
+            if self.on_input:
+                self.requested = True
+            if self.enabled.is_set() or self.scanned or self.can_snap or self.scene.area:
+                self.awaiting_clear = self.awaiting_clear or bool(self.replace_until)
                 self.scene.pause()
                 try:
-                    await self.capture.pause()
+                    await self._interrupt()
                 except (RuntimeError, OSError):
                     self.finish("Capture interrupted")
         return ""
@@ -310,6 +418,7 @@ class Running:
     def finish(self, message: str) -> asyncio.Task[None]:
         if not self.closing:
             self.session.stop()
+            self.devices.close()
             self.scene.pause()
             self.enabled.clear()
             self.cancel.set()

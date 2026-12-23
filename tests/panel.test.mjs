@@ -65,6 +65,13 @@ async function ship(t) {
           layout: view.layout,
         };
       }
+      if (method === "input_devices") return [];
+      if (method === "suspend") return true;
+      if (method === "screens") return view.screens ?? [];
+      if (method === "save_screens") {
+        view.screens = args[1];
+        return true;
+      }
       if (method === "available") return true;
       if (method === "catalog") return view.busy ? { ...catalog, busy: "qwen3" } : catalog;
       if (method === "learn_layout") return true;
@@ -380,7 +387,7 @@ test("modes group only the effective providers, their options and timing", async
 
   assert.ok(titles().includes("Modes"));
   assert.equal(field("Narrative options"), undefined);
-  assert.equal(field("Deep analysis"), undefined);
+  assert.equal(field("Deep analysis").checked, false);
   await set("Frequency and timeouts", true);
   assert.ok(field("OCR · interval (ms)"));
   assert.equal(field("Narrative · timeout (s)"), undefined);
@@ -468,7 +475,7 @@ test("a saved custom interval stays selectable and a preset changes the effectiv
   assert.equal(field("Shortcut"), undefined);
 });
 
-test("deep analysis belongs to manual reading and starts from the translation service", async (t) => {
+test("deep analysis works in every mode and starts from the translation service", async (t) => {
   const { field, plugin, render, settings, view } = await ship(t);
   t.after(() => plugin.onDismount());
   settings.manual = true;
@@ -479,7 +486,7 @@ test("deep analysis belongs to manual reading and starts from the translation se
   await render();
   field("Deep analysis").onChange(true);
   await render();
-  assert.match(field("Deep analysis").description, /2 layouts learned/);
+  assert.match(field("Deep analysis").description, /learns each new screen once/);
   assert.match(field("Allow image sharing").description, /Codex/);
   field("Allow text sharing for this session").onChange(true);
   await render();
@@ -496,8 +503,8 @@ test("deep analysis belongs to manual reading and starts from the translation se
   await render();
   field("Reading preset").onChange({ data: 500 });
   await render();
-  assert.equal(field("Deep analysis"), undefined);
-  assert.equal(field("Allow image sharing"), undefined);
+  assert.equal(field("Deep analysis").checked, true);
+  assert.equal(field("Allow image sharing").checked, false);
 });
 
 test("a session shows what was learned and can learn the screen again", async (t) => {
@@ -507,16 +514,16 @@ test("a session shows what was learned and can learn the screen again", async (t
   const { controller } = plugin.content.props;
   await controller.start(123, true, { ...settings, manual: true });
   await render();
-  assert.equal(field("Learn layout again"), undefined);
+  assert.equal(field("Learn again"), undefined);
   controller.stop();
   view.layout = { state: "ready", count: 1 };
-  await controller.start(123, true, { ...settings, manual: true });
+  await controller.start(123, true, { ...settings, manual: true, options: { deep: true } });
   await render();
   assert.ok(field("Layout recognized · 1 layout saved"));
-  field("Learn layout again").onClick();
+  field("Learn again").onClick();
   await render();
   assert.ok(view.calls.includes("learn_layout"));
-  assert.match(field("Learn layout again").description, /next command/);
+  assert.match(field("Learn again").description, /next command/);
 });
 
 test("reloading saved settings also drops the discarded providers", async (t) => {
@@ -724,7 +731,7 @@ test("the area being edited is outlined over the idle game and follows the slide
   );
   for (const tick of ticks) tick();
   await settle();
-  const reads = ["available", "catalog", "profile"];
+  const reads = ["available", "catalog", "profile", "screens", "input_devices"];
   assert.deepEqual(
     view.calls.filter((method) => !reads.includes(method)),
     [],
@@ -828,4 +835,80 @@ test("neither a confirmed area nor a draft reaches another game", async (t) => {
   await switchGame(123);
   await press("Edit area");
   assert.deepEqual(boxes(), [[10, 20, 80, 40]], "only the confirmed area survives");
+});
+
+test("recorded shortcuts show button names and On input ignores motion", async (t) => {
+  const { plugin, field, view, render } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  field("Reading preset").onChange({ data: -2 });
+  await render();
+  field("Record shortcut").onClick();
+  await render();
+  view.buttonEvent(0, 4, true);
+  view.buttonEvent(0, 2, true);
+  view.buttonEvent(0, 4, false);
+  await render();
+  assert.ok(field("Hide shortcut").rgOptions.some((v) => v.label === "D-pad up + X"));
+  field("Confirm offline play").onChange(true);
+  await render();
+  field("Start").onClick();
+  await render();
+  assert.equal(view.started.onInput, true);
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await settle();
+  const beats = () => view.calls.filter((m) => m === "heartbeat").length;
+  const before = beats();
+  for (const id of [14, 19, 24, 26, 38, 40, 42, 43]) view.buttonEvent(0, id, true);
+  assert.equal(beats(), before);
+  view.buttonEvent(0, 1, true);
+  view.buttonEvent(0, 1, true);
+  assert.equal(beats(), before + 1);
+  view.buttonEvent(0, 4, true);
+  view.buttonEvent(0, 2, true);
+  await settle();
+  assert.equal(view.calls.filter((m) => m === "suspend").length, 1);
+});
+
+test("saved screens can be skipped, edited and forgotten", async (t) => {
+  const { plugin, field, view, render } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.screens = [
+    {
+      name: "Story",
+      skip: false,
+      zones: [{ name: "Text area", unit: "paragraph", color: "#222222" }],
+    },
+  ];
+  await render();
+  field("Translate this screen").onChange(false);
+  await render();
+  field("Text area").onChange({ data: "line" });
+  await render();
+  assert.deepEqual(view.screens, [
+    { name: "Story", skip: true, zones: [{ name: "Text area", unit: "line", color: "#222222" }] },
+  ]);
+  field("Forget this screen").onClick();
+  await render();
+  assert.deepEqual(view.screens, []);
+});
+
+test("the automatic session can learn once and stay hidden until resumed", async (t) => {
+  const { plugin, field, view, render, settings } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  view.layout = { state: "ready", count: 1, screen: "Dialogue" };
+  const ctl = plugin.content.props.controller;
+  await ctl.start(123, true, { ...settings, options: { deep: true } });
+  await render();
+  assert.ok(field("Screen · Dialogue"));
+  field("Learn this screen").onClick();
+  await render();
+  assert.ok(view.calls.includes("learn_layout"));
+  field("Hide translation").onClick();
+  await render();
+  assert.equal(field("Learn this screen"), undefined);
+  field("Show translation").onClick();
+  await render();
+  assert.ok(field("Learn this screen"));
 });

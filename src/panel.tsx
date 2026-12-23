@@ -1,6 +1,7 @@
 import { BoundsFields } from "./bounds";
 import { Options, readingPreset } from "./advanced";
-import { DeepAnalysis, LayoutTools } from "./deep";
+import { Shortcuts } from "./shortcuts";
+import { DeepAnalysis, LayoutTools, Screens } from "./deep";
 import {
   pace,
   BALANCED,
@@ -22,7 +23,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Glossary } from "./glossary";
 import { canStart, type Rules } from "./preferences";
 import { useCatalog, Models, names } from "./models";
-import { areaFor, overlayPosition, SHORTCUTS } from "./display";
+import { areaFor, overlayPosition } from "./display";
 import { type Controller, type Settings, START_DELAY, lastReading } from "./session";
 import { currentGame, menuAvailable } from "./steam";
 
@@ -33,7 +34,6 @@ type Profile = {
   settings: Settings;
   rules: Rules;
   automatic?: string[];
-  layouts: number;
 };
 const languageOptions = (languages: Record<string, string>) =>
   Object.entries(languages).map(([data, label]) => ({
@@ -76,7 +76,6 @@ function useProfile(controller: Controller, id: number | null, enabled: boolean)
           settings: { ...settings, position },
           rules: next.rules,
           automatic: next.automatic,
-          layouts: next.layouts ?? 0,
         });
       })
       .catch(() => {
@@ -165,14 +164,13 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => () => controller.preview(), [controller, game.id, visible, error]);
   const [images, setImages] = useState(false);
   const [queued, setQueued] = useState(false);
-  useEffect(() => setQueued(false), [visible, session.active]);
+  useEffect(() => setQueued(false), [visible, session.active, session.suspended]);
   const opts = config.options ?? {};
   const display = "replace";
   const translator = translation.provider === "local" ? choice("local", config.model) : translation;
   const canLink = translator.provider !== "local" || translator.model === "gemma4-e2b";
   const linked = canLink && opts.linked === true;
-  // Without a command there is no moment to learn a screen, so automatic reading never does it.
-  const deep = config.manual === true && opts.deep === true;
+  const deep = opts.deep === true;
   const reader = linked ? translator : layout;
   const needsImages = deep && !["off", "local"].includes(reader.provider);
   const allowJoint = translation.provider !== "local" || config.model !== "hy-mt3";
@@ -295,7 +293,14 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <div role="status">{outcome}</div>
           </PanelSectionRow>
         )}
-        {session.active && controller.settings.manual && (
+        {session.active && (
+          <PanelSectionRow>
+            <ButtonItem onClick={() => void controller.suspend(!session.suspended)}>
+              {session.suspended ? "Show translation" : "Hide translation"}
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+        {session.active && !session.suspended && controller.settings.manual && (
           <PanelSectionRow>
             <ButtonItem
               layout="below"
@@ -374,7 +379,11 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
         </PanelSectionRow>
       </PanelSection>
       {session.active && session.layout && game.id && controller.owns(game.id) && (
-        <LayoutTools layout={session.layout} />
+        <LayoutTools
+          layout={session.layout}
+          automatic={!config.manual && !config.onInput}
+          enabled={!session.suspended && config.options?.deep === true}
+        />
       )}
       {!session.active && catalog && (
         <>
@@ -413,7 +422,8 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               }}
             />
           )}
-          {profile && config.manual && (
+          {profile && config.glossary !== 0 && <Screens key={profile.id} app={profile.id} />}
+          {profile && (
             <DeepAnalysis
               enabled={deep}
               toggle={toggleDeep}
@@ -421,7 +431,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               value={layout}
               change={(v) => updateRole("layout", v)}
               catalog={catalog}
-              layouts={profile.layouts}
+              automatic={!config.manual && !config.onInput}
             />
           )}
           <PanelSection title={profile ? "Languages" : undefined}>
@@ -484,7 +494,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               )}
               <Options
                 ai={ai}
-                manual={config.manual === true}
+                manual={!!(config.manual || config.onInput)}
                 anonymous={config.glossary === 0}
                 change={(patch) => {
                   revoke();
@@ -668,12 +678,17 @@ function AreaSettings({
         <DropdownItem
           label="Reading preset"
           description={
-            config.manual ? "Read on shortcut only." : "Read automatically at the selected pace."
+            config.manual
+              ? "Read on shortcut only."
+              : config.onInput
+                ? "Read after a button press."
+                : "Read automatically at the selected pace."
           }
-          selectedOption={config.manual ? 0 : (preset ?? -1)}
+          selectedOption={config.manual ? 0 : config.onInput ? -2 : (preset ?? -1)}
           rgOptions={[
             { data: 0, label: "Manual" },
-            ...PRESETS,
+            { data: -2, label: "On input" },
+            ...PRESETS.map((p) => ({ ...p, label: `Automatic · ${p.label}` })),
             ...(!preset ? [{ data: -1, label: "Custom" }] : []),
           ]}
           onChange={({ data }) =>
@@ -681,34 +696,25 @@ function AreaSettings({
               data > 0
                 ? {
                     manual: false,
+                    onInput: false,
                     options: {
                       ...config.options,
                       timing: pace(data, ai.translation.provider === "local"),
                     },
                   }
-                : { manual: data === 0 },
+                : { manual: data === 0, onInput: data === -2 },
             )
           }
         />
       </PanelSectionRow>
+      <Shortcuts config={config} change={change} />
       {config.manual && (
-        <>
-          <PanelSectionRow>
-            <DropdownItem
-              label="Shortcut"
-              selectedOption={config.shortcut ?? "upper"}
-              rgOptions={SHORTCUTS}
-              onChange={({ data }) => change({ shortcut: data })}
-            />
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <div>
-              Press to translate what is on screen. Press again to hide it, or to translate the new
-              text if the screen has changed. Choose buttons unused by the game. You can also use
-              the Decky panel.
-            </div>
-          </PanelSectionRow>
-        </>
+        <PanelSectionRow>
+          <div>
+            Press to translate. Press again to hide the same page or read a new one. Choose buttons
+            unused by the game.
+          </div>
+        </PanelSectionRow>
       )}
       <PanelSectionRow>
         <ToggleField

@@ -1,6 +1,7 @@
 """Turn the lines that OCR reads on a screen into the blocks to translate."""
 
 import re
+from itertools import pairwise
 from typing import Any
 
 # A whole paragraph is one request, so its sentences keep their meaning. Still a bounded one.
@@ -12,6 +13,7 @@ MAX_GAP = 1.0
 MAX_OVERLAP = 0.5
 MAX_HEIGHT_RATIO = 1.7  # Tight boxes are lower on a line without tall letters.
 MAX_SHIFT = 2.0
+HANGING = 5.0  # Many games indent a reply below the name of its speaker or its number.
 EDGES = (0, 0.5, 1)  # Left, center and right of a line.
 
 SENTENCE_WORDS = 4  # Shorter texts are more often buttons than parts of a sentence.
@@ -26,6 +28,9 @@ NUMBERED = re.compile(r"\(?\d{1,2}[.):\]]\s*[–—-]?\s+(?=\S)")
 SPEAKER = re.compile(
     r"(?=[^a-z\[(]*[A-ZÀ-Þ]{2})[A-ZÀ-Þ][A-ZÀ-Þ0-9 .,'’&/-]*(?:[\[(][^\])]{1,40}[\])]\s*)?\s?[–—-]\s+(?=\S)"
 )
+SPEAKER_WORDS = 3  # In a text all in capitals, a longer beginning is a sentence and not a name.
+COLUMN_LINES = 3  # Fewer lines do not show where a column ends.
+COLUMN_GAP = 3.0  # Line heights. A title can stand between two paragraphs of a column.
 PROSE = 24  # Characters. Shorter lines are labels more often than the first line of a paragraph.
 FULL = 1.5  # Characters that a wrapped line may miss from the right edge of its paragraph.
 # Particles such as "in" or "on" are left out, because they also close buttons: "Log in".
@@ -93,13 +98,13 @@ def _is_meter(text: str) -> bool:
     return bool(words) and words <= METERS and measured
 
 
-def _is_near(above: Line, below: Line) -> bool:
+def _is_near(above: Line, below: Line, shift: float = MAX_SHIFT) -> bool:
     x, y, width, height = above["box"]
     u, v, across, down = below["box"]
     low, high = sorted((height, down))
     if high > low * MAX_HEIGHT_RATIO or not -MAX_OVERLAP * low <= v - y - height <= MAX_GAP * high:
         return False
-    reach = MAX_SHIFT * max(width / len(above["text"]), across / len(below["text"]))
+    reach = shift * max(width / len(above["text"]), across / len(below["text"]))
     return any(abs(x + edge * width - u - edge * across) <= reach for edge in EDGES)
 
 
@@ -109,22 +114,31 @@ def _starts_lower(text: str) -> bool:
 
 def marker(text: str) -> str:
     """The number of a choice or the name of a speaker that opens a new block, if any."""
-    match = NUMBERED.match(text) or SPEAKER.match(text)
-    return match[0] if match else ""
+    if match := NUMBERED.match(text):
+        return match[0]
+    match = SPEAKER.match(text)
+    if not match or (text.isupper() and len(WORD.findall(match[0])) > SPEAKER_WORDS):
+        return ""
+    return match[0]
 
 
-def _wrapped(group: list[Line], line: Line) -> bool:
-    """Tell whether the first word of line had no room at the end of the previous one."""
+def _wrapped(group: list[Line], line: Line, edge: float | None = None) -> bool:
+    """Tell whether the first word of line had no room at the end of the previous one.
+
+    The edge is the right side of their column, when the other lines of the screen show it.
+    """
     last = group[-1]
-    if len(last["text"]) < PROSE:
+    if edge is None and len(last["text"]) < PROSE:
         return False
-    right = max(row["box"][0] + row["box"][2] for row in (*group, line))
+    right = edge or max(row["box"][0] + row["box"][2] for row in (*group, line))
     character = last["box"][2] / len(last["text"])
     word = len(line["text"].split()[0]) + FULL
     return bool(last["box"][0] + last["box"][2] + word * character >= right)
 
 
-def _continues(group: list[Line], line: Line, *, prose: bool = False) -> bool:
+def _continues(
+    group: list[Line], line: Line, *, prose: bool = False, edge: float | None = None
+) -> bool:
     """Tell whether line looks like the rest of the sentence or of the paragraph in group.
 
     When in doubt it is a separate block, so that menus and choices stay distinct. With prose,
@@ -137,7 +151,7 @@ def _continues(group: list[Line], line: Line, *, prose: bool = False) -> bool:
     is_prose = prose or len(group) > 1 or bool(marker(text) or INNER_END.search(text))
     if SENTENCE_END.search(text):
         # A sentence that fills its line inside a paragraph is followed by another one.
-        return _starts_lower(following) or (is_prose and _wrapped(group, line))
+        return _starts_lower(following) or (is_prose and _wrapped(group, line, edge))
     words = text.split()
     if OPEN_END.search(text) or words[-1].casefold() in OPEN_WORDS:
         return True
@@ -147,12 +161,57 @@ def _continues(group: list[Line], line: Line, *, prose: bool = False) -> bool:
     if is_long and SENTENCE_END.search(following):
         return True
     # Names have a capital letter even in the middle of a sentence.
-    return is_prose and _wrapped(group, line)
+    return is_prose and _wrapped(group, line, edge)
 
 
-def joins(group: list[Line], line: Line, *, prose: bool = False) -> bool:
+def joins(group: list[Line], line: Line, *, prose: bool = False, edge: float | None = None) -> bool:
     """Tell whether line is the next one of the block in group."""
-    return _is_near(group[-1], line) and _continues(group, line, prose=prose)
+    hanging = len(group) == 1 and marker(group[0]["text"]) and line["box"][0] > group[0]["box"][0]
+    shift = HANGING if hanging else MAX_SHIFT
+    return _is_near(group[-1], line, shift) and _continues(group, line, prose=prose, edge=edge)
+
+
+def _is_open(above: str, below: str) -> bool:
+    """Tell whether the words alone show that a sentence goes on, even without punctuation."""
+    if SENTENCE_END.search(above) or marker(below):
+        return False
+    ending = above.split()[-1].casefold()
+    return bool(OPEN_END.search(above)) or ending in OPEN_WORDS or _starts_lower(below)
+
+
+def _columns(lines: list[Line]) -> list[tuple[list[Line], float]]:
+    """Columns that surely hold prose, each with its right edge.
+
+    A text all in capitals and without full stops looks like a list of labels, unless one of its
+    lines breaks a sentence where the column ends. Then all the column is prose.
+    """
+    columns: list[list[Line]] = []
+    for line in lines:
+        left, top, width, height = line["box"]
+        reach = MAX_SHIFT * width / len(line["text"])
+        for column in reversed(columns):
+            last = column[-1]["box"]
+            gap = top - last[1] - last[3]
+            if (
+                abs(last[0] - left) <= reach
+                and max(height, last[3]) <= MAX_HEIGHT_RATIO * min(height, last[3])
+                and gap <= COLUMN_GAP * max(height, last[3])
+            ):
+                column.append(line)
+                break
+        else:
+            columns.append([line])
+    result = []
+    for column in columns:
+        if len(column) < COLUMN_LINES or max(len(line["text"]) for line in column) < PROSE:
+            continue
+        edge = max(line["box"][0] + line["box"][2] for line in column)
+        if any(
+            _is_near(a, b) and _is_open(a["text"], b["text"]) and _wrapped([a], b, edge)
+            for a, b in pairwise(column)
+        ):
+            result.append((column, edge))
+    return result
 
 
 def _joined(lines: list[Line]) -> str:
@@ -182,14 +241,16 @@ def block(lines: list[Line]) -> Line:
     }
     if lead:
         result["lead"] = lead
-    # The longest line has the most samples behind its colour.
-    if background := max(lines, key=lambda line: len(line["text"])).get("background"):
-        result["background"] = background
+    # The longest line has the most samples behind its colours.
+    longest = max(lines, key=lambda line: len(line["text"]))
+    result |= {key: longest[key] for key in ("background", "ink") if key in longest}
     return result
 
 
 def readable(text: str) -> bool:
-    return bool(WORD.search(text)) and not _is_meter(text)
+    """Tell whether a text says something. Clocks, prices and codes are mostly digits."""
+    letters = sum(map(str.isalpha, text))
+    return letters > 0 and letters >= sum(map(str.isdigit, text)) and not _is_meter(text)
 
 
 def paragraphs(lines: list[Line]) -> list[Line]:
@@ -199,16 +260,24 @@ def paragraphs(lines: list[Line]) -> list[Line]:
     Numbers alone and performance readings are left out.
     """
     ordered = sorted(lines, key=lambda line: (line["box"][1], line["box"][0]))
+    ordered = [line for line in ordered if not _is_meter(line["text"])]
+    # Only lines of the same column share an edge. A title in between keeps the plain rules.
+    edges = {id(line): edge for column, edge in _columns(ordered) for line in column}
     groups: list[list[Line]] = []
     for line in ordered:
-        if _is_meter(line["text"]):
-            continue
+        edge = edges.get(id(line))
         # The most recent group is the closest one above.
         for group in reversed(groups):
             size = sum(len(row["text"]) + 1 for row in group) + len(line["text"])
-            if size <= MAX_BLOCK and joins(group, line):
+            last = group[-1]
+            shared = edge if edge is not None and edges.get(id(last)) == edge else None
+            # Only an open sentence leaves its column. A title next to it is another text.
+            crossing = edges.get(id(last)) != edge
+            if crossing and not _is_open(last["text"], line["text"]):
+                continue
+            if size <= MAX_BLOCK and joins(group, line, prose=shared is not None, edge=shared):
                 group.append(line)
                 break
         else:
             groups.append([line])
-    return [unit for unit in map(block, groups) if WORD.search(unit["text"])]
+    return [unit for unit in map(block, groups) if readable(unit["text"])]

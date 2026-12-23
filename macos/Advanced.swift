@@ -73,16 +73,17 @@ extension MacState {
   /// The single reading choice: "manual", a preset, or "custom" for edited times.
   /// Manual keeps every time, so automatic reading can resume with them.
   var reading: String {
-    get { manual ? "manual" : activePreset ?? "custom" }
+    get { manual ? "manual" : onInput ? "input" : activePreset ?? "custom" }
     set {
       guard newValue != reading else { return }
       if manual != (newValue == "manual") { manual.toggle() }
-      if !["manual", "custom"].contains(newValue) { preset(newValue) }
+      if onInput != (newValue == "input") { onInput.toggle() }
+      if !["manual", "input", "custom"].contains(newValue) { preset(newValue) }
     }
   }
 
   var timingRows: [(key: String, title: String, showInterval: Bool)] {
-    var rows = [("ocr", "OCR", !manual), ("translation", "Translation", true)]
+    var rows = [("ocr", "OCR", !manual && !onInput), ("translation", "Translation", true)]
     if !["off", "joint"].contains(effectiveAnalysis.provider),
       extras.story.contains(where: { $0 != "autoAdd" })
     {
@@ -134,7 +135,7 @@ extension MacState {
   }
 
   private var timing: some View {
-    Section(state.manual ? "Request limits" : "Frequency and timeouts") {
+    Section(state.manual || state.onInput ? "Request limits" : "Frequency and timeouts") {
       Toggle("Accurate OCR for small text", isOn: $state.accurateOCR)
         .disabled(state.active)
       Text("The first scan may take longer. If it stalls, turn this off and reopen Ludoglot.")
@@ -152,7 +153,7 @@ extension MacState {
               if row.showInterval {
                 field(row.key, row.title, 0)
               } else {
-                Text("On shortcut").foregroundStyle(.secondary)
+                Text(state.manual ? "On shortcut" : "On input").foregroundStyle(.secondary)
               }
               field(row.key, row.title, 1)
             }
@@ -220,7 +221,7 @@ extension MacState {
       Text("Deep analysis")
     } footer: {
       Text(
-        "Looks at a new screen once and learns which lines belong together. Translation then uses the model above."
+        "Looks at a new screen once and learns its zones, how to group them and their colors. From then on this Mac recognizes the screen on its own."
       )
       .foregroundStyle(.secondary)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -238,18 +239,8 @@ private struct BaseStyleFields: View {
 
   private func picker(_ label: String, _ value: Binding<String?>, fallback: String) -> some View {
     let color = Binding<Color>(
-      get: {
-        let n = UInt32((value.wrappedValue ?? fallback).dropFirst(), radix: 16) ?? 0
-        return Color(.sRGB, red: Double(n >> 16) / 255, green: Double((n >> 8) & 255) / 255,
-          blue: Double(n & 255) / 255)
-      },
-      set: {
-        guard let rgb = NSColor($0).usingColorSpace(.sRGB) else { return }
-        let bytes = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
-          Int((max(0, min(1, $0)) * 255).rounded())
-        }
-        value.wrappedValue = String(format: "#%02x%02x%02x", bytes[0], bytes[1], bytes[2])
-      })
+      get: { Color(hex: value.wrappedValue ?? fallback) },
+      set: { if let hex = $0.hex { value.wrappedValue = hex } })
     return HStack {
       ColorPicker(label, selection: color, supportsOpacity: false)
       Text(value.wrappedValue ?? "Automatic").font(.callout.monospaced())

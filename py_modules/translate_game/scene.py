@@ -9,23 +9,33 @@ from typing import Any
 
 from .assets import Assets, Paths
 from .cli import Cli
+from .colors import is_color, legible
 from .glossary import Entries, fixed
 from .grouping import MAX_BLOCK, Line, paragraphs
 from .layout import Layouts
 from .live import MAX_BLOCKS, Blocks, Live, Reading
-from .preferences import COLOR
+from .panels import Panel, gather, inks
 from .roles import Roles
 from .runtime import HY_SLOTS
 
 KEY_ACTION = re.compile(r"\b(?:PRESS|TAP|HOLD|HIT|USE|PUSH)\b")
 QUOTED_KEY = re.compile(r"""['‘’"“]([A-Z])["”](?=\s|$|[.,!?])""")
+# Vision reads a closing quote as letters that no English text has, such as "Ạạ".
+NOISE = re.compile(r"[iIl]?[\u1ea0-\u1ef9]+[iIl]?")
 SAME_TEXT = 0.85  # OCR can read the same paragraph in slightly different ways.
+MISREAD = 0.93  # Of the characters. Stricter, because it compares one place with itself.
+MIN_MISREAD = 12
+MAX_MISSED = 3  # Readings in a row.
+SAME_PAGE = 0.6  # Share of the lines that must be where they were.
+MAX_READ = 1000
 REMOTE_WORKERS = 4
 CLI_WORKERS = 2  # Each one is a whole program to start.
 # The local model answers a few texts at once faster than one numbered list, and shows them
 # one by one. Lists only pay off with the many short labels of a menu.
 LABEL = 80
 LABELS = 9
+WIDER = 0.6  # How much wider than its original a label can be, or how many letters.
+WIDER_LETTERS = 8
 
 
 def _is_box(value: object) -> bool:
@@ -35,6 +45,33 @@ def _is_box(value: object) -> bool:
         and all(type(n) in (float, int) and 0 <= n <= 1 for n in value)
         and value[2] * value[3] > 0
     )
+
+
+def _clean(text: str) -> str:
+    text = " ".join(text.split())
+    if NOISE.search(text):
+        quote = '."' if text.count('"') % 2 else ""
+        text = NOISE.sub("", NOISE.sub(quote, text, count=1) if text[-1] != '"' else text).strip()
+    return text
+
+
+def _key(text: str) -> str:
+    """What must be equal for two readings of a text to share a translation."""
+    return "".join(character for character in text if character.isalnum() or character in "?!%+-")
+
+
+def _misread(old: str, new: str) -> bool:
+    """Tell whether two texts of the same place differ only by the noise of the OCR.
+
+    A number, an ending or a length that changes is new text, for example a sentence being written.
+    """
+    a, b = _key(old), _key(new)
+    if min(len(a), len(b)) < MIN_MISREAD or abs(len(a) - len(b)) > 2 or a[-3:] != b[-3:]:
+        return False
+    if [c for c in a if c.isdigit()] != [c for c in b if c.isdigit()]:
+        return False
+    match = SequenceMatcher(None, a, b, autojunk=False)
+    return match.quick_ratio() >= MISREAD and match.ratio() >= MISREAD
 
 
 def _lines(values: list[dict[str, Any]], area: list[float]) -> list[Line]:
@@ -50,17 +87,41 @@ def _lines(values: list[dict[str, Any]], area: list[float]) -> list[Line]:
             raise ValueError("Invalid line")  # noqa: TRY004
         if len(box) != 4 or not all(type(n) in (float, int) and -1 <= n <= 2 for n in box):
             raise ValueError("Invalid position")
-        text = " ".join(text.split())
+        text = _clean(text)
         left, top = max(0, box[0]), max(0, box[1])
         width, height = min(1, box[0] + box[2]) - left, min(1, box[1] + box[3]) - top
         # Nothing on a screen has such a long line. One misread must not end the session.
         if 0 < len(text) <= MAX_BLOCK and width > 0 and height > 0:
             placed = [area[0] + left * across, area[1] + top * down, width * across, height * down]
             lines.append({"text": text, "box": placed})
-            background = value.get("background")
-            if isinstance(background, str) and COLOR.fullmatch(background):
-                lines[-1]["background"] = background
+            colors = {key: value.get(key) for key in ("background", "ink")}
+            lines[-1] |= {key: color for key, color in colors.items() if is_color(color)}
     return lines
+
+
+def _covers(line: Line, other: Line) -> bool:
+    """Tell whether a line takes at least half of the place of another one."""
+    x, y, width, height = other["box"]
+    left, top, across, down = line["box"]
+    shared = max(0.0, min(x + width, left + across) - max(x, left))
+    shared *= max(0.0, min(y + height, top + down) - max(y, top))
+    return bool(shared >= width * height / 2)
+
+
+def _missed(old: list[Line], new: list[Line]) -> list[Line]:
+    """Lines that the OCR lost for a moment on a page that is otherwise the same.
+
+    Vision skips a short line over a moving background every few readings.
+    """
+    lost, same = [], 0
+    for line in old:
+        found = next((other for other in new if _covers(other, line)), None)
+        if found is None:
+            if line.get("missed", 0) < MAX_MISSED:
+                lost.append({**line, "missed": line.get("missed", 0) + 1})
+        elif found["text"] == line["text"] or _misread(line["text"], found["text"]):
+            same += 1
+    return lost if same >= SAME_PAGE * len(old) else []
 
 
 def _room(unit: Line, lines: list[Line], bottom: float) -> float:
@@ -71,6 +132,23 @@ def _room(unit: Line, lines: list[Line], bottom: float) -> float:
         if y + height <= top + down / 2 and left < x + width and x < left + across:
             bottom = min(bottom, top)
     return float(max(height, bottom - y))
+
+
+def _sides(unit: Line, lines: list[Line], area: list[float]) -> list[float]:
+    """The left and right edges that the translation of a label can reach beside its original."""
+    x, y, width, height = unit["box"]
+    # A longer word needs a few letters more, not the whole row.
+    growth = width * max(WIDER, WIDER_LETTERS / len(unit["text"]))
+    left, right = max(area[0], x - growth), min(area[0] + area[2], x + width + growth)
+    for line in lines:
+        start, top, across, down = line["box"]
+        if min(y + height, top + down) - max(y, top) <= height / 5:
+            continue
+        if start >= x + width / 2:
+            right = min(right, start - height / 4)
+        elif start + across <= x + width / 2:
+            left = max(left, start + across + height / 4)
+    return [min(left, x), max(right, x + width)]
 
 
 class Scene:
@@ -123,6 +201,10 @@ class Scene:
         self.raw = self.kept = 0
         self.lines: list[Line] = []  # Text of the page on screen, until it is hidden.
         self.texts: list[str] = []
+        self._shown: list[tuple[str, list[float]]] = []  # The same texts with their places.
+        self.panels: list[Panel] = []
+        self._read: dict[str, str] = {}  # The first reading of each text, for this session.
+        self.snapshot = False
         self.paused_reading: Reading | None = None
         self.seen = 0
         self.last_saved = 0
@@ -159,8 +241,15 @@ class Scene:
             self.blocks.memory.glossary(self.roles.rules)
 
     def _units(self, lines: list[Line]) -> list[Line]:
-        joined = self.layouts.units(lines) or paragraphs(lines)
-        units = joined[:MAX_BLOCKS]
+        known = self.layouts.units(lines)
+        units = (paragraphs(lines) if known is None else known)[:MAX_BLOCKS]
+        if len(self._read) > MAX_READ:
+            self._read.clear()
+        for unit in units:
+            # The same line of a scrolling dialogue comes back with other quotes and dashes.
+            unit["text"] = self._read.setdefault(_key(unit["text"]), unit["text"])
+            if unit["text"] not in self.texts:
+                unit["text"] = self._steady(unit)
         # OCR can alternate the opening quote of the same single-letter key.
         # Do not rewrite ordinary dialogue, numbers or glossary-controlled text.
         if not self.roles.rules and "autoAdd" not in self.roles.story.options:
@@ -169,6 +258,18 @@ class Scene:
                 if text.isupper() and KEY_ACTION.search(text):
                     unit["text"] = QUOTED_KEY.sub(r'"\1"', text)
         return units
+
+    def _steady(self, unit: Line) -> str:
+        """The text already on screen in this place, if the new reading is the same one.
+
+        Otherwise a still page would lose and regain its translations at every reading.
+        """
+        x, y, _, height = unit["box"]
+        for text, box in self._shown:
+            near = abs(box[1] - y) <= height and abs(box[0] - x) <= height
+            if near and _misread(text, unit["text"]):
+                return text
+        return str(unit["text"])
 
     def _located(self, lines: list[dict[str, Any]], area: list[float]) -> list[Line]:
         if not _is_box(area) or area[0] + area[2] > 1 or area[1] + area[3] > 1:
@@ -180,8 +281,13 @@ class Scene:
         """Tell whether the same page is worth reading again: it failed, or must be relearned."""
         return bool(self.blocks.problem) or self.layouts.requested
 
-    def unchanged(self, lines: list[dict[str, Any]], area: list[float]) -> bool:
-        """Tell whether a new reading shows only text that is already translated on screen."""
+    def unchanged(
+        self, lines: list[dict[str, Any]], area: list[float], *, exact: bool = False
+    ) -> bool:
+        """Tell whether a new reading shows only text that is already translated on screen.
+
+        With exact, text that left the screen is a change too.
+        """
 
         def known(text: str) -> bool:
             for old in self.texts:
@@ -192,7 +298,10 @@ class Scene:
 
         if self.unfinished:
             return False
-        return all(known(unit["text"]) for unit in self._units(self._located(lines, area)))
+        units = self._units(self._located(lines, area))
+        if exact and len(units) != len(self.texts):
+            return False
+        return all(known(unit["text"]) for unit in units)
 
     def page(
         self,
@@ -207,21 +316,32 @@ class Scene:
         Boxes of lines and the picture are relative to the area, the area to the window.
         """
         self.sync()
-        self.lines = self._located(lines, area)
+        found = self._located(lines, area)
+        if found and self.area == area:
+            found += _missed(self.lines, found)
+        self.lines = found
         self.area = area
         self.raw = len(lines)
         shown = self._show(snapshot=snapshot)
-        if snapshot and shown and self.layouts.wanted:
+        if shown and self.needs_picture:
             self.learn(picture())
         return shown
 
     def _show(self, *, snapshot: bool) -> bool:
+        self.snapshot = snapshot
         units = self._units(self.lines)
+        zones = self.layouts.current["zones"] if self.layouts.current else []
         bottom = self.area[1] + self.area[3]
+        self.panels = gather(units, zones)
+        inks(units, zones)
+        for item in (*units, *self.panels):
+            item["room"] = _room(item, self.lines, bottom)
         for unit in units:
-            unit["room"] = _room(unit, self.lines, bottom)
+            if unit["rows"] == 1 and "panel" not in unit:
+                unit["sides"] = _sides(unit, self.lines, self.area)
         self.kept = len(units)
         self.texts = [unit["text"] for unit in units]
+        self._shown = [(unit["text"], unit["box"]) for unit in units]
         if snapshot:
             self.roles.follow(self.texts)
         self.blocks.feed(units, snapshot=snapshot)
@@ -229,8 +349,12 @@ class Scene:
 
     @property
     def needs_picture(self) -> bool:
-        """Tell whether the page on screen waits for a picture to learn its layout."""
-        return bool(self.lines) and self.layouts.wanted
+        """Tell whether the page on screen waits for a picture to learn its layout.
+
+        A continuous reading follows a game in motion, so it learns only when it is asked to.
+        """
+        asked = self.snapshot or self.layouts.requested
+        return bool(self.lines) and self.layouts.wanted and asked
 
     def learn(self, image: bytes) -> None:
         """Learn the layout of the page on screen while its text is already being translated."""
@@ -239,9 +363,9 @@ class Scene:
         lines = self.lines
 
         def regroup() -> None:
-            # The reader may have hidden the page or moved on. Then the next reading uses it.
-            if lines is self.lines:
-                self._show(snapshot=True)
+            # The player may have opened another page meanwhile, which is not the learned one.
+            if self.lines:
+                self._show(snapshot=self.snapshot)
 
         # Even separate local models compete for the same GPU.
         local = not self.roles.layout.remote and not self.roles.translation.remote
@@ -263,15 +387,23 @@ class Scene:
         if lead:
             name = lead.rstrip(" –—-")
             lead = lead.replace(name, fixed(name, self.roles.rules) or name)
-        style: dict[str, Any] = {"align": block["align"]} if "align" in block else {}
-        if "background" in block:
-            style["background"] = block["background"]
-        style |= self.roles.base_style
-        if "color" in self.roles.base_style:
-            style["customInk"] = True
-        placed = {"text": lead + block["text"], "box": block["box"]}
-        placed |= {key: block[key] for key in ("line", "rows", "room") if key in block}
+        # A model can break a line where the screen did. The overlay wraps the text by itself.
+        placed = {"text": lead + " ".join(block["text"].split()), "box": block["box"]}
+        placed |= {
+            key: block[key] for key in ("line", "rows", "room", "panel", "sides") if key in block
+        }
+        look: dict[str, Any] = {
+            key: block[key] for key in ("align", "background", "color") if key in block
+        }
+        style = self._style(look)
         return {**placed, "style": style} if style else placed
+
+    def _style(self, style: dict[str, Any]) -> dict[str, Any]:
+        """The choices of the user win over the colours of the game."""
+        chosen = self.roles.base_style
+        if "background" in chosen and "color" in style and "color" not in chosen:
+            style["color"] = legible(style["color"], chosen["background"])
+        return style | chosen | ({"customInk": True} if "color" in chosen else {})
 
     def info(self) -> dict[str, Any]:
         self.sync()
@@ -282,11 +414,25 @@ class Scene:
             }
         if self.area:
             out["blocks"] = [self._placed(block) for block in self.blocks.items]
+            out["panels"] = [
+                {
+                    "box": panel["box"],
+                    "room": panel["room"],
+                    "count": panel["count"],
+                    "style": self._style({k: v for k, v in panel.items() if k == "background"}),
+                }
+                for panel in self.panels
+            ]
             out["diag"] = self.blocks.outcome(self.raw, self.kept)
         elif self.paused_reading:
             out["diag"] = self.paused_reading.copy()
-        if self.roles.deep:
-            out["layout"] = {"state": self.layouts.state, "count": self.layouts.count}
+        if self.roles.deep or self.layouts.count:
+            out["layout"] = {
+                "state": self.layouts.state,
+                "count": self.layouts.count,
+                "screen": self.layouts.name,
+                "skip": bool(self.layouts.current and self.layouts.current["skip"]),
+            }
             out["picture"] = self.needs_picture
         return out
 
@@ -299,6 +445,13 @@ class Scene:
         self.area = []
         self.lines = []
         self.texts = []
+        self._shown = []
+        self.panels = []
+
+    def suspend(self) -> None:
+        """Stop everything that reads or shows the screen, also the learning of a layout."""
+        self.pause()
+        self.layouts.cancel()
 
     async def close(self) -> None:
         self.pause()

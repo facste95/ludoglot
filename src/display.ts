@@ -43,15 +43,54 @@ export function labelBounds([x, y, w, h]: number[]) {
 
 const MIN_FONT = 11;
 type Room = { height: number; line?: number; rows?: number; room?: number; size?: unknown };
+function fontSize(screen: number, label: Room) {
+  // A chosen size refers to the 800 pixels of the Deck screen.
+  return typeof label.size === "number"
+    ? (label.size * screen) / 800
+    : Math.min(36, Math.max(12, (label.line ?? label.height) * screen * 0.9));
+}
+/** A longer word takes the free space beside its label before it gets much smaller. In pixels. */
+export function widened(
+  left: number,
+  width: number,
+  needed: number,
+  [from, until]: number[],
+  align: unknown,
+) {
+  const missing = needed - width;
+  if (missing <= 0) return { left, width };
+  const before = Math.max(0, left - from);
+  const after = align === "right" ? 0 : Math.max(0, until - left - width);
+  const centre = align !== "left" && align !== "right";
+  let shift = align === "left" ? 0 : Math.min(centre ? missing / 2 : missing, before);
+  const extra = Math.min(missing - shift, after);
+  if (centre) shift = Math.min(missing - extra, before);
+  return { left: left - shift, width: width + shift + extra };
+}
+export function widenLabel(
+  node: HTMLElement,
+  view: Window,
+  label: Room & { box: number[]; sides: number[]; align: unknown },
+) {
+  const [x, , w] = label.box;
+  const across = view.innerWidth;
+  node.style.left = `${x * across}px`;
+  node.style.width = `${w * across}px`;
+  node.style.fontSize = `${fontSize(view.innerHeight, label)}px`;
+  node.style.whiteSpace = "nowrap";
+  // A label looks better a little smaller than far outside its place.
+  const needed = node.scrollWidth * 0.85;
+  node.style.whiteSpace = "normal";
+  const sides = label.sides.map((side) => side * across);
+  const place = widened(x * across, w * across, needed, sides, label.align);
+  node.style.left = `${place.left}px`;
+  node.style.width = `${place.width}px`;
+}
 /** Use the size of the original text, then the free space below it, and only then smaller text. */
 export function fitLabel(node: HTMLElement, screen: number, label: Room) {
   const height = label.height * screen;
   const room = Math.max(height, (label.room ?? 0) * screen);
-  // A chosen size refers to the 800 pixels of the Deck screen.
-  const wanted =
-    typeof label.size === "number"
-      ? (label.size * screen) / 800
-      : Math.min(36, Math.max(12, (label.line ?? label.height) * screen * 0.9));
+  const wanted = fontSize(screen, label);
   // A menu entry looks better slightly smaller than on two lines.
   const growing = (label.rows ?? 1) > 1 ? wanted : wanted * 0.75;
   for (let size = wanted; ; size = Math.max(MIN_FONT, size - 1)) {
@@ -79,11 +118,16 @@ export function afterClear(
   };
 }
 
-const brightness = (value: string) =>
-  [0.299, 0.587, 0.114].reduce(
-    (n, c, i) => n + c * Number.parseInt(value.slice(1 + i * 2, 3 + i * 2), 16),
-    0,
-  );
+// The contrast of two colours, from 1 to 21, as in the accessibility rules of the web.
+const luminance = (value: string) =>
+  [0.2126, 0.7152, 0.0722].reduce((n, c, i) => {
+    const v = Number.parseInt(value.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+    return n + c * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }, 0);
+function contrast(a: string, b: string) {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
 const ink = (v: unknown, fallback: string) =>
   typeof v === "string" && /^#[a-f0-9]{6}$/iu.test(v) ? v : fallback;
 export function labelLook(style?: Record<string, unknown>, center = true): CSSProperties {
@@ -92,14 +136,18 @@ export function labelLook(style?: Record<string, unknown>, center = true): CSSPr
   const opacity = style?.opacity;
   const alpha =
     typeof opacity === "number" && opacity >= 0 && opacity < 100
-      ? Math.round((opacity * 255) / 100).toString(16).padStart(2, "0")
+      ? Math.round((opacity * 255) / 100)
+          .toString(16)
+          .padStart(2, "0")
       : "";
   return {
     background: bg + alpha,
     color:
-      style?.customInk === true || Math.abs(brightness(fg) - brightness(bg)) > 105
+      style?.customInk === true || contrast(fg, bg) >= 2.9
         ? fg
-        : brightness(bg) > 130 ? "#000" : "#fff",
+        : contrast("#000000", bg) > contrast("#ffffff", bg)
+          ? "#000"
+          : "#fff",
     fontFamily:
       style?.font === "mono" ? "monospace" : style?.font === "serif" ? "serif" : "sans-serif",
     textAlign:
@@ -113,14 +161,85 @@ export function labelLook(style?: Record<string, unknown>, center = true): CSSPr
 
 // @decky/ui ControllerInputGamepadButton values (not the raw hardware bit mask).
 const GUIDE = 34;
-export type Shortcut = "upper" | "lower" | "panel";
+export type Shortcut = "upper" | "lower" | "panel" | number[] | { device: "evdev"; keys: number[] };
+export const buttons: Record<number, string> = {
+  0: "A",
+  1: "B",
+  2: "X",
+  3: "Y",
+  4: "D-pad up",
+  5: "D-pad right",
+  6: "D-pad down",
+  7: "D-pad left",
+  8: "Menu",
+  9: "View",
+  25: "L3",
+  28: "L2",
+  29: "R2",
+  30: "L1",
+  31: "R1",
+  32: "L5",
+  33: "R5",
+  35: "Select",
+  36: "Start",
+  37: "Left pad click",
+  39: "Right pad click",
+  41: "R3",
+  44: "L4",
+  45: "R4",
+};
+export function steamKeys(value: Shortcut) {
+  return Array.isArray(value) ? value : (SHORTCUTS.find((v) => v.data === value)?.buttons ?? []);
+}
+// A Linux pad and Steam may describe the same physical shortcut with different numbers.
+export const padCodes: Record<number, number> = {
+  0: 304,
+  1: 305,
+  2: 307,
+  3: 308,
+  4: 544,
+  5: 547,
+  6: 545,
+  7: 546,
+  8: 315,
+  9: 314,
+  25: 317,
+  28: 312,
+  29: 313,
+  30: 310,
+  31: 311,
+  32: 550,
+  33: 551,
+  35: 314,
+  36: 315,
+  37: 289,
+  39: 290,
+  41: 318,
+  44: 548,
+  45: 549,
+};
+function codes(value: Shortcut) {
+  return typeof value === "object" && !Array.isArray(value)
+    ? value.keys
+    : steamKeys(value).map((k) => padCodes[k]);
+}
+export function sameShortcut(a: Shortcut, b: Shortcut) {
+  const left = codes(a),
+    right = codes(b);
+  return left.length > 0 && left.length === right.length && left.every((k) => right.includes(k));
+}
+export function pauseBinding(config: { shortcut?: Shortcut; pauseShortcut?: Shortcut }): Shortcut {
+  return (
+    config.pauseShortcut ?? (sameShortcut(config.shortcut ?? "upper", "lower") ? "upper" : "lower")
+  );
+}
 export const SHORTCUTS: { data: Shortcut; label: string; buttons: number[] }[] = [
   { data: "upper", label: "L4 + R4", buttons: [44, 45] },
   { data: "lower", label: "L5 + R5", buttons: [32, 33] },
-  { data: "panel", label: "Panel only", buttons: [] },
+  { data: "panel", label: "None", buttons: [] },
 ];
 export function chord(name: Shortcut) {
-  const keys = SHORTCUTS.find((v) => v.data === name)?.buttons ?? [];
+  const keys = steamKeys(name);
   const held = new Map<number, Set<number>>();
   return (index: number, button: number, down: boolean) => {
     if (!keys.length || (!keys.includes(button) && button !== GUIDE)) return false;
@@ -134,4 +253,72 @@ export function chord(name: Shortcut) {
     held.set(index, buttons);
     return !buttons.has(GUIDE) && keys.every((k) => buttons.has(k));
   };
+}
+
+type Column = { box: number[]; room: number; style?: Record<string, unknown> };
+type Paragraph = { box: number[]; line?: number; room?: number; style?: Record<string, unknown> };
+
+/** Coordinates are pixels relative to the panel. Measure all paragraphs in one browser layout. */
+export function placePanel(
+  panel: Column,
+  blocks: Paragraph[],
+  screen: number,
+  complete: boolean,
+  measure: (sizes: number[]) => number[],
+) {
+  const height = panel.box[3] * screen;
+  const limit = Math.max(height, panel.room * screen);
+  const tops = blocks.map((b) => Math.round((b.box[1] - panel.box[1]) * screen));
+  const rooms = blocks.map((b, i) =>
+    Math.min((tops[i + 1] ?? limit) - tops[i], (b.room ?? b.box[3]) * screen),
+  );
+  const wanted = blocks.map((b) =>
+    fontSize(screen, {
+      height: b.box[3],
+      line: b.line,
+      size: b.style?.size ?? panel.style?.size,
+    }),
+  );
+  const total = (list: number[]) => list.reduce((sum, n) => sum + n, 0);
+  const largest = Math.max(...wanted, MIN_FONT);
+  const minimum = Math.min(1, MIN_FONT / Math.min(...wanted));
+  for (let step = 0; ; step++) {
+    const scale = Math.max(minimum, 1 - step / largest);
+    const sizes = wanted.map((size) => Math.max(MIN_FONT, size * scale));
+    const measured = measure(sizes);
+    const fits = complete ? total(measured) <= limit : measured.every((h, i) => h <= rooms[i]);
+    if (!fits && scale > minimum) continue;
+    // At minimum size give short choices their full height before paging longer paragraphs.
+    let heights = measured;
+    if (!complete) heights = measured.map((h, i) => Math.min(h, Math.max(0, rooms[i])));
+    else if (!fits) {
+      let left = limit;
+      heights = [...measured];
+      const order = heights.map((_, i) => i).sort((a, b) => heights[a] - heights[b]);
+      order.forEach((i, n) => {
+        heights[i] = Math.min(heights[i], left / (order.length - n));
+        left -= heights[i];
+      });
+    }
+    let bottom = 0;
+    const items = heights.map((h, i) => {
+      const top = Math.max(bottom, tops[i]);
+      bottom = top + h;
+      return { top, height: h, size: sizes[i] };
+    });
+    let edge = limit;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      edge = item.top = Math.min(item.top, edge - item.height);
+    }
+    const grown = Math.min(limit, Math.max(height, bottom));
+    const background =
+      complete && items.length
+        ? [[0, grown]]
+        : items.map(({ top, height }, i) => [
+            top,
+            top + Math.max(height, blocks[i].box[3] * screen),
+          ]);
+    return { items, height: grown, background };
+  }
 }

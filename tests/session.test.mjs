@@ -143,3 +143,40 @@ test("a start that fails after a menu closed and reopened still stops the sessio
   assert.deepEqual(controller.snapshot(), { active: false, text: "", message: "Could not start" });
   assert.equal(stop.mock.callCount(), 1);
 });
+
+test("suspending hides immediately and stale heartbeats cannot undo it", async () => {
+  const switches = [];
+  const { controller, answer, pendingTick } = await withPendingHeartbeat({
+    suspend: async (on) => {
+      switches.push(on);
+      return true;
+    },
+  });
+  const hiding = controller.suspend(true);
+  assert.equal(controller.snapshot().text, "");
+  answer(SUBTITLE);
+  await Promise.all([hiding, pendingTick]);
+  assert.equal(controller.snapshot().suspended, true);
+  assert.equal(controller.snapshot().text, "");
+  await controller.suspend(false);
+  assert.deepEqual(switches, [true, false]);
+});
+
+test("on input clears a visible page immediately and only sends a press once", async () => {
+  const sent = [];
+  const ctl = new Controller(
+    backend({
+      heartbeat: async (_id, _menu, _snap, press) => {
+        sent.push(press);
+        return press ? LISTENING : { ...LISTENING, blocks: [{ text: "Shown" }] };
+      },
+    }),
+  );
+  await ctl.start(GAME, true, { ...CONFIG, onInput: true });
+  await ctl.tick(GAME, false);
+  ctl.press();
+  assert.deepEqual(ctl.snapshot().blocks, []);
+  await ctl.tick(GAME, false);
+  await ctl.tick(GAME, false);
+  assert.deepEqual(sent, [false, true, false]);
+});

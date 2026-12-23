@@ -11,8 +11,9 @@ from pathlib import Path
 from translate_game.assets import Assets
 from translate_game.catalog import TARGETS
 from translate_game.cli import Cli, CliError
+from translate_game.devices import Devices
 from translate_game.glossary import Glossary
-from translate_game.layout import read_layouts
+from translate_game.layout import checked_screens, read_screens, save_screens
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
 from translate_game.scene import Scene
@@ -24,6 +25,8 @@ from translate_game.supervisor import DEFAULTS, Running, Status, settings
 class Plugin:
     def __init__(self) -> None:
         self.running: Running | None = None
+        self.recorder = Devices()
+        self.expiry: asyncio.TimerHandle | None = None
         self.ready = False
 
     async def _main(self) -> None:
@@ -107,10 +110,58 @@ class Plugin:
             if options:
                 config["options"] = options
             entries = self.glossary.profile(identity, language) if identity else {"rules": {}}
-            layouts = len(read_layouts(folder / "layout.json" if folder else None))
+            layouts = len(read_screens(folder / "layout.json" if folder else None))
             return {"settings": config, **entries, "layouts": layouts}
         except (OSError, ValueError, TypeError, KeyError):
             return {}
+
+    async def screens(self, app: int) -> list[Status]:
+        if not self.ready or self._occupied() or not valid_game(app):
+            return []
+        return read_screens(self.root / "profiles" / str(app) / "layout.json")
+
+    async def save_screens(self, app: int, screens: list[Status]) -> bool:
+        if not self.ready or self._occupied() or not valid_game(app):
+            return False
+        try:
+            save_screens(
+                self.root / "profiles" / str(app) / "layout.json", checked_screens(screens)
+            )
+            return True
+        except (ValueError, TypeError, OSError):
+            return False
+
+    async def input_devices(self) -> list[str]:
+        if not self.ready or self._occupied():
+            return []
+        devices = Devices()
+        try:
+            devices.scan()
+            return devices.names
+        finally:
+            devices.close()
+
+    def _end_recording(self) -> None:
+        self.recorder.close()
+        if self.expiry:
+            self.expiry.cancel()
+            self.expiry = None
+
+    async def record_shortcut(self, action: str) -> list[int] | None:
+        """Only return a completed chord, and only during an explicit recording."""
+        if action == "begin" and self.ready and not self._occupied():
+            self._end_recording()
+            self.recorder.scan()
+            self.expiry = asyncio.get_running_loop().call_later(10, self._end_recording)
+            return None
+        if action == "poll" and self.expiry:
+            result = self.recorder.record()
+            if result is None:
+                return None
+            self._end_recording()
+            return result
+        self._end_recording()
+        return []
 
     async def save_rules(
         self, app: int, target: str, rules: dict[str, str], automatic: list[str] | None = None
@@ -126,9 +177,9 @@ class Plugin:
     def _status(self, text: str = "") -> Status:
         run = self.running
         if not run:
-            return {"active": False, "message": "", "text": ""}
+            return {"active": False, "suspended": False, "message": "", "text": ""}
         active = run.session.active
-        message = run.message
+        message = "Translation hidden" if active and run.suspended else run.message
         if active and run.roles.warning:
             message = f"{run.roles.warning} · {message}"
         if active and run.warning:
@@ -137,11 +188,12 @@ class Plugin:
             info = run.scene.info() if active else {}
         except CliError as error:
             run.finish(str(error))
-            return {"active": False, "message": run.message, "text": ""}
-        if run.full and not run.replace_until and not (run.manual and run.scanned):
+            return {"active": False, "suspended": False, "message": run.message, "text": ""}
+        if run.full and not run.replace_until and not (run.snapshot and run.scanned):
             info.pop("blocks", None)
         return {
             "active": active,
+            "suspended": active and run.suspended,
             "message": run.scene.message(message),
             "text": text if active else "",
             **info,
@@ -153,6 +205,7 @@ class Plugin:
             if self.running and self.running.closing:
                 return {
                     "active": False,
+                    "suspended": False,
                     "message": "Stopping. Try again in a moment.",
                     "text": "",
                 }
@@ -160,6 +213,7 @@ class Plugin:
         try:
             if not self.ready or self.assets.catalog()["busy"]:
                 raise ValueError
+            self._end_recording()
             values = settings(config)
             session = Session()
             session.start(app, offline, values["delay"], time.monotonic())
@@ -187,36 +241,53 @@ class Plugin:
                 roles,
                 folder / "layout.json" if folder else None,
                 partial(self.glossary.learn, identity, values["target"]) if identity else None,
-                together=not values.get("manual", False),
+                together=not (values.get("manual") or values.get("onInput")),
             )
             self.running = Running(self.assets, session, values, roles, scene)
             return self._status()
         except CliError as error:
-            return {"active": False, "message": str(error), "text": ""}
+            return {"active": False, "suspended": False, "message": str(error), "text": ""}
         except (OSError, ValueError, KeyError, TypeError) as error:
             message = "Check the offline game, installation and settings"
             if isinstance(error, OSError) and error.errno == errno.ENOSPC:
                 message = "Not enough disk space"
-            return {"active": False, "message": message, "text": ""}
+            return {"active": False, "suspended": False, "message": message, "text": ""}
+
+    async def suspend(self, on: bool) -> bool:
+        run = self.running
+        if type(on) is not bool or not run or not run.session.active:
+            return False
+        try:
+            await run.suspend(on)
+            return True
+        except (RuntimeError, OSError):
+            run.finish("Capture interrupted")
+            return False
 
     async def learn_layout(self) -> bool:
         """Learn the next screen again, even if a saved layout already fits it."""
         run = self.running
-        if run and run.session.active and run.roles.deep:
+        if run and run.session.active and run.roles.deep and not run.suspended:
             run.scene.layouts.request()
             return True
         return False
 
     async def heartbeat(
-        self, app: int | None, hidden: bool, clear: bool = False, snapshot: bool = False
+        self,
+        app: int | None,
+        hidden: bool,
+        clear: bool = False,
+        snapshot: bool = False,
+        pressed: bool = False,
     ) -> Status:
         run = self.running
         if run and run.session.active:
-            text = await run.beat(app, hidden, clear, snapshot)
+            text = await run.beat(app, hidden, clear, snapshot, pressed)
             return self._status(text if self.running is run else "")
         return self._status()
 
     async def stop(self) -> None:
+        self._end_recording()
         if self.running:
             await asyncio.shield(self.running.finish("Translation stopped"))
 

@@ -1,14 +1,13 @@
 """Persist functional choices only. Never copy a connection or a consent from disk."""
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
+from .colors import is_color
 from .providers import MODEL_PATH
 from .storage import save_private
 
-COLOR = re.compile(r"#[0-9a-f]{6}", re.ASCII)
 FONTS = ("sans", "serif", "mono")
 MIN_SIZE, MAX_SIZE = 8, 80  # Pixels on a screen 800 pixels high.
 MODES = ("classic", "adaptive", "replace")
@@ -68,7 +67,7 @@ def base_style(value: object) -> dict[str, Any]:
     if isinstance(value, dict):
         for key in ("background", "color"):
             color = value.get(key)
-            if isinstance(color, str) and COLOR.fullmatch(color.lower()):
+            if isinstance(color, str) and is_color(color.lower()):
                 result[key] = color.lower()
         if value.get("font") in FONTS:
             result["font"] = value["font"]
@@ -89,7 +88,7 @@ def reading(value: object) -> dict[str, Any]:
     """How the Mac app reads this game. The Deck keeps the same choices in its settings."""
     result: dict[str, Any] = {}
     if isinstance(value, dict):
-        for key in ("manual", "accurate"):
+        for key in ("manual", "accurate", "input"):
             if type(value.get(key)) is bool:
                 result[key] = value[key]
         if value.get("key") in SHORTCUTS:

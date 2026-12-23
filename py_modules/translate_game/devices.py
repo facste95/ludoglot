@@ -1,0 +1,191 @@
+"""Passive Linux input for offline sessions and an explicit, time-limited shortcut recording."""
+
+import os
+import struct
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from fcntl import ioctl
+from pathlib import Path
+from typing import Any
+
+EVENT = struct.Struct("@llHHi")  # Linux input_event uses two native longs for timeval.
+EV_KEY = 1
+EVIOCGNAME = 0x81004506  # _IOC(_IOC_READ, 'E', 6, 256)
+# Power, sleep, system menu, Guide, Deck quick access, touch and proximity sensors.
+RESERVED = {116, 142, 143, 172, 316, 0x126, *range(320, 336)}
+# ControllerInputGamepadButton to Linux button codes, for detecting equivalent bindings.
+PAD = {
+    0: 304,
+    1: 305,
+    2: 307,
+    3: 308,
+    4: 544,
+    5: 547,
+    6: 545,
+    7: 546,
+    8: 315,
+    9: 314,
+    25: 317,
+    28: 312,
+    29: 313,
+    30: 310,
+    31: 311,
+    32: 550,
+    33: 551,
+    35: 314,
+    36: 315,
+    37: 289,
+    39: 290,
+    41: 318,
+    44: 548,
+    45: 549,
+}
+LEGACY = {"upper": [44, 45], "lower": [32, 33], "panel": []}
+MAX_KEYS = 4
+
+
+def allowed(code: int) -> bool:
+    return 0 < code <= 0x2FF and code not in RESERVED
+
+
+def shortcut(value: Any) -> tuple[int, ...]:
+    native = isinstance(value, dict)
+    if native:
+        if value.get("device") != "evdev" or value.keys() != {"device", "keys"}:
+            raise ValueError("Invalid shortcut")
+        value = value["keys"]
+    elif isinstance(value, str):
+        value = LEGACY.get(value)
+    if (
+        not isinstance(value, list)
+        or not int(native) <= len(value) <= MAX_KEYS
+        or any(type(k) is not int or not (allowed(k) if native else k in PAD) for k in value)
+        or len(set(value)) != len(value)
+    ):
+        raise ValueError("Invalid shortcut")
+    return tuple(sorted(value if native else (PAD[k] for k in value)))
+
+
+@dataclass
+class Input:
+    presses: int = 0
+    translate: bool = False
+    pause: bool = False
+
+
+@dataclass
+class _Device:
+    fd: int
+    name: str
+    inode: int
+    held: set[int] = field(default_factory=set)
+    tail: bytes = b""
+
+
+class Devices:
+    def __init__(self, root: Path = Path("/dev/input")) -> None:
+        self.root = root
+        self._open: dict[Path, _Device] = {}
+        self._recording: _Device | None = None
+
+    @property
+    def names(self) -> list[str]:
+        return [device.name for device in self._open.values()]
+
+    def _drop(self, path: Path) -> None:
+        device = self._open.pop(path)
+        if self._recording is device:
+            self._recording = None
+        os.close(device.fd)
+
+    def close(self) -> None:
+        for path in list(self._open):
+            self._drop(path)
+
+    def scan(self) -> None:
+        """Hotplug can reuse the same event number for a different device."""
+        found = {}
+        try:
+            for path in self.root.glob("event[0-9]*"):
+                try:
+                    found[path] = path.stat().st_ino
+                except OSError:
+                    continue
+        except OSError:
+            self.close()
+            return
+        for path, device in list(self._open.items()):
+            if found.get(path) != device.inode:
+                self._drop(path)
+        for path, inode in found.items():
+            if path in self._open:
+                continue
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            except OSError:
+                continue  # Permissions belong to the desktop session.
+            try:
+                name = ioctl(fd, EVIOCGNAME, bytes(256)).split(b"\0")[0].decode(errors="replace")
+            except OSError:
+                name = path.name
+            self._open[path] = _Device(fd, name, inode)
+
+    def _events(self) -> Iterator[tuple[_Device, int, int]]:
+        for path, device in list(self._open.items()):
+            # Bound work per heartbeat even for a fast mouse or gyro.
+            for _ in range(8):
+                try:
+                    chunk = os.read(device.fd, EVENT.size * 128)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    self._drop(path)
+                    break
+                data = device.tail + chunk
+                end = len(data) // EVENT.size * EVENT.size
+                device.tail = data[end:]
+                for _, _, kind, code, value in EVENT.iter_unpack(data[:end]):
+                    if kind == EV_KEY and value in (0, 1):
+                        yield device, code, value
+
+    def poll(
+        self, translate: tuple[int, ...], pause: tuple[int, ...], *, count: bool = True
+    ) -> Input:
+        """Between polls retain only the buttons of configured shortcuts."""
+        result = Input()
+        for device, code, down in self._events():
+            if not allowed(code):
+                continue
+            if not down:
+                device.held.discard(code)
+                continue
+            if code in device.held:
+                continue
+            if count:
+                result.presses += 1
+            if code in translate or code in pause:
+                device.held.add(code)
+                if code in translate and device.held.issuperset(translate):
+                    result.translate = True
+                if code in pause and device.held.issuperset(pause):
+                    result.pause = True
+        return result
+
+    def record(self) -> list[int] | None:
+        """Finish on first release. An invalid chord returns no codes."""
+        for device, code, down in self._events():
+            if down and not self._recording:
+                self._recording = device
+            if device is not self._recording:
+                continue
+            if down:
+                device.held.add(code)
+                if not allowed(code) or len(device.held) > MAX_KEYS:
+                    self.close()
+                    return []
+            elif code in device.held:
+                self.close()
+                return sorted(device.held)
+        return None

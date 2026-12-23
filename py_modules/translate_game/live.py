@@ -472,6 +472,8 @@ class Blocks:
             # A transport error should not add another large request.
             self._singles.update(page)
             return
+        if asyncio.current_task() not in self._jobs:
+            return  # The page was hidden while the answer arrived.
         if results == {} and len(page) > 24:
             # A large incomplete answer can be retried in smaller groups.
             self._batch_limit = 24
@@ -507,7 +509,8 @@ class Blocks:
                 return
             self._failed = reason
         else:
-            self._publish(cache, text, result)
+            if asyncio.current_task() in self._jobs:
+                self._publish(cache, text, result)
 
     def _refused(self, reason: str) -> None:
         """The assistant cannot work now, so the other requests would fail too."""

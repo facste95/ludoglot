@@ -4,6 +4,7 @@ import asyncio
 import errno
 import logging
 import os
+import struct
 import tempfile
 import time
 import unittest
@@ -108,6 +109,7 @@ class Deck:
 
 
 class FakeCapture:
+    rgb = b""
     size = (1280, 800)
 
     def __init__(self, deck: Deck, band: str) -> None:
@@ -431,7 +433,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         plugin = await self.plugin()
         self.assertTrue(await plugin.available())
         status = await plugin.start(GAME, True, CONFIG)
-        self.assertEqual(status.keys(), {"active", "message", "text"})
+        self.assertEqual(status.keys(), {"active", "message", "text", "suspended"})
         self.assertTrue(status["active"])
         await self.beat_until_shown(plugin, f"Italian: {FIRST}")
         await self.beat(plugin)
@@ -809,3 +811,182 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             await plugin.stop()
         self.assertTrue(stopped.is_set())
         self.assertEqual(sent, ["translator"])
+
+    async def test_shortcut_validation_and_profile_round_trip(self) -> None:
+        plugin = await self.plugin()
+        for bad in (
+            [34],
+            {"device": "evdev", "keys": [294]},
+            [46],
+            [24],
+            [True],
+            [1, 1],
+            [1, 2, 3, 4, 5],
+            {"device": "evdev", "keys": [316]},
+        ):
+            self.assertFalse((await plugin.start(GAME, True, {**PAGE, "shortcut": bad}))["active"])
+        for bad_pair in (
+            {"shortcut": "upper", "pauseShortcut": [45, 44]},
+            {"manual": True, "onInput": True},
+        ):
+            self.assertFalse((await plugin.start(GAME, True, {**PAGE, **bad_pair}))["active"])
+        config = {
+            **PAGE,
+            "manual": False,
+            "onInput": True,
+            "shortcut": [1, 4],
+            "pauseShortcut": {"device": "evdev", "keys": [29, 36]},
+        }
+        self.assertTrue((await plugin.start(GAME, True, config))["active"])
+        await plugin.stop()
+        self.assertEqual((await plugin.profile(GAME, ""))["settings"], config)
+
+    async def test_on_input_waits_for_quiet_and_does_not_translate_fragments(self) -> None:
+        plugin = await self.plugin()
+        self.deck.screen = "Hel"
+        await plugin.start(GAME, True, {**PAGE, "onInput": True})
+        await self.beat_until_reached(plugin, "load")
+        for _ in range(5):
+            await plugin.heartbeat(GAME, False, True, pressed=True)
+            await asyncio.sleep(BEAT)
+            self.clock.advance(0.2)
+        self.assertEqual(self.deck.reads, 0)
+        self.clock.advance(0.2)
+        await plugin.heartbeat(GAME, False, True)
+        await self.beat_until_read(plugin, 1)
+        self.deck.screen = "Hello there!"
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertEqual((self.deck.reads, self.deck.translated), (2, ["Hello there!"]))
+        self.assertFalse((await plugin.heartbeat(GAME, False, pressed=True)).get("blocks"))
+        self.clock.advance(0.4)
+        await self.beat(plugin, times=3)
+        self.assertEqual(self.deck.reads, 2)
+        await plugin.heartbeat(GAME, False, True)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertEqual((self.deck.reads, self.deck.translated), (3, ["Hello there!"]))
+
+    async def test_suspend_across_menu_keeps_one_model_and_manual_waits(self) -> None:
+        for mode in ({"manual": True}, {"onInput": True}, {}):
+            plugin = await self.plugin()
+            await plugin.start(GAME, True, {**PAGE, **mode})
+            await self.beat(plugin, times=3)
+            await plugin.heartbeat(GAME, False, True, True)
+            await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+            self.assertTrue(await plugin.suspend(True))
+            reads = self.deck.reads
+            for hidden in (True, False):
+                status = await plugin.heartbeat(GAME, hidden, True, True)
+                self.assertTrue(status["suspended"])
+                self.assertFalse(status.get("blocks"))
+            self.assertTrue(await plugin.suspend(False))
+            await plugin.heartbeat(GAME, False, True)
+            await self.beat(plugin, times=3)
+            if mode.get("manual"):
+                self.assertEqual(self.deck.reads, reads)
+                await plugin.heartbeat(GAME, False, True, True)
+            await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+            self.assertEqual(len(self.deck.runtimes), 1)
+            await plugin.stop()
+
+    async def test_screens_are_validated_and_locked_during_play(self) -> None:
+        plugin = await self.plugin()
+        zone = {
+            "name": "Dialogue",
+            "box": [0, 0, 1, 1],
+            "unit": "paragraph",
+            "role": "other",
+            "align": "left",
+            "gap": 1,
+        }
+        screens = [{"name": "Story", "skip": True, "zones": [zone]}]
+        self.assertFalse(await plugin.save_screens(GAME, [{"zones": [{}]}]))
+        self.assertTrue(await plugin.save_screens(GAME, screens))
+        await plugin.start(GAME, True, PAGE)
+        self.assertFalse(await plugin.save_screens(GAME, []))
+        await plugin.stop()
+        self.assertTrue((await plugin.screens(GAME))[0]["skip"])
+        self.assertEqual(await plugin.screens(OTHER_GAME), [])
+
+    async def test_suspending_cancels_ocr_and_ignores_its_late_result(self) -> None:
+        plugin = await self.plugin()
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def late(*args: object, **kwargs: object) -> str:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+            return "5\t1\t1\t1\t1\t1\t64\t80\t180\t32\t98\tSecret"
+
+        with mock.patch("translate_game.supervisor.recognize", late):
+            await plugin.start(GAME, True, PAGE)
+            await self.beat_until(plugin, lambda _: started.is_set())
+            await plugin.suspend(True)
+            await asyncio.wait_for(cancelled.wait(), 1)
+            await self.beat(plugin, times=3)
+            self.assertEqual(self.deck.translated, [])
+        await plugin.suspend(False)
+        await plugin.heartbeat(GAME, False, True)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertEqual(self.deck.translated, [FIRST])
+
+    async def test_on_input_stops_after_four_different_readings(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, {**PAGE, "onInput": True})
+        await self.beat(plugin, times=3)
+        await plugin.heartbeat(GAME, False, True)
+        for i in range(1, 5):
+            await self.beat_until_read(plugin, i)
+            await self.beat(plugin, times=2)
+            self.deck.screen += " more"
+            self.clock.advance(0.55)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertEqual(self.deck.translated, [FIRST + " more" * 3])
+        self.assertEqual(self.deck.reads, 4)
+        await plugin.heartbeat(GAME, True)
+        self.deck.screen = "A fresh page."
+        await plugin.heartbeat(GAME, False, True)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertEqual(self.deck.translated[-1], self.deck.screen)
+
+    async def test_device_shortcuts_continue_only_for_resume_and_never_report_keys(self) -> None:
+        from translate_game.devices import Devices
+
+        plugin = await self.plugin()
+        path = self.settings / "event1"
+        os.mkfifo(path)
+        writer = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, writer)
+
+        def press(code: int) -> None:
+            for down in (1, 0):
+                os.write(writer, struct.pack("@llHHi", 0, 0, 1, code, down))
+
+        settings = {
+            **PAGE,
+            "manual": True,
+            "shortcut": {"device": "evdev", "keys": [30]},
+            "pauseShortcut": {"device": "evdev", "keys": [31]},
+        }
+        with mock.patch("translate_game.supervisor.Devices", lambda: Devices(self.settings)):
+            await plugin.start(GAME, True, settings)
+        await self.beat_until(plugin, lambda s: bool(s.get("canSnap")))
+        press(30)
+        await plugin.heartbeat(GAME, False, True)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        press(31)
+        self.assertTrue((await plugin.heartbeat(GAME, False))["suspended"])
+        await plugin.heartbeat(GAME, False, True)
+        press(30)
+        press(48)
+        status = await plugin.heartbeat(GAME, False, True)
+        self.assertTrue(status["suspended"])
+        self.assertNotIn("48", str(status))
+        press(31)
+        self.assertFalse((await plugin.heartbeat(GAME, False, True))["suspended"])
+        await self.beat(plugin, times=3)
+        self.assertEqual(self.deck.reads, 1)
+        await plugin.stop()
+        self.assertNotIn("48", (self.settings / f"{GAME}.json").read_text())

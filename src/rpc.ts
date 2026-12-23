@@ -5,7 +5,16 @@ import type { Rules } from "./preferences";
 import type { Catalog } from "./models";
 
 const MODEL_LIST_TIMEOUT_MS = 20000;
+export type SavedScreen = {
+  name: string;
+  skip: boolean;
+  zones: { name: string; unit: "paragraph" | "line" | "ignore" }[];
+};
 type Methods = {
+  screens: [[number], SavedScreen[]];
+  save_screens: [[number, SavedScreen[]], boolean];
+  input_devices: [[], string[]];
+  record_shortcut: [["begin" | "poll" | "end"], number[] | null];
   list_models: [[Choice], string[]];
   catalog: [[], Catalog];
   learn_layout: [[], boolean];

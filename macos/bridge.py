@@ -19,7 +19,7 @@ from translate_game.assets import Assets, Paths
 from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
 from translate_game.cli import Cli, CliError
 from translate_game.glossary import Entries, Glossary
-from translate_game.layout import read_layouts
+from translate_game.layout import checked_screens, read_screens, save_screens
 from translate_game.live import Live
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
@@ -193,8 +193,15 @@ class Bridge:
                 **cache,
                 **entries,
                 "options": recall(folder / "options.json" if folder else None),
-                "layouts": len(read_layouts(folder / "layout.json" if folder else None)),
+                "layouts": len(read_screens(folder / "layout.json" if folder else None)),
             }
+        if op in ("screens", "saveScreens") and not self.roles:
+            folder = self._folder(msg)
+            if not folder:
+                raise ValueError
+            if op == "saveScreens":
+                save_screens(folder / "layout.json", checked_screens(msg["screens"]))
+            return {"screens": read_screens(folder / "layout.json")}
         if op == "stop":
             changes: Message = {}
             if self.scene and self.roles and self.roles.story.added:
@@ -210,12 +217,17 @@ class Bridge:
             return {}
         if op == "start":
             await self._start(msg)
-        elif op == "pause" and self.roles and self.live:
-            if self.scene:
+        elif op in ("pause", "suspend") and self.roles and self.live:
+            if self.scene and op == "suspend":
+                self.scene.suspend()
+            elif self.scene:
                 self.scene.pause()
         elif op == "feed" and self.scene and isinstance(msg.get("blocks"), list):
             if not self.load or self.load.done():
-                if msg.get("again") is True and self.scene.unchanged(msg["blocks"], msg["area"]):
+                exact = msg.get("exact") is True
+                if msg.get("again") is True and self.scene.unchanged(
+                    msg["blocks"], msg["area"], exact=exact
+                ):
                     return {"unchanged": True, "active": True}
                 self.scene.page(
                     msg["blocks"],

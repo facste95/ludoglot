@@ -41,13 +41,15 @@ struct SettingsView: View {
     switch pane {
     case .game: GamePane(state: state)
     case .modes: ModesPane(state: state)
+    case .screens: ScreensPane(state: state)
+    case .shortcuts: ShortcutsPane(state: state)
     case .glossary: GlossaryPane(state: state)
     }
   }
 }
 
 enum Pane: CaseIterable, Identifiable {
-  case game, modes, glossary
+  case game, modes, screens, shortcuts, glossary
 
   var id: Self { self }
 
@@ -55,6 +57,8 @@ enum Pane: CaseIterable, Identifiable {
     switch self {
     case .game: "Window"
     case .modes: "Modes"
+    case .screens: "Screens"
+    case .shortcuts: "Shortcuts"
     case .glossary: "Glossary"
     }
   }
@@ -63,6 +67,8 @@ enum Pane: CaseIterable, Identifiable {
     switch self {
     case .game: "gamecontroller"
     case .modes: "slider.horizontal.3"
+    case .screens: "rectangle.3.group"
+    case .shortcuts: "keyboard"
     case .glossary: "character.book.closed"
     }
   }
@@ -87,7 +93,7 @@ private struct SessionBar: View {
             .font(.callout.weight(.medium))
             .accessibilityLabel("Last scan. " + state.lastOutcome)
         }
-        if state.deepActive { layout }
+        if state.deepActive || !state.layoutScreen.isEmpty { layout }
       } else {
         Toggle(
           "Allow reading · \(state.band == "whole" ? "Entire window" : "Selected area") · Offline game",
@@ -121,14 +127,22 @@ private struct SessionBar: View {
         }
         .accessibilityElement(children: .combine)
         Spacer(minLength: 12)
-        if !state.shortcut.isEmpty {
-          Text(
-            "Shortcut \(state.shortcut)"
-              + (state.manual ? " · Scan \(state.readKey.label)" : "")
-          )
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .fixedSize()
+        if !state.active && state.sessionShortcut {
+          Text("Shortcut \(state.label(.session))")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+        }
+        if state.active {
+          Button {
+            state.toggleOverlay()
+          } label: {
+            Label(
+              state.suspended ? "Turn reading on" : "Turn reading off",
+              systemImage: state.suspended ? "eye" : "eye.slash")
+          }
+          .controlSize(.large)
+          .help("Hides the translations and stops the text recognition. " + state.label(.overlay))
         }
         action
       }
@@ -144,13 +158,16 @@ private struct SessionBar: View {
       Text(
         [
           "learning": "Deep analysis · Learning this screen…",
-          "ready": "Deep analysis · Layout recognized",
+          "ready": "Screen · " + state.layoutScreen,
           "failed": "Deep analysis · Could not learn this screen",
-        ][state.layoutState] ?? "Deep analysis · A new screen will be learned")
+        ][state.layoutState] ?? (state.manual || state.onInput
+            ? "Deep analysis · New screens will be learned" : "Deep analysis · Screen not learned"))
       Spacer()
-      Button("Learn layout again") { state.learnAgain() }
-        .disabled(state.layoutState == "learning")
-        .help("Use this if the text of a screen is grouped badly.")
+      if state.deepActive {
+        Button(state.layoutState == "ready" ? "Learn again" : "Learn this screen") { state.learnAgain() }
+          .disabled(state.layoutState == "learning" || state.suspended)
+          .help("Learns the zones, the grouping and the colors of the screen in view.")
+      }
     }.font(.callout)
   }
 
@@ -183,7 +200,7 @@ private struct SessionBar: View {
   }
 
   private var title: String {
-    if state.active { return "Translation active" }
+    if state.active { return state.suspended ? "Reading off" : "Translation active" }
     return state.busy ? "Downloading" : "Translation stopped"
   }
 
@@ -252,7 +269,7 @@ private struct GamePane: View {
               prompt: Text("Use the same name to reopen it"))
           }
           if state.profile.isEmpty {
-            Text("Without a profile, the glossary and learned layouts are temporary.").foregroundStyle(.secondary)
+            Text("Without a profile, the glossary and learned screens are temporary.").foregroundStyle(.secondary)
           }
         }
         Section("Translation cache") {
@@ -281,7 +298,7 @@ private struct GamePane: View {
                     }
                     Button("Cancel", role: .cancel) {}
                   } message: {
-                    Text("This clears all languages for this profile. Glossary and layouts stay intact.")
+                    Text("This clears all languages for this profile. Glossary and screens stay intact.")
                   }
               }
               Text("Least recently used lines are removed first. Session only erases saved translations.")
@@ -346,6 +363,7 @@ private struct GamePane: View {
     Section("Reading") {
       Picker(selection: $state.reading) {
         Text("Manual").tag("manual")
+        Text("On input").tag("input")
         Section("Automatic") {
           Text("Fast").tag("fast")
           Text("Balanced").tag("balanced")
@@ -357,21 +375,23 @@ private struct GamePane: View {
         Text(
           state.manual
             ? "Reads only when you press the shortcut."
-            : "Reads continuously. Adjust the timing in Modes.")
+            : state.onInput
+              ? "Reads after each key, click or controller button."
+              : "Reads continuously. Adjust the timing in Modes.")
       }
-      if state.manual {
-        Picker(selection: $state.readKey) {
-          ForEach(HotKey.reading) { Text($0.label).tag($0) }
-        } label: {
-          Text("Shortcut")
-          Text("Press to translate the window. Press again to hide it, or to translate new text.")
-        }
-        Toggle(isOn: $state.deep) {
-          Text("Deep analysis")
-          Text(
-            "An AI model learns the layout of each new screen to group its text. Choose it in Modes."
-              + layouts)
-        }
+      LabeledContent {
+        Text(state.manual || state.onInput ? state.label(.translate) : state.label(.overlay))
+      } label: {
+        Text(state.manual || state.onInput ? "Translate now" : "Turn reading off or on")
+        Text("Change the combinations in Shortcuts.")
+      }
+      Toggle(isOn: $state.deep) {
+        Text("Deep analysis")
+        Text(
+          "An AI model learns each new screen once: its zones, how to group them and their colors. "
+            + (state.manual || state.onInput
+              ? "" : "In automatic modes, press Learn this screen in the bar below. ")
+            + "Choose it in Modes." + layouts)
       }
       Toggle(isOn: delayed) {
         Text("Wait \(startDelay) seconds")
@@ -383,8 +403,8 @@ private struct GamePane: View {
   private var layouts: String {
     switch state.layoutCount {
     case 0: ""
-    case 1: " 1 layout learned."
-    default: " \(state.layoutCount) layouts learned."
+    case 1: " 1 screen learned."
+    default: " \(state.layoutCount) screens learned."
     }
   }
 

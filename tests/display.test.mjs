@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fitLabel, overlayPosition, subtitlePages } from "../src/display.ts";
+import { fitLabel, labelLook, overlayPosition, subtitlePages, widened } from "../src/display.ts";
 
 const assertPagesFit = (pages, limit) => {
   for (const page of pages) {
@@ -19,7 +19,11 @@ test("overlay keeps the preferred position unless it covers the OCR band", () =>
     ["bottom", "bottom", "top"],
   ];
   for (const [band, preferred, expected] of cases) {
-    assert.equal(overlayPosition(band, preferred), expected, `band ${band}, preferred ${preferred}`);
+    assert.equal(
+      overlayPosition(band, preferred),
+      expected,
+      `band ${band}, preferred ${preferred}`,
+    );
   }
 });
 
@@ -91,4 +95,66 @@ test("a chosen text size replaces the size of the original text", () => {
   const node = label(20);
   fitLabel(node, 1600, { height: 0.05, line: 0.025, size: 20 });
   assert.equal(node.style.fontSize, "40px");
+});
+
+test("panel blocks share a scale, retain free gaps and move up to fit", async () => {
+  const { placePanel } = await import("../src/display.ts");
+  const blocks = [
+    { box: [0, 0, 1, 0.05], style: { size: 20 } },
+    { box: [0, 0.08, 1, 0.025], style: { size: 16 } },
+  ];
+  const panel = { box: [0, 0, 1, 0.105], room: 0.125 };
+  const fit = (rows) =>
+    placePanel(panel, blocks, 800, true, (sizes) => sizes.map((v, i) => v * rows[i]));
+  assert.deepEqual(
+    fit([2, 1]).items.map((v) => v.top),
+    [0, 64],
+  );
+  const pushed = fit([4, 1]);
+  assert.equal(pushed.items[1].top, 80);
+  assert.equal(pushed.height, 96);
+  const up = fit([2, 3]);
+  assert.equal(up.items[1].top, 52);
+  const shrunk = fit([4, 3]);
+  const [a, b] = shrunk.items;
+  assert.ok(a.size < 20 && b.size >= 11);
+  assert.equal(a.size / b.size, 20 / 16);
+  assert.ok(a.height <= b.top && b.height + b.top <= 100);
+  const huge = fit([30, 2]);
+  assert.equal(huge.items[0].size / huge.items[1].size, 20 / 16);
+  assert.ok(huge.items[0].height < 30 * 11);
+  assert.ok(huge.items[0].height <= huge.items[1].top);
+});
+
+test("incomplete panels never cover an untranslated middle block", async () => {
+  const { placePanel } = await import("../src/display.ts");
+  const blocks = [
+    { box: [0, 0.1, 1, 0.05], room: 0.075 },
+    { box: [0, 0.3, 1, 0.05], room: 0.1 },
+  ];
+  const panel = { box: [0, 0.1, 1, 0.25], room: 0.3 };
+  const result = placePanel(panel, blocks, 800, false, () => [120, 20]);
+  assert.ok(result.items[0].height <= 60);
+  assert.deepEqual(result.background, [
+    [0, 60],
+    [160, 200],
+  ]);
+  assert.deepEqual(placePanel(panel, [], 800, false, () => []).background, []);
+});
+
+test("a longer label takes the free space beside it and never covers its neighbours", () => {
+  const wide = (needed, align) => {
+    const { left, width } = widened(100, 40, needed, [90, 200], align);
+    return [left, left + width];
+  };
+  assert.deepEqual(wide(30, "left"), [100, 140]);
+  assert.deepEqual(wide(80, "left"), [100, 180]);
+  assert.deepEqual(wide(80, "right"), [90, 140]);
+  assert.deepEqual(wide(80, "center"), [90, 170]);
+  assert.deepEqual(wide(500, undefined), [90, 200]);
+});
+
+test("a readable colour of the game stays as it is", () => {
+  assert.equal(labelLook({ color: "#ca3f1a", background: "#131211" }).color, "#ca3f1a");
+  assert.equal(labelLook({ color: "#202020", background: "#131211" }).color, "#fff");
 });

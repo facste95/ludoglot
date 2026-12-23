@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Block } from "./session";
+import type { Block, PanelBox } from "./session";
 import type { Position } from "./display";
-import { fitLabel, labelLook, labelBounds, subtitlePages } from "./display";
+import { placePanel, fitLabel, widenLabel, labelLook, labelBounds, subtitlePages } from "./display";
 
 export function Outline({ box }: { box: number[] }) {
   return (
@@ -12,10 +12,10 @@ export function Outline({ box }: { box: number[] }) {
         zIndex: 9000,
         pointerEvents: "none",
         boxSizing: "border-box",
-        left: box[0] + "vw",
-        top: box[1] + "vh",
-        width: box[2] + "vw",
-        height: box[3] + "vh",
+        left: `${box[0]}vw`,
+        top: `${box[1]}vh`,
+        width: `${box[2]}vw`,
+        height: `${box[3]}vh`,
         border: "3px solid #73d5ff",
         boxShadow: "0 0 0 1px #071522, inset 0 0 0 1px #071522",
       }}
@@ -74,19 +74,25 @@ export function Subtitle({ text, position }: { text: string; position: Position 
   );
 }
 
-function Label({ block }: { block: Block }) {
+function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
   const ref = useRef<HTMLDivElement>(null);
   const { text, style, line, rows = 1, room } = block;
   const height = block.box[3];
+  const place = JSON.stringify([block.box, block.sides]);
   useLayoutEffect(() => {
     const node = ref.current;
     const view = node?.ownerDocument.defaultView;
-    if (!node || !view) return;
-    const fit = () => fitLabel(node, view.innerHeight, { height, line, rows, room, size: style?.size });
+    if (!node || !view || panel) return;
+    const label = { height, line, rows, room, size: style?.size };
+    const { box, sides } = block;
+    const fit = () => {
+      if (rows < 2 && sides) widenLabel(node, view, { ...label, box, sides, align: style?.align });
+      fitLabel(node, view.innerHeight, label);
+    };
     fit();
     view.addEventListener("resize", fit);
     return () => view.removeEventListener("resize", fit);
-  }, [text, height, line, rows, room, style?.size, style?.font]);
+  }, [panel, text, place, height, line, rows, room, style?.size, style?.font]);
   useEffect(() => {
     // A Deck refresh unmounts every label. Use the same clock across refreshes
     // so text longer than two pages can still be read in full.
@@ -102,13 +108,26 @@ function Label({ block }: { block: Block }) {
     const timer = setInterval(advance, 300);
     return () => clearInterval(timer);
   }, []);
+  const align = style?.align;
+  const share = (x: number) => (panel ? ((x - panel.box[0]) / panel.box[2]) * 100 : 0);
+  const left = align === "center" || align === "right" ? 0 : share(block.box[0]);
+  const right = align === "right" ? share(block.box[0] + block.box[2]) : 100;
   return (
     <div
       ref={ref}
       style={{
         position: "absolute",
         ...labelBounds(block.box),
-        ...labelLook(style, rows < 2),
+        ...labelLook(style, !panel && rows < 2),
+        ...(panel
+          ? {
+              // Translations are often longer, so they can use the whole width of the column.
+              left: `${left}%`,
+              width: `${right - left}%`,
+              background: "transparent",
+              color: typeof style?.color === "string" ? style.color : labelLook(panel.style).color,
+            }
+          : {}),
         boxSizing: "border-box",
         padding: "0 2px",
         overflow: "hidden",
@@ -123,7 +142,56 @@ function Label({ block }: { block: Block }) {
   );
 }
 
-export function Page({ blocks }: { blocks: Block[] }) {
+function Column({
+  panel,
+  blocks,
+  complete,
+}: {
+  panel: PanelBox;
+  blocks: Block[];
+  complete: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const content = JSON.stringify([panel, blocks, complete]);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const view = node?.ownerDocument.defaultView;
+    if (!node || !view) return;
+    const labels = Array.from(node.children) as HTMLElement[];
+    const fit = () => {
+      const plan = placePanel(panel, blocks, view.innerHeight, complete, (sizes) => {
+        labels.forEach((label, i) => {
+          label.style.height = "auto";
+          label.style.fontSize = `${sizes[i]}px`;
+        });
+        return labels.map((label) => label.scrollHeight);
+      });
+      const color = labelLook(panel.style).background;
+      const strips = plan.background.map(
+        ([top, bottom]) =>
+          `transparent ${top}px, ${color} ${top}px ${bottom}px, transparent ${bottom}px`,
+      );
+      node.style.background = complete ? String(color) : `linear-gradient(${strips.join(",")})`;
+      node.style.height = `${plan.height}px`;
+      plan.items.forEach(({ top, height }, i) => {
+        labels[i].style.top = `${top}px`;
+        labels[i].style.height = `${height}px`;
+      });
+    };
+    fit();
+    view.addEventListener("resize", fit);
+    return () => view.removeEventListener("resize", fit);
+  }, [content]);
+  return (
+    <div ref={ref} style={{ position: "absolute", ...labelBounds(panel.box) }}>
+      {blocks.map((block, i) => (
+        <Label key={i} panel={panel} block={block} />
+      ))}
+    </div>
+  );
+}
+
+export function Page({ blocks, panels = [] }: { blocks: Block[]; panels?: PanelBox[] }) {
   return (
     <div
       style={{
@@ -134,9 +202,20 @@ export function Page({ blocks }: { blocks: Block[] }) {
         overflow: "hidden",
       }}
     >
-      {blocks.map((block, i) => (
-        <Label key={i} block={block} />
-      ))}
+      {panels.map((panel, i) => {
+        const members = blocks.filter((b) => b.panel === i).sort((a, b) => a.box[1] - b.box[1]);
+        const complete = panel.count === members.length;
+        return (
+          members.length > 0 && (
+            <Column key={i} panel={panel} blocks={members} complete={complete} />
+          )
+        );
+      })}
+      {blocks
+        .filter((b) => b.panel === undefined || !panels[b.panel])
+        .map((block, i) => (
+          <Label key={i} block={block} />
+        ))}
     </div>
   );
 }

@@ -133,6 +133,11 @@ import SwiftUI
       ).blocked)
     let readings = try await checkScene(window, rect)
     checkShortcuts()
+    checkCombinations()
+    checkPanels()
+    try await checkScreens()
+    try await checkInputMode(window)
+    try await checkSuspension(window)
     try await checkManual(window)
     try await checkSecondPress(window)
     try await checkLayoutPicture(window)
@@ -166,7 +171,12 @@ import SwiftUI
     _ = await rpc("feed", page)
     var result = await rpc("feed", page)
     var items = result["blocks"] as? [Message] ?? []
-    while items.count < 4 && Date().timeIntervalSince(pageStart) < 30 {
+    // A label being written counts too, so wait for the last one to be complete.
+    func complete(_ reply: Message) -> Bool {
+      (reply["diag"] as? Message)?["phase"] as? String == "ready"
+        && (reply["diag"] as? Message)?["shown"] as? Int == 4
+    }
+    while !(items.count == 4 && complete(result)) && Date().timeIntervalSince(pageStart) < 30 {
       try await Task.sleep(nanoseconds: 100_000_000)
       result = await rpc("status")
       items = result["blocks"] as? [Message] ?? []
@@ -264,7 +274,7 @@ import SwiftUI
     var event: EventRef?
     CreateEvent(
       nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event)
-    var id = EventHotKeyID(signature: Shortcut.signature, id: key.code)
+    var id = EventHotKeyID(signature: Shortcut.signature, id: key.id)
     SetEventParameter(
       event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
       MemoryLayout<EventHotKeyID>.size, &id)
@@ -304,7 +314,7 @@ import SwiftUI
     state.manual = true
     precondition(!state.offline, "a different way of reading needs a new confirmation")
     state.offline = true
-    state.readKey = .g
+    state.setKey(.g, for: .translate)
     precondition(state.offline && state.canStart, "the combination keeps the confirmation")
     return (state, engine)
   }
@@ -474,7 +484,7 @@ import SwiftUI
     state.models = app.models
     state.delay = 0
     state.manual = true
-    state.readKey = .g
+    state.setKey(.g, for: .translate)
     state.offline = true
     state.start()
     defer { state.stop() }

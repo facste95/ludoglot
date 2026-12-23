@@ -21,7 +21,7 @@ extension Check {
     state.mode = "manual"
     state.profileName = "Second"
     try await expect("saved reading", within: 3) { !state.editingLocked && state.deep }
-    precondition(state.manual && state.accurateOCR && state.readKey == .y && state.layoutCount == 2)
+    precondition(state.manual && state.accurateOCR && state.shortcuts[.translate].key == .y && state.layoutCount == 2)
     precondition(state.band == "custom" && state.area.fractions == area)
     precondition(state.reader.model == "sonnet" && state.needsImages && !state.imageConsent)
     engine.profile = ["rules": [String: String]()]

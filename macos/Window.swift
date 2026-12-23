@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 import Vision
 
 struct GameWindow: Identifiable {
@@ -149,8 +148,52 @@ enum WindowOCR {
     return result
   }
 
-  // Keep just one flat colour per row. The pixels never leave this scan.
-  private static func backgrounds(_ image: CGImage, lines: inout [Message]) {
+  /// The most common colour of a row and of the space around it. The borders of a button would mislead samples on its edge.
+  private static func background(
+    of row: CGRect, pixels: UnsafeMutablePointer<UInt8>, width: Int
+  ) -> [Int]? {
+    var groups: [Int: [[Int]]] = [:]
+    for y in stride(from: row.minY, to: row.maxY, by: max(1, row.height / 11)) {
+      for x in stride(from: row.minX, to: row.maxX, by: max(1, row.width / 60)) {
+        let at = 4 * (Int(y) * width + Int(x))
+        let color = (0..<3).map { Int(pixels[at + $0]) }
+        groups[color.reduce(0) { $0 * 8 + $1 / 32 }, default: []].append(color)
+      }
+    }
+    guard let common = groups.values.max(by: { $0.count < $1.count }) else { return nil }
+    return (0..<3).map { channel in
+      let values = common.map { $0[channel] }.sorted()
+      return values[values.count / 2]
+    }
+  }
+
+  /// The colour of the letters: the samples furthest in brightness from the background. An outline
+  /// or a shadow can cover more pixels than the letters, but it is closer to the background.
+  /// The start of a line is left out, because a name or a number often has its own colour.
+  private static func ink(
+    in row: CGRect, on background: [Int], pixels: UnsafeMutablePointer<UInt8>, width: Int
+  ) -> [Int]? {
+    func light(_ c: [Int]) -> Int { 299 * c[0] + 587 * c[1] + 114 * c[2] }
+    let base = light(background)
+    var samples: [(far: Int, color: [Int])] = []
+    for y in stride(from: row.minY + 1, to: row.maxY - 1, by: max(1, row.height / 9)) {
+      for x in stride(from: row.minX + row.width * 0.4, to: row.maxX - 1, by: max(1, row.width / 100)) {
+        let at = 4 * (Int(y) * width + Int(x))
+        let color = (0..<3).map { Int(pixels[at + $0]) }
+        samples.append((abs(light(color) - base), color))
+      }
+    }
+    guard samples.count >= 20 else { return nil }
+    samples.sort { $0.far > $1.far }
+    let best = samples.prefix(max(5, samples.count / 20))
+    return (0..<3).map { channel in
+      let values = best.map { $0.color[channel] }.sorted()
+      return values[values.count / 2]
+    }
+  }
+
+  // Keep just two flat colours per row. The pixels never leave this scan.
+  private static func colors(_ image: CGImage, lines: inout [Message]) {
     guard !lines.isEmpty else { return }
     let w = image.width, h = image.height
     let bounds = CGRect(x: 0, y: 0, width: w, height: h)
@@ -179,20 +222,14 @@ enum WindowOCR {
           mask.width / bounds.width, mask.height / bounds.height,
         ] as [Double]
       }
-      var samples: [Int] = []
-      for k in 1...7 {
-        let x = min(w - 1, max(0, Int(row.minX + row.width * CGFloat(k) / 8)))
-        for y in [Int(mask.minY), Int(mask.maxY) - 1] where y >= 0 && y < h {
-          samples.append(4 * (y * w + x))
-        }
+      guard let background = background(
+        of: row.insetBy(dx: -4, dy: -3).intersection(bounds), pixels: pixels, width: w)
+      else { continue }
+      func hex(_ c: [Int]) -> String { String(format: "#%02x%02x%02x", c[0], c[1], c[2]) }
+      lines[i]["background"] = hex(background)
+      if let ink = ink(in: row.intersection(bounds), on: background, pixels: pixels, width: w) {
+        lines[i]["ink"] = hex(ink)
       }
-      guard !samples.isEmpty else { continue }
-      func median(_ channel: Int) -> Int {
-        let values = samples.map { pixels[$0 + channel] }.sorted()
-        return Int(values[values.count / 2])
-      }
-      lines[i]["background"] = String(
-        format: "#%02x%02x%02x", median(0), median(1), median(2))
     }
   }
 
@@ -217,6 +254,12 @@ enum WindowOCR {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
       }
       guard let area = image.cropping(to: bounds) else { return nil }
+      return read(area, picture: picture, timeout: timeout, accurate: accurate)
+    }
+  }
+
+  /// Reads the text of an image, with its colours and an optional small copy of it.
+  static func read(_ area: CGImage, picture: Bool, timeout: Int, accurate: Bool) -> Result? {
       guard
         var result = recognize(
           timeout: timeout, accurate: accurate,
@@ -229,7 +272,12 @@ enum WindowOCR {
           })
       else { return nil }
       if result.timedOut { return result }
-      backgrounds(area, lines: &result.lines)
+      // Vision also reads the decorations written along a side of the screen, and turns them.
+      result.lines.removeAll {
+        guard let box = $0["box"] as? [Double], let text = $0["text"] as? String else { return true }
+        return text.count > 2 && box[3] * Double(area.height) > 1.5 * box[2] * Double(area.width)
+      }
+      colors(area, lines: &result.lines)
       if picture {
         let scale = min(1, 900.0 / Double(max(area.width, area.height)))
         let w = max(1, Int(Double(area.width) * scale))
@@ -243,77 +291,5 @@ enum WindowOCR {
         }
       }
       return result
-    }
-  }
-}
-
-/// The letters used together with Control and Option.
-enum HotKey: String, CaseIterable, Identifiable {
-  case t, r, g, y
-  static let reading: [HotKey] = [.r, .g, .y]
-  static let modifiers = UInt32(controlKey | optionKey)
-
-  var id: Self { self }
-  var label: String { "⌃⌥" + rawValue.uppercased() }
-  var code: UInt32 {
-    switch self {
-    case .t: UInt32(kVK_ANSI_T)
-    case .r: UInt32(kVK_ANSI_R)
-    case .g: UInt32(kVK_ANSI_G)
-    case .y: UInt32(kVK_ANSI_Y)
-    }
-  }
-  /// Registering a combination does not fail when macOS itself already uses it.
-  var usedBySystem: Bool {
-    var list: Unmanaged<CFArray>?
-    guard CopySymbolicHotKeys(&list) == noErr,
-      let rows = list?.takeRetainedValue() as? [[String: Any]]
-    else { return false }
-    return rows.contains {
-      $0[kHISymbolicHotKeyEnabled] as? Bool == true
-        && $0[kHISymbolicHotKeyCode] as? UInt32 == code
-        && $0[kHISymbolicHotKeyModifiers] as? UInt32 == Self.modifiers
-    }
-  }
-}
-
-final class Shortcut {
-  static let signature: OSType = 0x5447_4D43
-  private let key: HotKey
-  private var reference: EventHotKeyRef?
-  private var handler: EventHandlerRef?
-  private let action: () -> Void
-  var registered: Bool { reference != nil }
-  /// An exclusive shortcut is refused when macOS or another exclusive shortcut has the combination.
-  /// No public API reveals the apps that share it without exclusivity.
-  init(_ key: HotKey, exclusive: Bool = false, _ action: @escaping () -> Void) {
-    self.key = key
-    self.action = action
-    if exclusive && key.usedBySystem { return }
-    var type = EventTypeSpec(
-      eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-    let status = InstallEventHandler(
-      GetApplicationEventTarget(),
-      { _, event, data in
-        guard let data, let event else { return OSStatus(eventNotHandledErr) }
-        var pressed = EventHotKeyID()
-        GetEventParameter(
-          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-          nil, MemoryLayout<EventHotKeyID>.size, nil, &pressed)
-        let shortcut = Unmanaged<Shortcut>.fromOpaque(data).takeUnretainedValue()
-        guard pressed.signature == Shortcut.signature, pressed.id == shortcut.key.code else {
-          return OSStatus(eventNotHandledErr)
-        }
-        shortcut.action()
-        return noErr
-      }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
-    guard status == noErr else { return }
-    RegisterEventHotKey(
-      key.code, HotKey.modifiers, EventHotKeyID(signature: Self.signature, id: key.code),
-      GetApplicationEventTarget(), OptionBits(exclusive ? kEventHotKeyExclusive : 0), &reference)
-  }
-  deinit {
-    if let reference { UnregisterEventHotKey(reference) }
-    if let handler { RemoveEventHandler(handler) }
   }
 }
