@@ -29,10 +29,13 @@ class PackageTest(unittest.TestCase):
             archive.extractall(directory.name)
         self.plugin = Path(directory.name) / "Ludoglot"
 
-    def test_contains_only_the_files_the_loader_needs(self) -> None:
+    def test_contains_only_the_loader_files_and_the_licences(self) -> None:
         modules = (ROOT / "py_modules" / "translate_game").glob("*.py")
         expected = [
+            "Ludoglot/LICENSE",
+            "Ludoglot/THIRD_PARTY.md",
             "Ludoglot/dist/index.js",
+            "Ludoglot/docs/LGPL-2.1.txt",
             "Ludoglot/main.py",
             "Ludoglot/package.json",
             "Ludoglot/plugin.json",

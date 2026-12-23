@@ -28,16 +28,26 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Ludoglot</string>
 <key>CFBundleDisplayName</key><string>Ludoglot</string>
 <key>CFBundleIdentifier</key><string>it.translategame.desktop</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>CFBundleShortVersionString</key><string>0.5.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>Ludoglot</string>
+<key>CFBundleIconFile</key><string>Ludoglot</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>Ludoglot reads text locally in the window you select.</string>
 </dict></plist>
 PLIST
+icons=$temp/Ludoglot.iconset
+mkdir "$icons"
+for size in 16 32 128 256 512; do
+    sips -z $size $size assets/app-icon.png --out "$icons/icon_${size}x$size.png" > /dev/null
+    sips -z $((size * 2)) $((size * 2)) assets/app-icon.png --out "$icons/icon_${size}x$size@2x.png" > /dev/null
+done
+iconutil -c icns "$icons" -o "$res/Ludoglot.icns"
 cp macos/bridge.py "$res"
+cp -R macos/licenses "$res/licenses"
+cp LICENSE THIRD_PARTY.md "$res/licenses/"
 cp py_modules/translate_game/*.py "$res/py_modules/translate_game/"
 cp "$prefix/bin/python3.12" "$res/python/bin/"
 "$python" -I - "$prefix" "$res" <<'PY'

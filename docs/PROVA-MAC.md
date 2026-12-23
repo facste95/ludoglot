@@ -4,7 +4,7 @@ Ludoglot 0.5.0 per **Mac Apple Silicon (`arm64`) con macOS 14 o successivo** è 
 
 L'interfaccia è in inglese. Questa guida riporta i nomi dei comandi come compaiono nell'app. La lingua di arrivo predefinita è l'italiano.
 
-> **Stato delle verifiche.** Questa build è solo per uso locale e non è destinata a ridistribuzione. La lettura continua di giochi online e *Path of Exile 2* è esclusa. Il dettaglio di ciò che è stato provato è nella sezione 7.
+> **Stato delle verifiche.** Questa è una build di prova. La lettura continua di giochi online e *Path of Exile 2* è esclusa. Il dettaglio di ciò che è stato provato è nella sezione 7.
 
 ---
 

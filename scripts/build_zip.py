@@ -5,7 +5,15 @@ from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN_FILES = ("dist/index.js", "main.py", "package.json", "plugin.json")
+PLUGIN_FILES = (
+    "LICENSE",
+    "THIRD_PARTY.md",
+    "dist/index.js",
+    "docs/LGPL-2.1.txt",
+    "main.py",
+    "package.json",
+    "plugin.json",
+)
 FILE_MODE = 0o100644
 UNIX_SYSTEM = 3
 

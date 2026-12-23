@@ -1,8 +1,8 @@
 # Componenti di terze parti e licenze
 
-Questo documento elenca le dipendenze verificate nel lockfile, gli artefatti scaricati su richiesta dall'utente e i componenti inclusi nella build locale di test per macOS.
+Questo documento elenca le dipendenze verificate nel lockfile, gli artefatti scaricati su richiesta dall'utente e i componenti inclusi nell'app per macOS.
 
-**Licenza di Ludoglot:** non ancora scelta. Le build attuali sono solo per prove locali e non sono destinate a distribuzione pubblica o store.
+**Licenza di Ludoglot:** `MIT`, nel file [LICENSE](LICENSE). I componenti elencati sotto mantengono le proprie licenze.
 
 ---
 
@@ -75,16 +75,48 @@ Lo ZIP del plugin (`out/Ludoglot.zip`) non contiene binari nativi né pesi di mo
 
 ---
 
-## 4. Build locale di test per macOS Apple Silicon (`macos/build.sh`)
+## 4. App per macOS Apple Silicon (`macos/build.sh`)
 
-La build macOS (`out/Ludoglot.app` e `out/Ludoglot-macOS-arm64.zip`) è **solo per test locali e non è destinata a ridistribuzione**. Incorpora nel bundle:
+`Ludoglot.app` contiene i componenti seguenti. I testi delle licenze sono in [macos/licenses](macos/licenses) e vengono copiati in `Ludoglot.app/Contents/Resources/licenses/`.
 
-- **llama.cpp `b13604` macOS arm64** (`MIT`): `llama-server`, le librerie `*.1.dylib`, `libllama-server-impl.dylib` e il file `LICENSE` estratti dall'archivio ufficiale `llama-b13604-bin-macos-arm64.tar.gz` verificato con SHA-256 `6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a` ([Release b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604)).
-- **Python 3.12 standalone gestito da `uv`** (`PSF-2.0` per CPython; eventuali componenti nativi di `python-build-standalone` hanno le proprie licenze): copiato nel bundle durante la build locale. Prima di qualunque futura distribuzione pubblica andranno verificati e allegati tutti gli avvisi e le licenze dei binari inclusi.
-- **Framework di sistema macOS** (SwiftUI, AppKit, CoreGraphics, Vision, Carbon): forniti dal sistema operativo, non ridistribuiti.
+### Motore, da `llama-b13604-bin-macos-arm64.tar.gz`
+
+`llama-server` e le sue librerie provengono senza modifiche dalla [release ufficiale b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604), verificata con SHA-256 `6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a`.
+
+| Componente | Licenza | Testo |
+|---|---|---|
+| llama.cpp e ggml | `MIT` | `engine/llama.cpp.txt` |
+| BoringSSL `0.20261208.0` | `Apache-2.0` e altre, nel testo | `engine/boringssl.txt` |
+| cpp-httplib | `MIT` | `engine/cpp-httplib.txt` |
+| nlohmann/json | `MIT` | `engine/nlohmann-json.txt` |
+| Wuffs | `MIT` e `Apache-2.0` | `engine/wuffs.txt` |
+| miniaudio | Pubblico dominio o `MIT-0` | `engine/miniaudio.txt` |
+| sha256, xxHash, rotate-bits | Pubblico dominio, `BSD-2-Clause`, `MIT` | `engine/sha256.txt`, `engine/xxhash.txt`, `engine/rotate-bits.txt` |
+| sha1, subprocess.h | Pubblico dominio | Nessun avviso richiesto |
+| Interfaccia web di llama.cpp | `MIT`, più i pacchetti npm inclusi | `engine/llama-ui.txt` |
+
+> **Da completare prima di una release pubblica.** Il file ufficiale contiene l'interfaccia web di llama.cpp. Ludoglot la disattiva con `--no-ui`, ma il codice resta nel binario. Gli avvisi dei singoli pacchetti npm dell'interfaccia non sono ancora raccolti e uno di essi, `@ggml-org/llama-brand`, dichiara anche `CC-BY-NC-4.0`. La soluzione più pulita è compilare `llama-server` senza interfaccia.
+
+### Python 3.12, da `python-build-standalone` tramite `uv`
+
+| Componente | Licenza | Testo |
+|---|---|---|
+| CPython | `PSF-2.0` | `python/cpython.txt` |
+| Codice incorporato in CPython | Nel testo | `python/cpython-incorporated.rst` |
+| OpenSSL 3 | `Apache-2.0` | `python/openssl-3.txt` |
+| SQLite | Pubblico dominio | `python/sqlite.txt` |
+| bzip2, liblzma, libffi, Expat, mpdecimal | Nei testi | `python/bzip2.txt`, `python/liblzma.txt`, `python/libffi.txt`, `python/expat.txt`, `python/mpdecimal.txt` |
+
+zlib, libedit, ncurses e i framework Apple (SwiftUI, AppKit, CoreGraphics, Vision, Carbon) sono forniti da macOS e non sono inclusi.
 
 ---
 
 ## 5. Servizi esterni e CLI facoltativi
 
 Quando l'utente sceglie esplicitamente un servizio esterno (Google Gemini API, Anthropic Claude API, OpenAI API, server compatibile OpenAI come Ollama) oppure una CLI locale (`codex`, `claude`), l'uso resta regolato dalle licenze, dalle condizioni di servizio e dagli eventuali costi del rispettivo fornitore. Nessuno di questi software è incluso nel repository o nei pacchetti.
+
+---
+
+## 6. Logo
+
+Il marchio e la scritta **Ludoglot** in `assets/` sono disegnati per il progetto. La frase nell'anteprima social (`assets/social-preview.svg` e `.png`) usa i contorni di **Noto Sans Regular** (`OFL-1.1`, [origine](https://github.com/notofonts/latin-greek-cyrillic)). Il file del font non è incluso.
