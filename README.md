@@ -96,10 +96,11 @@ bash macos/build.sh /path/to/llama-b13604-bin-macos-arm64.tar.gz
 
 1. Update the number with `npm version <version> --no-git-tag-version`. Change it in `macos/build.sh` too, and increase `CFBundleVersion` there.
 2. Add a `## <version>` section to `CHANGELOG.md`.
-3. Test the app on a Mac with `bash macos/test.sh`. This test uses the screen and the model, so it does not run on GitHub.
-4. Commit, then create and push the tag `v<version>`.
+3. Test the app on a Mac with `bash macos/test.sh`. This test uses the screen and the model.
+4. Commit and push to `main`.
+5. On a Mac with Apple Silicon, run `bash scripts/release.sh`. It needs the [GitHub CLI](https://cli.github.com), signed in.
 
-GitHub Actions checks that the numbers match, runs the tests, builds both packages and prepares a **draft** release. It becomes public only when you press **Publish release**. For a rehearsal without a release, start the **Release** workflow by hand.
+The script takes a clean copy of `main` from GitHub, runs the checks, builds both packages and uploads them to a **draft** release. It becomes public only when you press **Publish release**. To build without uploading, add `--build-only`.
 
 ## License
 

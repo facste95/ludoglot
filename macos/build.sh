@@ -57,6 +57,8 @@ src=Path(sys.argv[1])/"lib/python3.12"
 dst=Path(sys.argv[2])/"python/lib/python3.12"
 shutil.copytree(src,dst,ignore=shutil.ignore_patterns("__pycache__","*.pyc","site-packages","tkinter","_tkinter*","ensurepip","idlelib","test"))
 PY
+# uv writes its own folder in this file. The app must not contain paths of this Mac.
+sed -i '' "s#$prefix#/install#g" "$res/python/lib/python3.12/"_sysconfigdata_*.py
 tar -xzf "$archive" -C "$temp"
 runtime="$temp/llama-b13604"
 cp -L "$runtime/llama-server" "$runtime/"*.1.dylib "$runtime/libllama-server-impl.dylib" "$runtime/LICENSE" "$res/engine/"
