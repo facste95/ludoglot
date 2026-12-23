@@ -1,9 +1,11 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from translate_game.live import MAX_BLOCKS, Blocks
 from translate_game.runtime import LocalRuntime
 from translate_game.translation_cache import TranslationCache, configure
 
@@ -111,3 +113,22 @@ class CacheTest(unittest.IsolatedAsyncioTestCase):
             ]:
                 await runtime.translate(source, "Italian", terms)
                 self.assertTrue(run.await_args_list[-1].args[0].endswith(source))
+
+    async def test_hits_are_flushed_while_a_slow_label_keeps_the_queue_busy(self) -> None:
+        configure(self.root, 500)
+        cache = TranslationCache(self.root, "it", AI, {})
+        cache.save({f"Label {i}": f"Voce {i}" for i in range(MAX_BLOCKS)})
+        waiting = asyncio.Event()
+
+        async def translate(text: str) -> str:
+            await waiting.wait()
+            return text
+
+        blocks = Blocks(translate)
+        self.addAsyncCleanup(blocks.close)
+        blocks.memory = cache
+        with patch.object(cache, "save", wraps=cache.save) as save:
+            for i in range(MAX_BLOCKS):
+                blocks.feed([{"text": "Slow"}, {"text": f"Label {i}"}], snapshot=True)
+                await asyncio.sleep(0)
+            save.assert_called_once()

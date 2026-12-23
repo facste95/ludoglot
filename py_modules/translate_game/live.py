@@ -346,6 +346,9 @@ class Blocks:
                     if key in self._cache and not self.passing(key)
                 }
             )
+            # A slow uncached label can keep the queue busy across many cached pages.
+            if len(self._touched) >= MAX_BLOCKS:
+                self._flush()
         self._shown = {text: value for text in confirmed if (value := self._lookup(text))}
         # Preserve order for stable neighbours even as a changing HUD adds new work.
         remaining = confirmed - self._shown.keys()
