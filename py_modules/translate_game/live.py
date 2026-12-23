@@ -316,10 +316,10 @@ class Blocks:
                     self._numeric.pop(key, None)
         return ""
 
-    def feed(self, reading: list[Block], *, snapshot: bool = False) -> None:
+    def feed(self, reading: list[Block], *, snapshot: bool = False, regroup: bool = False) -> None:
         if self._closed or self._failed:
             return
-        if snapshot:
+        if snapshot and not regroup:
             # A new command is an explicit retry, even during automatic back-off.
             self.problem = ""
             self._retry.clear()

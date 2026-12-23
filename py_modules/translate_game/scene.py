@@ -367,13 +367,13 @@ class Scene:
         self.lines = found
         self.area = area
         self.raw = len(lines)
-        shown = self._show(snapshot=snapshot)
+        self.snapshot = snapshot
+        shown = self._show()
         if shown and self.needs_picture:
             self.learn(picture())
         return shown
 
-    def _show(self, *, snapshot: bool) -> bool:
-        self.snapshot = snapshot
+    def _show(self, *, regroup: bool = False) -> bool:
         units = self._units(self.lines)
         zones = self.layouts.current["zones"] if self.layouts.current else []
         self.panels = gather(units, zones, self.lines)
@@ -392,7 +392,7 @@ class Scene:
             for unit in units:
                 if not unit.get("lead") and unit["text"] in labels:
                     unit["preset"] = labels[unit["text"]]
-        self.blocks.feed(units, snapshot=snapshot)
+        self.blocks.feed(units, snapshot=self.snapshot, regroup=regroup)
         # The requests start after this call, so they already find the new page here.
         self.roles.follow(self.blocks.confirmed)
         return bool(units)
@@ -415,7 +415,7 @@ class Scene:
         def regroup() -> None:
             # The player may have opened another page meanwhile, which is not the learned one.
             if self.lines:
-                self._show(snapshot=self.snapshot)
+                self._show(regroup=True)
 
         # Even separate local models compete for the same GPU.
         local = not self.roles.layout.remote and not self.roles.translation.remote

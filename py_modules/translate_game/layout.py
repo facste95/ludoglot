@@ -711,7 +711,11 @@ class Layouts:
             if after:
                 await after()
             async with asyncio.timeout(self._timeout):
-                screen = learned(await ask(instruction(lines, names), image), lines)
+                answer = await ask(instruction(lines, names), image)
+                # A provider may return its last reply while handling cancellation.
+                if (task := asyncio.current_task()) and task.cancelling():
+                    raise asyncio.CancelledError
+                screen = learned(answer, lines)
         except asyncio.CancelledError:
             self._again = self._again or replaced is not None
             raise

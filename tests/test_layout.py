@@ -12,7 +12,7 @@ from unittest.mock import patch
 from translate_game.assets import Paths
 from translate_game.layout import MAX_FAILURES, Layouts, checked_screens, fit, read_screens, units
 from translate_game.layout import learned as learned_screen
-from translate_game.providers import Remote
+from translate_game.providers import Remote, TranslationError
 from translate_game.roles import Roles
 from translate_game.scene import Scene
 
@@ -151,6 +151,25 @@ class LayoutsTest(unittest.IsolatedAsyncioTestCase):
         while layouts.state == "learning":
             await asyncio.sleep(0)
 
+    async def test_cancelled_layout_cannot_be_saved_by_a_late_answer(self) -> None:
+        started = asyncio.Event()
+        applied = asyncio.Event()
+
+        async def late(_: str, image: bytes) -> str:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return REPLY
+            raise AssertionError
+
+        layouts = Layouts(late, self.path)
+        layouts.learn(SCREEN, b"picture", applied.set)
+        await asyncio.wait_for(started.wait(), 5)
+        await layouts.close()
+        self.assertFalse(applied.is_set())
+        self.assertFalse(self.path.exists())
+
     async def test_a_learned_screen_needs_no_other_request_even_in_a_new_session(self) -> None:
         layouts = self.layouts()
         self.assertIsNone(layouts.units(SCREEN))
@@ -258,6 +277,25 @@ class DeepSceneTest(unittest.IsolatedAsyncioTestCase):
         scene.pause()
         scene.page(SCREEN, WINDOW, lambda: self.fail("already learned"), snapshot=True)
         self.assertEqual(len(scene.info()["blocks"]), 3)
+
+    async def test_regrouping_is_not_a_command_to_retry_a_refused_page(self) -> None:
+        calls = 0
+
+        def answer(instruction: str, image: bytes | None) -> str:
+            nonlocal calls
+            if image:
+                return json.dumps({"zones": [{"unit": "line", "groups": [[0], [1], [2], [3]]}]})
+            calls += 1
+            raise TranslationError("Refused")
+
+        scene = await self.scene(answer)
+        scene.page(MENU, WINDOW, lambda: b"", snapshot=True)
+        await self.settle(scene)
+        self.assertEqual(calls, 1)
+        scene.learn(b"picture")
+        await self.settle(scene)
+        self.assertEqual(scene.info()["layout"]["state"], "ready")
+        self.assertEqual(calls, 1)
 
     async def test_a_model_without_vision_still_learns_from_the_lines(self) -> None:
         def answer(instruction: str, image: bytes | None) -> str:
