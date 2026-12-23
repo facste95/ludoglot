@@ -175,16 +175,22 @@ class Live:
                     result = await self._translate(line)
             except asyncio.CancelledError:
                 # Only this request ends. A line confirmed since then still has to run.
-                if self._task:
-                    self._task.uncancel()
                 continue
             except Exception as error:  # noqa: BLE001 - prevent background task leaks
                 # Do not let a background task print an exception containing game text.
+                if self._task and self._task.cancelling():
+                    continue
                 if not self._closed:
                     self._failed = type(error).__name__
                 return
+            else:
+                # A provider may finish normally while handling cancellation.
+                if self._task and self._task.cancelling():
+                    continue
             finally:
                 self._requested = ""
+                if self._task and self._task.cancelling():
+                    self._task.uncancel()
             if len(cache) >= CACHE_SIZE:
                 del cache[next(iter(cache))]
             cache[line] = result
@@ -313,6 +319,10 @@ class Blocks:
     def feed(self, reading: list[Block], *, snapshot: bool = False) -> None:
         if self._closed or self._failed:
             return
+        if snapshot:
+            # A new command is an explicit retry, even during automatic back-off.
+            self.problem = ""
+            self._retry.clear()
         current = {row["text"] for row in reading}
         confirmed = current if snapshot else current & self._previous
         self._previous = current
@@ -547,11 +557,12 @@ class Blocks:
             async with asyncio.timeout(self._timeout):
                 results = await self._translate_page(page) if self._translate_page else None
         except (CliError, TranslationError) as error:
-            self._refused(str(error), page)
+            if asyncio.current_task() in self._jobs:
+                self._refused(str(error), page)
             return
-        except (RuntimeError, ValueError, OSError):
-            # A transport error should not add another large request.
-            self._singles.update(page)
+        except Exception:  # noqa: BLE001 - never log a provider exception or retry the same batch
+            if asyncio.current_task() in self._jobs:
+                self._singles.update(page)
             return
         if asyncio.current_task() not in self._jobs:
             return  # The page was hidden while the answer arrived.
@@ -573,8 +584,11 @@ class Blocks:
                     self._limits[task] = limit
                 result = await self._translate(text)
         except (CliError, TranslationError) as error:
-            self._refused(str(error), [text])
+            if task in self._jobs:
+                self._refused(str(error), [text])
         except Exception as error:  # noqa: BLE001 - prevent private text leaking from tasks
+            if task not in self._jobs:
+                return
             self._partial.pop(text, None)
             retry = self._pending.pop(text, False)
             if not self._on_screen([text]):
@@ -595,7 +609,7 @@ class Blocks:
                 return
             self._failed = reason
         else:
-            if asyncio.current_task() in self._jobs:
+            if task in self._jobs:
                 self._publish(cache, text, result)
         finally:
             if task:

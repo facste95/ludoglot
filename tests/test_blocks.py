@@ -402,3 +402,87 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
                 await blocks.wait_for_labels()
                 self.assertEqual(blocks.items, [block("[ok]", TOP)])
                 self.assertFalse(blocks.problem)
+
+    async def test_cancelled_error_cannot_refuse_the_replacement_request(self) -> None:
+        started = asyncio.Event()
+
+        async def late(_: str) -> str:
+            if started.is_set():
+                await asyncio.sleep(0)
+                return "new"
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise CliError("Old refusal") from None
+            raise AssertionError
+
+        blocks = live.Blocks(late)
+        self.addAsyncCleanup(blocks.close)
+        blocks.feed([block(KEYS, TOP)], snapshot=True)
+        await asyncio.wait_for(started.wait(), TIMEOUT)
+        blocks.pause()
+        blocks.feed([block(KEYS, TOP)], snapshot=True)
+        await blocks.wait_for_labels()
+        self.assertFalse(blocks.problem)
+        self.assertEqual(blocks.items, [block("new", TOP)])
+
+    async def test_failed_snapshot_can_be_repeated_without_a_pause(self) -> None:
+        attempts = 0
+
+        async def translate(_: str) -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise CliError("Temporary failure")
+            return "OK"
+
+        blocks = live.Blocks(translate)
+        self.addAsyncCleanup(blocks.close)
+        blocks.feed([block(KEYS, TOP)], snapshot=True)
+        await blocks.wait_for_labels()
+        self.assertTrue(blocks.problem)
+        blocks.feed([block(KEYS, TOP)], snapshot=True)
+        await blocks.wait_for_labels()
+        self.assertEqual(blocks.items, [block("OK", TOP)])
+        self.assertFalse(blocks.problem)
+
+    async def test_unexpected_page_error_falls_back_once(self) -> None:
+        attempts = 0
+
+        async def batch(lines: list[str]) -> dict[str, str]:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise KeyError("private")
+            return {}
+
+        blocks = self.session(translate_page=batch, page_from=2)
+        blocks.feed([block(KEYS, TOP), block(DOOR, LEFT)], snapshot=True)
+        await blocks.wait_for_labels()
+        self.assertEqual(attempts, 1)
+        self.assertEqual(blocks.items, [translated(KEYS, TOP), translated(DOOR, LEFT)])
+
+    async def test_cancelled_batch_cannot_block_a_new_snapshot(self) -> None:
+        started = asyncio.Event()
+
+        async def batch(lines: list[str]) -> dict[str, str]:
+            if started.is_set():
+                await asyncio.sleep(0)
+                return {line: "new" for line in lines}
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise CliError("Old refusal") from None
+            raise AssertionError
+
+        blocks = self.session(translate_page=batch, page_from=2)
+        page = [block(KEYS, TOP), block(DOOR, LEFT)]
+        blocks.feed(page, snapshot=True)
+        await asyncio.wait_for(started.wait(), TIMEOUT)
+        blocks.pause()
+        blocks.feed(page, snapshot=True)
+        await blocks.wait_for_labels()
+        self.assertFalse(blocks.problem)
+        self.assertEqual(blocks.items, [block("new", TOP), block("new", LEFT)])

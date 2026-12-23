@@ -182,6 +182,26 @@ class PacingTest(unittest.IsolatedAsyncioTestCase):
         await self.show(live, KEYS)
         self.assertEqual(live.text, f"new {KEYS}")
 
+    async def test_cancelled_line_cannot_poison_a_new_request(self) -> None:
+        started = asyncio.Event()
+
+        async def late(line: str) -> str:
+            if started.is_set():
+                return "new"
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise RuntimeError("cancelled transport") from None
+            raise AssertionError
+
+        live = Live(late, supersede=True)
+        self.addAsyncCleanup(live.close)
+        self.confirm(live, KEYS)
+        await asyncio.wait_for(started.wait(), TIMEOUT)
+        self.confirm(live, DOOR)
+        await self.until(lambda: live.text == "new")
+
 
 class RecognizeTimeoutTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_session_can_shorten_the_reading_timeout(self) -> None:
