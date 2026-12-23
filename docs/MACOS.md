@@ -46,15 +46,15 @@ This version uses `CGWindowListCreateImage`, a CoreGraphics function deprecated 
 
 - An Apple Silicon Mac (`arm64`) with **macOS 14+** and the Xcode Command Line Tools (`clang`, `swiftc`, `codesign`).
 - `uv` with managed Python **3.12** available locally (`uv python find --offline --managed-python 3.12`).
-- The official macOS arm64 archive of `llama.cpp` **b13604**, `llama-b13604-bin-macos-arm64.tar.gz` ([Release b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604)). The script always verifies the SHA-256 `6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a`.
+- [CMake](https://cmake.org) (`brew install cmake`), and a connection the first time, to download the `llama.cpp` source.
 
 ### Build (`macos/build.sh`)
 
 ```bash
-bash macos/build.sh /path/to/llama-b13604-bin-macos-arm64.tar.gz
+bash macos/build.sh
 ```
 
-The script compiles the SwiftUI and AppKit app and bundles standalone Python 3.12 from `uv` and the arm64 `llama-server` with its `.dylib` libraries and the `LICENSE`. It applies an **ad hoc** signature (`codesign --sign -`) without bypassing macOS protections. The output paths have not changed.
+The script compiles the SwiftUI and AppKit app and bundles standalone Python 3.12 from `uv` and the `llama-server` engine. It applies an **ad hoc** signature (`codesign --sign -`) without bypassing macOS protections. The first time, `macos/engine.sh` builds `llama-server` from the pinned `llama.cpp` **b13604** source and keeps it in `out/engine-b13604/`. It leaves out the web interface, HTTPS and the remote backend, which Ludoglot does not use.
 
 - `out/Ludoglot.app`
 - `out/Ludoglot-macOS-arm64.zip`

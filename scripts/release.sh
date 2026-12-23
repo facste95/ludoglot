@@ -8,15 +8,6 @@ root=$PWD
 upload=yes
 if [[ "${1:-}" == --build-only ]]; then upload=no; fi
 
-llama=b13604
-archive=$root/out/llama-$llama-bin-macos-arm64.tar.gz
-mkdir -p out
-if [[ ! -f "$archive" ]]; then
-    curl -fL --retry 3 -o "$archive.part" \
-        "https://github.com/ggml-org/llama.cpp/releases/download/$llama/$(basename "$archive")"
-    mv "$archive.part" "$archive"
-fi
-
 git fetch --quiet origin main
 commit=$(git rev-parse origin/main)
 temp=$(mktemp -d)
@@ -34,9 +25,11 @@ if [[ $upload == yes ]] && (cd "$root" && gh release view "v$version" > /dev/nul
 fi
 
 npm ci --silent
+# Before the checks, because some of them measure time.
+bash macos/engine.sh > "$temp/engine.log" 2>&1 || { tail -40 "$temp/engine.log"; exit 1; }
 npm run check > "$temp/check.log" 2>&1 &
 check=$!
-bash macos/build.sh "$archive" > "$temp/build.log" 2>&1 &
+bash macos/build.sh > "$temp/build.log" 2>&1 &
 build=$!
 failed=no
 wait "$check" || { tail -40 "$temp/check.log"; failed=yes; }

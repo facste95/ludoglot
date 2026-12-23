@@ -79,23 +79,20 @@ The plugin ZIP (`out/Ludoglot.zip`) contains no native binaries or model weights
 
 `Ludoglot.app` contains the following components. The license texts are in [macos/licenses](macos/licenses) and are copied to `Ludoglot.app/Contents/Resources/licenses/`.
 
-### Engine, from `llama-b13604-bin-macos-arm64.tar.gz`
+### Engine, from the `llama.cpp` b13604 source
 
-`llama-server` and its libraries come unmodified from the [official b13604 release](https://github.com/ggml-org/llama.cpp/releases/tag/b13604), verified with SHA-256 `6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a`.
+`macos/engine.sh` builds `llama-server` from commit [`eab7ba7`](https://github.com/ggml-org/llama.cpp/tree/eab7ba7ffcc21ecc0ec05004cf14c7ebdfc3cb2d), without changes to the source. The build leaves out the web interface with its npm packages, HTTPS with BoringSSL, and the RPC backend.
 
 | Component | License | Text |
 |---|---|---|
 | llama.cpp and ggml | `MIT` | `engine/llama.cpp.txt` |
-| BoringSSL `0.20261208.0` | `Apache-2.0` and others, in the text | `engine/boringssl.txt` |
+| sgemm from llamafile, YaRN (inside ggml) | `MIT` | `engine/ggml-parts.txt` |
 | cpp-httplib | `MIT` | `engine/cpp-httplib.txt` |
 | nlohmann/json | `MIT` | `engine/nlohmann-json.txt` |
 | Wuffs | `MIT` and `Apache-2.0` | `engine/wuffs.txt` |
 | miniaudio | Public domain or `MIT-0` | `engine/miniaudio.txt` |
 | sha256, xxHash, rotate-bits | Public domain, `BSD-2-Clause`, `MIT` | `engine/sha256.txt`, `engine/xxhash.txt`, `engine/rotate-bits.txt` |
 | sha1, subprocess.h | Public domain | No notice required |
-| llama.cpp web interface | `MIT`, plus the bundled npm packages | `engine/llama-ui.txt` |
-
-> **To complete before a public release.** The official file contains the llama.cpp web interface. Ludoglot turns it off with `--no-ui`, but the code stays in the binary. The notices of the interface's individual npm packages have not been collected yet, and one of them, `@ggml-org/llama-brand`, also declares `CC-BY-NC-4.0`. The cleanest solution is to build `llama-server` without the interface.
 
 ### Python 3.12, from `python-build-standalone` through `uv`
 

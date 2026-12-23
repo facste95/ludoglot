@@ -1,11 +1,8 @@
 #!/bin/bash
-# Local Apple Silicon test build. Use a standalone Python 3.12 from uv and
-# llama-b13604-bin-macos-arm64.tar.gz from the official llama.cpp release.
+# Build the Apple Silicon app with a standalone Python 3.12 from uv and the engine of engine.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:?Pass the macOS arm64 llama.cpp b13604 archive}
-expected=6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a
-[[ $(shasum -a 256 "$archive" | cut -d' ' -f1) == "$expected" ]] || { echo "Invalid archive"; exit 1; }
+engine=$(bash macos/engine.sh)
 python=$(uv python find --offline --managed-python 3.12)
 prefix=$("$python" -I -c 'import sys;print(sys.base_prefix)')
 sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
@@ -59,9 +56,7 @@ shutil.copytree(src,dst,ignore=shutil.ignore_patterns("__pycache__","*.pyc","sit
 PY
 # uv writes its own folder in this file. The app must not contain paths of this Mac.
 sed -i '' "s#$prefix#/install#g" "$res/python/lib/python3.12/"_sysconfigdata_*.py
-tar -xzf "$archive" -C "$temp"
-runtime="$temp/llama-b13604"
-cp -L "$runtime/llama-server" "$runtime/"*.1.dylib "$runtime/libllama-server-impl.dylib" "$runtime/LICENSE" "$res/engine/"
+cp "$engine/llama-server" "$engine/LICENSE" "$res/engine/"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
 if [[ -d out/Ludoglot.app ]]; then mv out/Ludoglot.app "$temp/previous.app"; fi

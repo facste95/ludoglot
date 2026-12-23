@@ -86,10 +86,10 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs linting, type checks and tests, and leaves the plugin in `out/Ludoglot.zip`. The Mac app also needs the Xcode Command Line Tools and the `llama.cpp` archive named in the [Mac guide](docs/MACOS.md#1-local-build-and-automated-test).
+`npm run check` runs linting, type checks and tests, and leaves the plugin in `out/Ludoglot.zip`. The Mac app also needs the Xcode Command Line Tools and CMake. The first build compiles the `llama.cpp` engine, as explained in the [Mac guide](docs/MACOS.md#1-local-build-and-automated-test).
 
 ```bash
-bash macos/build.sh /path/to/llama-b13604-bin-macos-arm64.tar.gz
+bash macos/build.sh
 ```
 
 ### Publishing a version

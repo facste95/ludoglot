@@ -9,7 +9,7 @@ Newest versions come first. Each section becomes the release notes on GitHub.
 - On Mac, panels share the space between the edges. When a translation gets longer, the column first reduces the space between paragraphs and then the text size.
 - Long pages stay visible for 3.5 to 18 seconds, depending on the amount of text. On Deck, labels scroll by whole lines and a new reading starts from the beginning.
 - Cached translations from earlier versions are recalculated on first use. Saved glossaries and screens remain available.
-- The Mac app has its own icon.
+- The Mac app has its own icon. Its engine is built without the web interface of `llama.cpp`, which Ludoglot never used.
 - Ludoglot's code is under the MIT license. The packages contain the licenses of the components they include.
 
 ## 0.4.6
