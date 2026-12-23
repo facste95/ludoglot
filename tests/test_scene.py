@@ -223,3 +223,16 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         # Another page replaces everything at once.
         scene.page([{"text": "The boat", "box": [0.5, 0.5, 0.2, 0.04]}], area, lambda: b"")
         self.assertEqual(scene.texts, ["The boat"])
+
+    async def test_one_shot_reading_does_not_restore_a_removed_choice(self) -> None:
+        scene = await self.scene()
+        rows = [
+            {"text": text, "box": [0.1, 0.1 + i * 0.2, 0.4, 0.04]}
+            for i, text in enumerate(("Save", "Load", "Quit"))
+        ]
+        area = [0.0, 0.0, 1.0, 1.0]
+        scene.page(rows, area, lambda: b"", snapshot=True)
+        await scene.blocks.wait_for_labels()
+        self.assertFalse(scene.unchanged(rows[:2], area, exact=True))
+        scene.page(rows[:2], area, lambda: b"", snapshot=True)
+        self.assertEqual(scene.texts, ["Save", "Load"])

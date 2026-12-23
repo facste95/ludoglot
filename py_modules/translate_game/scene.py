@@ -359,7 +359,8 @@ class Scene:
         """
         self.sync()
         found = self._located(lines, area)
-        if found and self.area == area:
+        # Only continuous capture has a next frame to retire a missing line.
+        if not snapshot and found and self.area == area:
             found += _missed(self.lines, found)
         self.lines = found
         self.area = area
