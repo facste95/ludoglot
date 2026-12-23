@@ -34,8 +34,6 @@ Published packages are on the [Releases](../../releases) page. If it is empty, y
 | Mac | `Ludoglot-<version>-Mac-Apple-Silicon.zip` | Apple Silicon, macOS 14 or later |
 | Steam Deck | `Ludoglot-<version>-Steam-Deck-Decky-Loader.zip` | [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) already installed |
 
-In 0.5.0 the two files are named `Ludoglot-macOS-arm64.zip` (Mac) and `Ludoglot.zip` (Decky Loader).
-
 `SHA256SUMS` contains the checksums of both archives. To check one, run `shasum -a 256 <file>` and compare the result.
 
 ### Mac
@@ -52,7 +50,7 @@ If something goes wrong, the [Mac guide](docs/MACOS.md) covers permissions, shor
 ### Steam Deck
 
 1. Copy the Decky Loader ZIP to the Deck.
-2. In Gaming Mode, open Decky, turn on developer mode and choose **Install Plugin from ZIP**. If an older version is installed, uninstall it first. Models and glossaries are kept.
+2. In Gaming Mode, open Decky, turn on developer mode and choose **Install Plugin from ZIP**.
 3. Start an offline game and open **Ludoglot** from the Quick Access menu (`...`).
 4. In **Installation on this Deck**, install **Hy-MT3 1.8B**.
 5. Turn on **Confirm offline play**, press **Start** and close the menu.

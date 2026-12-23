@@ -21,7 +21,7 @@ The interface is in English. This guide gives the names of the controls as they 
 
 ## Trying the ready-made version
 
-Published files are on the [Releases](../../../releases) page: the ZIP with `Mac-Apple-Silicon` in its name contains the app, the one with `Decky-Loader` is for Steam Deck. In 0.5.0 they are called `Ludoglot-macOS-arm64.zip` and `Ludoglot.zip`. To check a file, run `shasum -a 256` on it and compare the result with its line in `SHA256SUMS`.
+Published files are on the [Releases](../../../releases) page: the ZIP with `Mac-Apple-Silicon` in its name contains the app, the one with `Decky-Loader` is for Steam Deck. To check a file, run `shasum -a 256` on it and compare the result with its line in `SHA256SUMS`.
 
 For the first test, use a still screen with a simple English sentence and stay offline.
 
