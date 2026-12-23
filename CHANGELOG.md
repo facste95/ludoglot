@@ -1,52 +1,52 @@
-# Novità
+# Changelog
 
-Le versioni più recenti sono in alto. Il testo di ogni sezione diventa la nota della release su GitHub.
+Newest versions come first. Each section becomes the release notes on GitHub.
 
 ## 0.5.0
 
-- Nei dialoghi Ludoglot riconosce i nomi di chi parla e alcuni luoghi composti. In italiano il giocatore indicato come `YOU` diventa `TU`. Il glossario personale ha la precedenza.
-- Hy-MT3 distribuisce le richieste locali in base alla lunghezza dei testi. In italiano alcune voci di salvataggio, caricamento e impostazioni vengono tradotte direttamente quando la schermata contiene più indizi concordanti.
-- Su Mac i pannelli si dividono lo spazio tra i bordi. Quando una traduzione si allunga, la colonna riduce prima lo spazio fra i paragrafi e poi il corpo del testo.
-- Le pagine lunghe restano visibili da 3,5 a 18 secondi secondo la quantità di testo. Su Deck le etichette scorrono per righe intere e una nuova lettura parte dall’inizio.
-- Le traduzioni in cache delle versioni precedenti vengono ricalcolate al primo utilizzo. I glossari e le schermate salvate restano disponibili.
-- L’app per Mac ha la sua icona.
-- Il codice di Ludoglot ha la licenza MIT. I pacchetti contengono le licenze dei componenti inclusi.
+- In dialogue, Ludoglot recognizes the names of speakers and some multi-word places. In Italian, the player shown as `YOU` becomes `TU`. Your own glossary takes precedence.
+- Hy-MT3 spreads local requests according to text length. In Italian, some save, load and settings entries are translated directly when the screen gives several matching clues.
+- On Mac, panels share the space between the edges. When a translation gets longer, the column first reduces the space between paragraphs and then the text size.
+- Long pages stay visible for 3.5 to 18 seconds, depending on the amount of text. On Deck, labels scroll by whole lines and a new reading starts from the beginning.
+- Cached translations from earlier versions are recalculated on first use. Saved glossaries and screens remain available.
+- The Mac app has its own icon.
+- Ludoglot's code is under the MIT license. The packages contain the licenses of the components they include.
 
 ## 0.4.6
 
-- **Spazio per le traduzioni** — Prima di allargare un’etichetta, Ludoglot cerca bordi e icone ai lati del testo originale. Le etichette vicine si dividono lo spazio libero e rispettano anche prezzi e valori rimasti in lingua originale. Su Mac un paragrafo troppo lungo per il pannello prosegue a pagine.
-- **Colori** — Il testo automatico punta a un [contrasto di almeno 4,5 a 1](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) sullo sfondo stimato. Quando possibile schiarisce o scurisce la tinta originale. Trasparenza e colori manuali possono ridurre il contrasto effettivo.
-- **Qualità** — Pulizia delle letture OCR e protezione di tasti, combinazioni e segnaposto. Hy-MT3 controlla i numeri, ritenta le risposte ripetitive e usa termini italiani specifici quando riconosce le etichette dei comandi o della schermata Expansion. Il glossario personale ha la precedenza. Le traduzioni in cache precedenti alla 0.4.6 verranno ricalcolate.
-- **Google** — In **Modes → Translation → Character limit per session** scegli il limite locale. Il valore iniziale è 10.000 caratteri. Si azzera con una nuova sessione. Controlla la [quota mensile](https://cloud.google.com/translate/pricing) a parte. Per evitare servizi a consumo usa Hy-MT3 e lascia disattivate le analisi esterne.
-- **Prove** — Le [verifiche su Mac](docs/PROVA-MAC.md) includono *Disco Elysium* e *Writ of Flight*. Il [plugin Deck](docs/PROVA-DECK.md) è stato provato in simulazione.
+- **Room for translations.** Before widening a label, Ludoglot looks for edges and icons on either side of the original text. Neighboring labels share the free space and also respect prices and values left in the original language. On Mac, a paragraph too long for its panel continues on further pages.
+- **Colors.** Automatic text aims for a [contrast of at least 4.5 to 1](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) against the estimated background. When possible it lightens or darkens the original hue. Transparency and manual colors can lower the actual contrast.
+- **Quality.** OCR readings are cleaned up, and keys, key combinations and placeholders are protected. Hy-MT3 checks numbers, retries repetitive answers and uses specific Italian terms when it recognizes the labels of the controls or of the Expansion screen. Your own glossary takes precedence. Translations cached before 0.4.6 will be recalculated.
+- **Google.** Choose the local limit in **Modes → Translation → Character limit per session**. It starts at 10,000 characters and resets with each new session. Check your [monthly quota](https://cloud.google.com/translate/pricing) separately. To avoid metered services, use Hy-MT3 and leave external analysis off.
+- **Tests.** The [checks on Mac](docs/MACOS.md) include *Disco Elysium* and *Writ of Flight*. The [Deck plugin](docs/STEAM-DECK.md) was tested in simulation.
 
 ## 0.4.5
 
-- **Google Translate · Cloud API** in **Modes → Translation** su Mac e Deck. Usa [Cloud Translation Basic v2](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) con una chiave personale e il consenso per la sessione. Può comportare [costi per carattere](https://cloud.google.com/translate/pricing). Il traduttore riceve solo testo inglese. L'OCR resta locale e Hy-MT3 resta la scelta iniziale.
-- **Enhanced OCR sul Deck** in **Screen**. Aumenta il contrasto zona per zona e ingrandisce il testo per Tesseract. È facoltativo perché richiede più CPU. Le coordinate e i colori degli overlay seguono l'immagine originale.
-- **Testo piccolo su Mac.** La cattura conserva i pixel Retina. Le immagini fino a 2,3 megapixel vengono ingrandite prima della lettura. Apple Vision riceve come suggerimenti le voci inglesi del glossario del gioco, utili per nomi propri e luoghi.
-- **Comandi e dati variabili.** Google e Hy-MT3 lasciano intatti tasti come `[A]`, `[RB]` e segnaposto come `{count}`. Nel confronto delle schermate, un cambio di tasto, prezzo o negazione può rendere nuova una frase anche se il resto è identico.
-- **Verifiche.** Su Mac, prova con finestre sintetiche e Hy-MT3, più una nuova lettura di 14 catture di *Disco Elysium* con i tre schemi già salvati. Il test di Google usa risposte simulate e verifica le dieci destinazioni, le richieste multiple, gli errori e i consensi.
+- **Google Translate · Cloud API** in **Modes → Translation** on Mac and Deck. It uses [Cloud Translation Basic v2](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) with your own key and consent for the session. It can involve [per-character costs](https://cloud.google.com/translate/pricing). The translator receives English text only. OCR stays local and Hy-MT3 remains the default.
+- **Enhanced OCR on Deck** in **Screen**. It raises contrast area by area and enlarges the text for Tesseract. It is optional because it uses more CPU. Overlay coordinates and colors follow the original image.
+- **Small text on Mac.** Capture keeps Retina pixels. Images up to 2.3 megapixels are enlarged before reading. Apple Vision receives the English entries of the game's glossary as hints, which helps with proper names and places.
+- **Controls and changing data.** Google and Hy-MT3 leave keys such as `[A]` and `[RB]` and placeholders such as `{count}` untouched. When screens are compared, a changed key, price or negation can make a sentence count as new even if the rest is identical.
+- **Checks.** On Mac, a test with synthetic windows and Hy-MT3, plus a new reading of 14 *Disco Elysium* captures with the three layouts already saved. The Google test uses simulated answers and covers the ten target languages, multiple requests, errors and consent.
 
 ## 0.4.0
 
-- **Una colonna è un solo riquadro.** Battute, scelte e descrizioni di una colonna condividono uno sfondo e una dimensione. Le voci di menu e i pulsanti restano separati.
-- **Riconosce la schermata.** **Deep analysis** dà un nome alla schermata (`Dialogue`, `Pause menu - Settings`) e alle sue zone, e ne misura posizioni e colori. Dalla volta dopo il riconoscimento avviene sul dispositivo in circa un millesimo di secondo, senza modello né richieste. Funziona con ogni modo di lettura.
-- **Colori del gioco.** Ogni testo usa il colore e lo sfondo dell'originale, corretti solo se illeggibili. Su Mac in **Screens** puoi fissare i tuoi colori per ogni zona.
-- **On input.** Ludoglot legge dopo ogni tasto, clic o pulsante del controller, senza un intervallo fisso. Durante un'azione prolungata nasconde le traduzioni.
-- **Spegni e riaccendi.** Un pulsante e una scorciatoia fermano lettura e traduzioni in ogni modo, senza scaricare il modello.
-- **Scorciatoie libere.** Registri le combinazioni che vuoi da tastiera o dal controller collegato, che compare con il suo nome.
-- **Meno sfarfallio.** Su una schermata ferma le piccole differenze di lettura non cambiano più il testo tradotto.
+- **One column, one panel.** The lines, choices and descriptions of a column share one background and one size. Menu entries and buttons stay separate.
+- **Recognizes the screen.** **Deep analysis** names the screen (`Dialogue`, `Pause menu - Settings`) and its areas, and measures their positions and colors. From the next time on, recognition happens on the device in about a millisecond, with no model and no requests. It works with every reading mode.
+- **The game's colors.** Each text uses the color and background of the original, corrected only if unreadable. On Mac, you can set your own colors for each area in **Screens**.
+- **On input.** Ludoglot reads after every key, click or controller button, with no fixed interval. It hides translations during prolonged action.
+- **Turn off and on again.** A button and a shortcut stop reading and translation in every mode, without unloading the model.
+- **Free choice of shortcuts.** Record the combinations you want from the keyboard or the connected controller, which appears under its own name.
+- **Less flicker.** On a still screen, small differences between readings no longer change the translated text.
 
 ## 0.3.0
 
-- **Traduce paragrafi, non righe.** Le righe di una battuta o di una scelta vengono unite prima della traduzione. Le voci di menu restano separate.
-- **Risponde prima.** Le richieste partono insieme, ogni blocco compare appena è pronto e il modello locale mostra il testo mentre lo scrive.
-- **Deep analysis.** In lettura manuale un modello impara una volta la disposizione di ogni schermata. Poi il raggruppamento avviene sul dispositivo, senza altre richieste.
-- **Un solo comando.** Con una traduzione a schermo la pressione successiva traduce il testo nuovo. Se la pagina è la stessa la nasconde.
-- **Un errore non chiude la sessione.** In lettura manuale vedi il motivo e puoi ripetere il comando.
-- **Niente analisi automatica degli stili.** Restano le tue scelte di carattere, dimensione, colori e opacità in **Base style**.
+- **Translates paragraphs, not lines.** The lines of a speech or a choice are joined before translation. Menu entries stay separate.
+- **Answers sooner.** Requests start together, each block appears as soon as it is ready, and the local model shows text while writing it.
+- **Deep analysis.** In manual reading, a model learns the layout of each screen once. After that, grouping happens on the device with no further requests.
+- **A single command.** With a translation on screen, the next press translates the new text. If the page is the same, it hides the translation.
+- **An error does not end the session.** In manual reading you see the reason and can repeat the command.
+- **No automatic style analysis.** Your choices of font, size, colors and opacity remain in **Base style**.
 
 ## 0.2.0
 
-- Prima versione con il nome Ludoglot per macOS e Decky. Aree personalizzate, sezione **Modes** e glossario con regole proprie e del modello.
+- First version named Ludoglot, for macOS and Decky. Custom areas, the **Modes** section, and a glossary with your own rules and the model's.
