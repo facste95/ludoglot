@@ -178,6 +178,15 @@ async def _translate_free(text: str, translate: Translate) -> str:
     return before + await translate(words, {}) + after
 
 
+def expected(text: str, rules: dict[str, str]) -> str:
+    """The text with every term already replaced. A rule can add or remove a number."""
+    result, start = "", 0
+    for term in _find(text, rules, re.IGNORECASE):
+        result += text[start : term.start] + rules[term.phrase]
+        start = term.end
+    return result + text[start:]
+
+
 def fixed(text: str, rules: dict[str, str]) -> str | None:
     """The translation of a text made only of glossary terms, which needs no model."""
     terms = _find(text, rules, re.IGNORECASE)
@@ -218,7 +227,10 @@ CONTROL = re.compile(
 QUOTED_CONTROL = re.compile(
     r"\b(?i:PRESS|TAP|HOLD|HIT|USE|PUSH)\s+(['‘’\"“][A-Z0-9]['’\"”])(?=\s|$|[.,!?:;])"
 )
-NUMBER_TOKEN = re.compile(r"(?:(?<![0-9])(\+)|(?<!\w)([−-]))?((?<!\w)\d+(?:[.,]\d+)*)(?:\s*(%))?")
+# A quantity can follow its sign, as in "x15" and "×3".
+NUMBER_TOKEN = re.compile(
+    r"(?:(?<![0-9])(\+)|(?<!\w)([−-]))?((?:(?<!\w)|(?<=\b[xX]))\d+(?:[.,]\d+)*)(?:\s*(%))?"
+)
 _LIGATURES = str.maketrans(
     {"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
 )

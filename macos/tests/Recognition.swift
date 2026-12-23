@@ -24,6 +24,26 @@ extension Check {
     precondition(expired?.timedOut == true)
   }
 
+  /// Only the pixels inside the area that is read can make two frames different.
+  static func checkFingerprint() {
+    func frame(_ x: Int, _ y: Int) -> CGImage {
+      let context = CGContext(
+        data: nil, width: 101, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+      context.setFillColor(.white)
+      // CoreGraphics counts rows from the bottom.
+      context.fill(CGRect(x: x, y: 39 - y, width: 1, height: 1))
+      return context.makeImage()!
+    }
+    let area = CGRect(x: 10, y: 5, width: 50, height: 20)
+    let base = WindowOCR.fingerprint(frame(0, 0), area)
+    precondition(base != nil && base == WindowOCR.fingerprint(frame(60, 5), area), "outside")
+    for (x, y) in [(10, 5), (59, 24), (30, 12)] {
+      precondition(base != WindowOCR.fingerprint(frame(x, y), area), "inside \(x) \(y)")
+    }
+    precondition(WindowOCR.fingerprint(frame(0, 0), CGRect(x: 90, y: 0, width: 50, height: 5)) == nil)
+  }
+
   /// Small print on a frame without Retina pixels. Its boxes must still refer to that frame.
   static func checkSmallPrint() {
     checkSmallPrint("The merchant refuses to trade", points: 16, accurate: false)
@@ -116,6 +136,27 @@ extension Check {
       precondition(abs(top - 220 / size.height) < 0.04 && result.picture == nil)
       precondition((line["background"] as? String)?.count == 7, "flat background without an image")
     }
+    // The same pixels are not read twice, and one changed word is.
+    func again() async -> (WindowOCR.Result?, TimeInterval) {
+      let start = Date()
+      let result = await Task.detached(priority: .userInitiated) {
+        WindowOCR.scan(game, band: "whole", picture: false, timeout: 3)
+      }.value
+      return (result, Date().timeIntervalSince(start))
+    }
+    let first = await again()
+    let second = await again()
+    precondition(second.0?.text == first.0?.text && second.0?.lines.count == first.0?.lines.count)
+    print("Still frame", first.1, "then", second.1)
+    let added = NSTextField(labelWithString: "OPEN THE DOOR")
+    added.font = .boldSystemFont(ofSize: 20)
+    added.textColor = .white
+    added.frame = NSRect(x: 40, y: 20, width: 300, height: 30)
+    window.contentView?.addSubview(added)
+    window.display()
+    try await pause(0.25)
+    let changed = await again()
+    precondition(changed.0?.text.contains("OPEN THE DOOR") == true, "a changed frame is read again")
   }
 }
 

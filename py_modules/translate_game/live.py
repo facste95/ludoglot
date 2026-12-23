@@ -266,6 +266,7 @@ class Blocks:
         self._retry: dict[str, float] = {}
         self._next = 0.0
         self._previous: set[str] = set()
+        self._earlier: set[str] = set()  # The reading before, to tell what has left the screen.
         self._visible: list[Block] = []
         self._cache: dict[str, str] = {}
         self._numeric: dict[tuple[str, ...], str] = {}
@@ -281,6 +282,9 @@ class Blocks:
         self._failed = ""
         self._closed = False
         self.problem = ""  # Why a one-shot reading is incomplete. The session goes on.
+        self._limits: dict[asyncio.Task[Any], asyncio.Timeout] = {}
+        # Tells the texts whose translation depends on the scene, so another day it can be wrong.
+        self.passing: Callable[[str], bool] = lambda _: False
 
     def _lookup(self, text: str) -> str:
         if text in self._shown:
@@ -320,11 +324,18 @@ class Blocks:
         if self.memory:
             new = confirmed - self._shown.keys()
             missing = new - self._cache.keys() - self._pending.keys()
+            missing = {text for text in missing if not self.passing(text)}
             if missing:
                 hits = self.memory.read(missing)
                 for key, translation in hits.items():
                     self._remember(self._cache, key, translation)
-            self._touched.update({key: self._cache[key] for key in new if key in self._cache})
+            self._touched.update(
+                {
+                    key: self._cache[key]
+                    for key in new
+                    if key in self._cache and not self.passing(key)
+                }
+            )
         self._shown = {text: value for text in confirmed if (value := self._lookup(text))}
         # Preserve order for stable neighbours even as a changing HUD adds new work.
         remaining = confirmed - self._shown.keys()
@@ -339,11 +350,13 @@ class Blocks:
         for row in self._visible:
             if row["text"] in remaining:
                 self._pending.setdefault(row["text"], snapshot)
-        if snapshot:
-            # Nobody will read these answers, and the new page needs their place in the queue.
-            for task, job in list(self._jobs.items()):
-                if remaining.isdisjoint(job):
-                    self._drop(task)
+        # Nobody will read these answers, and the new page needs their place in the queue. An
+        # automatic reading can miss a line once, so there it must be gone from two of them.
+        wanted = remaining if snapshot else remaining | current | self._earlier
+        for task, job in list(self._jobs.items()):
+            if wanted.isdisjoint(job):
+                self._drop(task)
+        self._earlier = current
         self._pump()
 
     def _drop(self, task: asyncio.Task[None]) -> None:
@@ -389,6 +402,15 @@ class Blocks:
         elif raw:
             result["phase"] = "filtered"
         return result
+
+    @property
+    def confirmed(self) -> list[str]:
+        """The texts of the page that are no longer changing, in screen order."""
+        return [row["text"] for row in self._visible]
+
+    def known(self, text: str) -> str:
+        """The translation already made in this session, if any."""
+        return self._lookup(text)
 
     @property
     def partial(self) -> bool:
@@ -437,7 +459,7 @@ class Blocks:
 
     def _publish(self, cache: dict[str, str], text: str, result: str) -> None:
         self._remember(cache, text, result)
-        if self.memory and cache is self._cache:
+        if self.memory and cache is self._cache and not self.passing(text):
             self._touched[text] = result
             if len(self._touched) >= MAX_BLOCKS:
                 self._flush()
@@ -525,7 +547,7 @@ class Blocks:
             async with asyncio.timeout(self._timeout):
                 results = await self._translate_page(page) if self._translate_page else None
         except (CliError, TranslationError) as error:
-            self._refused(str(error))
+            self._refused(str(error), page)
             return
         except (RuntimeError, ValueError, OSError):
             # A transport error should not add another large request.
@@ -544,15 +566,20 @@ class Blocks:
 
     async def _single(self, text: str) -> None:
         cache = self._cache
+        task = asyncio.current_task()
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(self._timeout) as limit:
+                if task:
+                    self._limits[task] = limit
                 result = await self._translate(text)
         except (CliError, TranslationError) as error:
-            self._refused(str(error))
+            self._refused(str(error), [text])
         except Exception as error:  # noqa: BLE001 - prevent private text leaking from tasks
             self._partial.pop(text, None)
             retry = self._pending.pop(text, False)
-            if retry and any(row["text"] == text for row in self._visible):
+            if not self._on_screen([text]):
+                return  # It left the screen. If it comes back, it is asked for again.
+            if retry:
                 self._pending[text] = False
                 return
             reason = (
@@ -570,9 +597,26 @@ class Blocks:
         else:
             if asyncio.current_task() in self._jobs:
                 self._publish(cache, text, result)
+        finally:
+            if task:
+                self._limits.pop(task, None)
 
-    def _refused(self, reason: str) -> None:
+    def restart_limit(self) -> None:
+        """Give the current request its whole time, after it has waited for another one."""
+        task = asyncio.current_task()
+        if task and (limit := self._limits.get(task)):
+            limit.reschedule(asyncio.get_running_loop().time() + self._timeout)
+
+    def _on_screen(self, texts: list[str]) -> bool:
+        return any(row["text"] in texts for row in self._visible)
+
+    def _refused(self, reason: str, job: list[str]) -> None:
         """The assistant cannot work now, so the other requests would fail too."""
+        if not self._on_screen(job):
+            # Nobody waits for this answer. A lasting problem returns with the next request.
+            for text in job:
+                self._pending.pop(text, None)
+            return
         if not self._snapshot:
             self._failed = reason
             return
@@ -599,6 +643,7 @@ class Blocks:
     def pause(self) -> None:
         self._flush()
         self._previous.clear()
+        self._earlier.clear()
         self._singles.clear()
         self._batch_limit = MAX_BLOCKS
         self._retry.clear()

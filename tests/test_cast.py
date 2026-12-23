@@ -120,6 +120,11 @@ class CastTest(unittest.TestCase):
         self.assertEqual(speaker_label("KIM KITSURAGI", "Italian", {}), "KIM KITSURAGI")
         self.assertEqual(speaker_label("1.", "Italian", {}), "1.")
 
+    def test_the_number_of_a_choice_is_not_a_speaker(self) -> None:
+        for lead in ("1. ", "1. - ", "2) ", "(3) "):
+            self.assertEqual(speaker(lead), "", lead)
+        self.assertEqual(speaker("HOPE - "), "HOPE")
+
     def test_dashes_do_not_make_a_new_text_but_signs_do(self) -> None:
         self.assertEqual(_key("about it -- I can't"), _key("about it — I can't"))
         self.assertEqual(_key("about it - I can't"), _key("about it -- I can't"))

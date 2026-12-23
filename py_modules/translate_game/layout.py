@@ -18,9 +18,9 @@ from .colors import distance, is_color, middle
 from .grouping import (
     BULLET,
     MAX_BLOCK,
-    NUMBERED,
     Line,
     block,
+    is_choice,
     joins,
     marker,
     paragraphs,
@@ -244,7 +244,7 @@ def _starts(group: list[Line], line: Line, zone: Zone) -> bool:
 
 def _part(unit: Line, rows: list[Line], zone: Zone) -> str:
     """The role of a unit. Below a description there can be choices, at any height."""
-    if zone["unit"] == "paragraph" and NUMBERED.match(unit.get("lead", "")):
+    if zone["unit"] == "paragraph" and is_choice(unit.get("lead", "")):
         return "choice"
     parts = zone.get("parts") or []
     roles = [part["role"] for part in parts]

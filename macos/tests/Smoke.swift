@@ -101,6 +101,7 @@ import SwiftUI
     state.analysis.provider = "off"
     state.translation.provider = "local"
     checkReaderChoice()
+    checkFingerprint()
     checkSmallPrint()
     try await checkDenseMenu()
     try await checkModes()

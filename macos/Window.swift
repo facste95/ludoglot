@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Vision
 
 struct GameWindow: Identifiable {
@@ -264,6 +265,36 @@ enum WindowOCR {
     }
   }
 
+  /// What the last reading depends on: the pixels, reduced to a fingerprint, and the options.
+  private struct Seen: Equatable {
+    let window: CGWindowID
+    let bounds: CGRect
+    let accurate: Bool
+    let vocabulary: [String]
+    let pixels: SHA256.Digest
+  }
+  private static let lock = NSLock()
+  private static var last: (seen: Seen, result: Result)?
+
+  /// The fingerprint of a part of an image. It keeps no pixels.
+  static func fingerprint(_ image: CGImage, _ bounds: CGRect) -> SHA256.Digest? {
+    guard image.bitsPerPixel % 8 == 0, let data = image.dataProvider?.data,
+      let start = CFDataGetBytePtr(data)
+    else { return nil }
+    defer { withExtendedLifetime(data) {} }
+    let size = image.bitsPerPixel / 8, row = image.bytesPerRow
+    guard bounds.minX >= 0, bounds.minY >= 0, Int(bounds.maxX) <= image.width,
+      Int(bounds.maxY) <= image.height, CFDataGetLength(data) >= row * (image.height - 1) + image.width * size
+    else { return nil }
+    var hash = SHA256()
+    for y in Int(bounds.minY)..<Int(bounds.maxY) {
+      hash.update(
+        bufferPointer: UnsafeRawBufferPointer(
+          start: start + y * row + Int(bounds.minX) * size, count: Int(bounds.width) * size))
+    }
+    return hash.finalize()
+  }
+
   static func scan(
     _ window: GameWindow, band: String, picture: Bool, timeout: Int, area: CGRect = Selection.unit,
     accurate: Bool = false, vocabulary: [String] = []
@@ -285,7 +316,20 @@ enum WindowOCR {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
       }
       guard let area = image.cropping(to: bounds) else { return nil }
-      return read(area, picture: picture, timeout: timeout, accurate: accurate, vocabulary: vocabulary)
+      // A menu or a still dialogue gives the same pixels again. Vision would only repeat itself.
+      let seen = picture
+        ? nil
+        : fingerprint(image, bounds).map {
+          Seen(
+            window: window.id, bounds: bounds, accurate: accurate, vocabulary: vocabulary, pixels: $0)
+        }
+      if let seen, let known = lock.withLock({ last?.seen == seen ? last?.result : nil }) {
+        return known
+      }
+      let result = read(
+        area, picture: picture, timeout: timeout, accurate: accurate, vocabulary: vocabulary)
+      if let seen, let result, !result.timedOut { lock.withLock { last = (seen, result) } }
+      return result
     }
   }
 

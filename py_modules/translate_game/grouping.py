@@ -24,6 +24,13 @@ SPLIT_WORD = re.compile(r"\w-$")
 BULLET = re.compile(r"[•·*>▶►–—-]")
 # "1. " or "2) ". The space keeps decimals such as "1.5 kg" out.
 NUMBERED = re.compile(r"\(?\d{1,2}[.):\]]\s*[–—-]?\s+(?=\S)")
+
+
+def is_choice(lead: str) -> bool:
+    """Tell whether what was kept apart from a text is the number of a choice."""
+    return bool(NUMBERED.match(lead + "."))  # The pattern needs the text that follows.
+
+
 # "RUBY — " or "LOGIC [Easy: Success] - ". Names are in capitals and the dash is spaced.
 SPEAKER = re.compile(
     r"(?=[^a-z\[(]*[A-ZÀ-Þ]{2})[A-ZÀ-Þ][A-ZÀ-Þ0-9 .,'’&/-]*(?:[\[(][^\])]{1,40}[\])]\s*)?\s?[–—-]\s+(?=\S)"

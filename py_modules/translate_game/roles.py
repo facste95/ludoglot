@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Callable
 from functools import partial
@@ -15,6 +16,7 @@ from .glossary import (
     _has_letters,
     clean_ocr,
     controls_preserved,
+    expected,
     fixed,
     has_controls,
     has_numbers,
@@ -24,6 +26,7 @@ from .glossary import (
     render,
     render_batch,
 )
+from .grouping import is_choice
 from .live import TRANSLATE_TIMEOUT
 from .narrative import SUMMARY_LIMIT, Narrative, decode_json_object
 from .preferences import MODES, STORY, base_style, flags, limits
@@ -32,6 +35,15 @@ from .runtime import LocalRuntime, is_degenerate, prompt
 
 PROSE_WORDS = 5  # Shorter texts are labels, which say nothing about the scene.
 PREVIOUS = 4  # Paragraphs of the page before, for names, gender and register.
+TURNS = 2  # Lines already translated that Hy-MT3 reads before a new one.
+TURNS_TEXT = 300  # Characters of these lines. Longer ones only slow the answer down.
+REPLY = 40  # A line this short depends on the one before, so it waits for its translation.
+SENTENCE = re.compile(r"[.!?…][\"'”’»*)]*$")
+
+
+def _is_prose(text: str) -> bool:
+    """Tell dialogue and descriptions from labels, which say nothing about the scene."""
+    return len(text.split()) >= PROSE_WORDS or bool(SENTENCE.search(text))
 
 
 class Role(NamedTuple):
@@ -163,11 +175,17 @@ class Roles:
         self.runtimes: dict[str, LocalRuntime] = {}
         # Receives the text of a translation while the local model is still writing it.
         self.preview: Callable[[str, str], None] | None = None
+        # Finds a translation already made in this session.
+        self.known: Callable[[str], str] | None = None
+        # Restarts the time limit of a request that has waited for another one.
+        self.waited: Callable[[], None] | None = None
         self._prose: list[str] = []
         self._previous: list[str] = []
         self.cast = Cast()
         self._speakers: dict[str, str] = {}  # Of the texts on screen.
-        self._voiced: dict[str, str] = {}  # The same dialogue as _prose, with its speakers.
+        self._choices: set[str] = set()  # Numbered replies. Only one of them will be said.
+        self._writing: dict[str, asyncio.Event] = {}  # Lines being translated by Hy-MT3.
+        self._voiced: dict[str, str] = {}  # _previous and _prose, with their speakers.
 
     @property
     def timeout(self) -> int:
@@ -218,7 +236,7 @@ class Roles:
 
     @property
     def _reads_context(self) -> bool:
-        """Hy-MT3 often translates the notes together with the text, so it receives none."""
+        """Hy-MT3 often translates the notes together with the text. It has _turns() instead."""
         return bool(self.translation.remote) or self.translation.model != "hy-mt3"
 
     def meet(self, lines: list[tuple[str, str]]) -> None:
@@ -227,6 +245,8 @@ class Roles:
         said: dict[str, set[str]] = {}
         for lead, text in lines:
             said.setdefault(text, set()).add(speaker(lead))
+        shown = {text for lead, text in lines if is_choice(lead)}
+        self._choices = self._choices.intersection(self._prose) | shown
         # Equal texts share one translation, so with two speakers they have none.
         self._speakers = {
             text: name for text, names in said.items() if len(names) == 1 and (name := min(names))
@@ -234,23 +254,62 @@ class Roles:
 
     def follow(self, texts: list[str]) -> None:
         """Keep the last dialogue that left the screen as context for the new page."""
-        prose = [text for text in texts if len(text.split()) >= PROSE_WORDS]
-        if prose and prose != self._prose:
-            gone = [self._voiced[text] for text in self._prose if text not in prose]
-            self._previous = (self._previous + gone)[-PREVIOUS:]
+        prose = [text for text in texts if _is_prose(text)]
+        if not prose:
+            return
+        if prose != self._prose:
+            gone = [t for t in self._prose if t not in prose and t not in self._choices]
+            # A sentence written one letter at a time leaves its beginning behind, also after
+            # the readings in which it was still changing.
+            self._previous = [
+                text
+                for text in self._previous + gone
+                if not any(line.startswith(text) for line in prose)
+            ][-PREVIOUS:]
             self._prose = prose
-            self._voiced = {text: self._voice(text) for text in prose}
+        # The same words can also be said by someone else.
+        before = {text: self._voiced[text] for text in self._previous}
+        self._voiced = before | {text: self._voice(text) for text in prose}
+
+    def passing(self, text: str) -> bool:
+        """Tell whether Hy-MT3 translates a text by what was said before it."""
+        return not self._reads_context and len(text) <= REPLY and _is_prose(text)
 
     def _voice(self, text: str) -> str:
         name = self._speakers.get(text)
         return f"{name}: {text}" if name else text
 
+    def _above(self, text: str) -> list[str]:
+        """The dialogue that leads to a text, from the pages before and from the same one."""
+        above = self._prose[: self._prose.index(text)] if text in self._prose else []
+        lines = [line for line in self._previous if line != text] + above
+        return [line for line in lines if line not in self._choices]
+
     def _before(self, text: str) -> list[str]:
-        """The dialogue that leads to a text, also from the same page for a remote model."""
-        if not self.translation.remote or text not in self._prose:
-            return self._previous
-        above = self._prose[: self._prose.index(text)]
-        return (self._previous + [self._voiced[line] for line in above])[-PREVIOUS:]
+        lines = self._above(text) if self.translation.remote else self._previous
+        return [self._voiced[line] for line in lines[-PREVIOUS:]]
+
+    async def _turns(self, text: str) -> list[tuple[str, str]]:
+        """The last lines before a text, with their translations, for Hy-MT3.
+
+        As earlier turns of the conversation they settle gender, pronouns and ambiguous words.
+        As notes in the request, the model would often translate them again.
+        """
+        if self.translation.model != "hy-mt3" or not self.known or not _is_prose(text):
+            return []
+        turns: list[tuple[str, str]] = []
+        length = 0
+        above = self._above(text)[-TURNS:]
+        if above and len(text) <= REPLY and (writing := self._writing.get(above[-1])):
+            await writing.wait()
+            if self.waited:
+                self.waited()
+        for line in reversed(above):
+            length += len(line)
+            if length > TURNS_TEXT or not (translation := self.known(line)):
+                break
+            turns.insert(0, (line, translation))
+        return turns
 
     async def _google_batch(self, texts: list[str]) -> dict[str, str]:
         remote = self.translation.remote
@@ -331,7 +390,7 @@ class Roles:
             story.instruction(
                 sources,
                 terms,
-                previous=self._previous,
+                previous=[self._voiced[line] for line in self._previous],
                 scene=notes,
                 speakers={k: speakers[text] for k, text in sources.items() if text in speakers},
                 names=sorted({n for text in texts for n in self.cast.names(text, rules)}),
@@ -367,6 +426,16 @@ class Roles:
             raise RuntimeError("No active session")
         if self.google:
             return (await self._google_batch([text]))[text]
+        # A line waits only for one above it that has already started, so none waits forever.
+        written = self._writing[text] = asyncio.Event()
+        try:
+            return await self._translate(text)
+        finally:
+            written.set()
+            if self._writing.get(text) is written:
+                del self._writing[text]
+
+    async def _translate(self, text: str) -> str:
         rules = self.rules.copy()
         cleaned = clean_ocr(text, rules)
         if not _has_letters(cleaned) or cleaned in self.cast.names(cleaned, rules):
@@ -379,6 +448,7 @@ class Roles:
         summary = self.story.summary if self._reads_context else ""
         previous = self._before(text) if self._reads_context else []
         voice = self._speakers.get(text, "") if self._reads_context else ""
+        turns = [] if self.translation.remote else await self._turns(text)
         terms: dict[str, str] = {}
 
         async def line(source: str, hints: dict[str, str]) -> str:
@@ -404,11 +474,18 @@ class Roles:
                 # With mandatory terms the answer can be rejected, so it is not shown early.
                 show = self.preview if source == cleaned and not hints else None
                 progress = partial(show, text) if show else None
-                if names and (reply := await self._keeping(source, hints, names, progress)):
+                # A fragment between two buttons is not a sentence that continues the dialogue.
+                before = turns if source == cleaned else []
+                if names and (reply := await self._keeping(source, hints, names, progress, before)):
                     return reply
-                return await self.runtimes[self.translation.model].translate(
-                    source, self.language, hints, progress
+                reply = await self.runtimes[self.translation.model].translate(
+                    source, self.language, hints, progress, before
                 )
+                # The runtime repairs numbers only in a text without terms. Without an answer,
+                # render() joins the terms and the parts between them, each one checked.
+                if hints and not numbers_preserved(expected(source, hints), reply):
+                    return ""
+                return reply
             instruction = prompt(source, self.language, names | hints)
             notes = [summary] if summary else []
             notes += previous
@@ -446,6 +523,7 @@ class Roles:
         hints: dict[str, str],
         names: dict[str, str],
         progress: Callable[[str], None] | None,
+        before: list[tuple[str, str]],
     ) -> str:
         """Translate a text with its names intact, or return nothing when that spoils it.
 
@@ -453,14 +531,13 @@ class Roles:
         """
         runtime = self.runtimes[self.translation.model]
         try:
-            reply = await runtime.translate(source, self.language, names | hints, progress)
+            reply = await runtime.translate(source, self.language, names | hints, progress, before)
         except RuntimeError:
             return ""
         sound = (
             kept(names, reply)
             and not is_degenerate(source, reply)
-            # The runtime repairs numbers only in a text without terms.
-            and (bool(hints) or numbers_preserved(source, reply))
+            and numbers_preserved(expected(source, hints), reply)
         )
         return reply if sound else ""
 

@@ -26,6 +26,7 @@ QUOTED_KEY = re.compile(r"""['‘’"“]([A-Z])["”](?=\s|$|[.,!?])""")
 NOISE = re.compile(r"[iIl]?[\u1ea0-\u1ef9]+[iIl]?")
 DASHES = re.compile(r"[-–—]+")  # The same dash of a dialogue is read as "-", "--" or "—".
 SAME_TEXT = 0.85  # OCR can read the same paragraph in slightly different ways.
+SAME_WORD = 0.6  # Two short words can differ in one letter out of three.
 MISREAD = 0.93  # Of the characters. Stricter, because it compares one place with itself.
 MIN_MISREAD = 12
 MAX_MISSED = 3  # Readings in a row.
@@ -59,13 +60,15 @@ def _clean(text: str) -> str:
 def _key(text: str) -> str:
     """What must be equal for two readings of a text to share a translation."""
     text = DASHES.sub("-", text)
-    return "".join(
+    kept = "".join(
         c
         for i, c in enumerate(text)
         if c.isalnum()
-        or c in "?!%+-−[]{}"
+        or c in "?!%+-−[]{} "
         or (c in ",." and i > 0 and text[i - 1].isdigit() and text[i + 1 : i + 2].isdigit())
     )
+    # The space between two words counts ("now here"), the one beside a symbol is noise.
+    return re.sub(r"(?<!\w) | (?!\w)", "", " ".join(kept.split()))
 
 
 # A one-character change can reverse a choice or change a price or a key binding.
@@ -78,18 +81,43 @@ def _details(text: str) -> tuple[list[str], list[str], list[str]]:
     return SIGNIFICANT.findall(words), CONTROL.findall(text), QUOTED_KEY.findall(text)
 
 
+def _is_short(*keys: str) -> bool:
+    """Tell whether a text is too short to call a different letter a misreading."""
+    return min(len(key.replace(" ", "")) for key in keys) < MIN_MISREAD
+
+
 def _misread(old: str, new: str) -> bool:
     """Tell whether two texts of the same place differ only by the noise of the OCR.
 
     A number, an ending or a length that changes is new text, for example a sentence being written.
     """
     a, b = _key(old), _key(new)
-    if min(len(a), len(b)) < MIN_MISREAD or abs(len(a) - len(b)) > 2 or a[-3:] != b[-3:]:
+    if _is_short(a, b) or abs(len(a) - len(b)) > 2 or a[-3:] != b[-3:]:
         return False
-    if _details(old) != _details(new):
+    if _details(old) != _details(new) or not _same_words(old, new):
         return False
     match = SequenceMatcher(None, a, b, autojunk=False)
     return match.quick_ratio() >= MISREAD and match.ratio() >= MISREAD
+
+
+def _same_words(old: str, new: str, *, debris: bool = False) -> bool:
+    """Tell whether the words that differ are the same ones, read a little differently.
+
+    "Left" and "right" are not, nor "now here" and "nowhere", nor a sentence that goes on.
+    With debris, one more letter at the end is only the noise of the OCR.
+    """
+    a, b = (re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text.lower()) for text in (old, new))
+    for kind, start, end, first, last in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if kind == "insert" and last == len(b):
+            return debris and last - first == 1 and len(b[-1]) == 1 and b[-1].isalpha()
+        if kind == "replace":
+            left, right = "".join(a[start:end]), "".join(b[first:last])
+            growing = last == len(b) and right != left and right.startswith(left)
+            if growing or left == right:
+                return False
+            if SequenceMatcher(None, left, right, autojunk=False).ratio() < SAME_WORD:
+                return False
+    return True
 
 
 def _lines(values: list[dict[str, Any]], area: list[float]) -> list[Line]:
@@ -193,9 +221,15 @@ class Scene:
             page_from=LABELS if local_lists else 2,
             page_text=LABEL if local_lists else None,
             # A term can contain digits, so with a glossary a number may change the wording.
-            allow_numbers=not roles.rules and "autoAdd" not in roles.story.options,
+            # Polish has other forms of a word for 2, 5 and 22.
+            allow_numbers=not roles.rules
+            and "autoAdd" not in roles.story.options
+            and roles.language != "Polish",
         )
         roles.preview = self.blocks.preview
+        roles.known = self.blocks.known
+        roles.waited = self.blocks.restart_limit
+        self.blocks.passing = roles.passing
         self.area: list[float] = []  # Of the window, while blocks are read from it.
         self.raw = self.kept = 0
         self.lines: list[Line] = []  # Text of the page on screen, until it is hidden.
@@ -263,12 +297,15 @@ class Scene:
 
         Otherwise a still page would lose and regain its translations at every reading.
         """
+        text = self._nearest(unit)
+        return text if text and _misread(text, unit["text"]) else str(unit["text"])
+
+    def _nearest(self, unit: Line) -> str:
+        """The text on screen in the place of a new one, at most one line away."""
         x, y, _, height = unit["box"]
-        for text, box in self._shown:
-            near = abs(box[1] - y) <= height and abs(box[0] - x) <= height
-            if near and _misread(text, unit["text"]):
-                return text
-        return str(unit["text"])
+        away = [(max(abs(box[0] - x), abs(box[1] - y)), text) for text, box in self._shown]
+        distance, text = min(away, default=(height + 1, ""))
+        return text if distance <= height else ""
 
     def _located(self, lines: list[dict[str, Any]], area: list[float]) -> list[Line]:
         if not _is_box(area) or area[0] + area[2] > 1 or area[1] + area[3] > 1:
@@ -283,29 +320,30 @@ class Scene:
     def unchanged(
         self, lines: list[dict[str, Any]], area: list[float], *, exact: bool = False
     ) -> bool:
-        """Tell whether a new reading shows only text that is already translated on screen.
+        """Tell whether a new reading shows only text already translated in the same place.
 
         With exact, text that left the screen is a change too.
         """
 
-        def known(text: str) -> bool:
-            if text in self.texts:
-                return True
-            details = _details(text)
-            for old in self.texts:
-                if details != _details(old):
-                    continue
-                match = SequenceMatcher(None, old, text, autojunk=False)
-                if match.quick_ratio() >= SAME_TEXT and match.ratio() >= SAME_TEXT:
-                    return True
-            return False
+        def known(unit: Line) -> bool:
+            # A page that scrolls or swaps two choices needs its translations elsewhere.
+            text, old = unit["text"], self._nearest(unit)
+            if not old or old == text:
+                return bool(old)
+            if _details(text) != _details(old) or not _same_words(old, text, debris=not exact):
+                return False
+            # In a short text one letter can be another word, as in "here" and "there".
+            if exact and _is_short(_key(old), _key(text)):
+                return _key(old) == _key(text)
+            match = SequenceMatcher(None, old, text, autojunk=False)
+            return match.quick_ratio() >= SAME_TEXT and match.ratio() >= SAME_TEXT
 
         if self.unfinished:
             return False
         units = self._units(self._located(lines, area))
         if exact and len(units) != len(self.texts):
             return False
-        return all(known(unit["text"]) for unit in units)
+        return all(known(unit) for unit in units)
 
     def page(
         self,
@@ -342,8 +380,6 @@ class Scene:
         self.texts = [unit["text"] for unit in units]
         self._shown = [(unit["text"], unit["box"]) for unit in units]
         self.roles.meet([(unit.get("lead", ""), unit["text"]) for unit in units])
-        if snapshot:
-            self.roles.follow(self.texts)
         if (
             self.roles.language == "Italian"
             and not self.roles.translation.remote
@@ -354,6 +390,8 @@ class Scene:
                 if not unit.get("lead") and unit["text"] in labels:
                     unit["preset"] = labels[unit["text"]]
         self.blocks.feed(units, snapshot=snapshot)
+        # The requests start after this call, so they already find the new page here.
+        self.roles.follow(self.blocks.confirmed)
         return bool(units)
 
     @property

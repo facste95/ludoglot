@@ -348,7 +348,10 @@ class LocalRuntime:
         language: str,
         glossary: dict[str, str] | None = None,
         progress: Progress | None = None,
+        before: list[tuple[str, str]] | None = None,
     ) -> str:
+        """With before, Hy-MT3 continues a dialogue: the last lines and their translations."""
+        turns = [(prompt(line, language, None), value) for line, value in before or []]
         self._inflight += 1
         try:
             if self._model_id != "hy-mt3":
@@ -359,7 +362,9 @@ class LocalRuntime:
             prepared, was_caps = _normalize_caps(text) if not glossary else (text, False)
             # Do not stream early when casing will change or numbers may require repair.
             stream = progress if not was_caps and not has_numbers(prepared) else None
-            raw = await self.generate(prompt(prepared, language, glossary), progress=stream)
+            raw = await self.generate(
+                prompt(prepared, language, glossary), progress=stream, turns=turns
+            )
             reply = _clean_reply(prepared, raw)
             if was_caps:
                 reply = reply.upper()
@@ -433,15 +438,27 @@ class LocalRuntime:
         return {key: value for reply in replies for key, value in reply.items()}
 
     async def generate(
-        self, instruction: str, image: bytes | None = None, *, progress: Progress | None = None
+        self,
+        instruction: str,
+        image: bytes | None = None,
+        *,
+        progress: Progress | None = None,
+        turns: list[tuple[str, str]] | None = None,
     ) -> str:
-        """Return the whole answer. Meanwhile, progress receives the text written so far."""
+        """Return the whole answer. Meanwhile, progress receives the text written so far.
+
+        Turns are earlier requests of the same conversation, each with its answer.
+        """
         if not self._running():
             raise RuntimeError("Model not started")
         if image is not None and self._projector is None:
             raise ValueError("The model does not accept images")
-        message = {"role": "user", "content": _content(instruction, image)}
-        request: dict[str, Any] = {"messages": [message]}
+        messages: list[dict[str, Any]] = []
+        for asked, answered in turns or []:
+            messages.append({"role": "user", "content": asked})
+            messages.append({"role": "assistant", "content": answered})
+        messages.append({"role": "user", "content": _content(instruction, image)})
+        request: dict[str, Any] = {"messages": messages}
         if self._model_id == "hy-mt3":
             # Use greedy decoding with Tencent's recommended repetition penalty for repeatable menus.
             source_len = len(instruction.rpartition("\n\n")[2])

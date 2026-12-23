@@ -8,7 +8,7 @@ import re
 from collections.abc import Iterable, Mapping
 
 from .glossary import Span, _find
-from .grouping import NUMBERED, SENTENCE_END
+from .grouping import SENTENCE_END, is_choice
 
 MAX_NAMES = 64
 MIN_NAME = 3  # Letters.
@@ -75,7 +75,7 @@ def _is_prose(text: str, *names: Span) -> bool:
 
 def speaker(lead: str) -> str:
     """The name in what grouping keeps apart from a text, unless it is the number of a choice."""
-    return "" if NUMBERED.match(lead) else lead.rstrip(" –—-")
+    return "" if is_choice(lead) else lead.rstrip(" –—-")
 
 
 def _personal(label: str) -> list[str]:

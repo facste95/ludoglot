@@ -1,8 +1,9 @@
 import unittest
+from typing import Any
 from unittest.mock import patch
 
 from translate_game.roles import Roles
-from translate_game.scene import Scene
+from translate_game.scene import Scene, _key
 
 
 class SceneTest(unittest.IsolatedAsyncioTestCase):
@@ -47,6 +48,11 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             ("Pay 1.5 coins to the guard", "Pay 15 coins to the guard"),
             ("You can open the door now", "You can not open the door now"),
             ("Enable subtitles: ON", "Enable subtitles: OFF"),
+            ("Turn left to reach the old station", "Turn right to reach the old station"),
+            ("I know a man who can help you with", "I know a man who can help you with this"),
+            ("I know a man who can help you with th", "I know a man who can help you with this"),
+            ("They are now here", "They are nowhere"),
+            ("He is here now", "He is there now"),
         ]:
             scene = await self.scene()
             row = {"text": first, "box": [0.1, 0.1, 0.8, 0.04]}
@@ -110,6 +116,69 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(scene.unchanged(lines, area, exact=True))
         self.assertTrue(scene.unchanged(lines[:1], area))
         self.assertFalse(scene.unchanged(lines[:1], area, exact=True))
+
+    async def test_text_in_another_place_is_a_change(self) -> None:
+        scene = await self.scene()
+
+        def page(*texts: str, top: float = 0.1) -> list[dict[str, Any]]:
+            return [
+                {"text": text, "box": [0.1, top + i * 0.3, 0.3, 0.04]}
+                for i, text in enumerate(texts)
+            ]
+
+        area = [0.0, 0.0, 1.0, 1.0]
+        scene.page(page("Save", "Load"), area, lambda: b"", snapshot=True)
+        self.assertTrue(scene.unchanged(page("Save", "Load", top=0.11), area, exact=True))
+        self.assertFalse(scene.unchanged(page("Load", "Save"), area, exact=True))
+        self.assertFalse(scene.unchanged(page("Save", "Load", top=0.2), area, exact=True))
+        # Rows as close as one line.
+        rows = [
+            [{"text": t, "box": [0.1, 0.1 + i * 0.04, 0.3, 0.04]} for i, t in enumerate(texts)]
+            for texts in (("Save", "Load"), ("Load", "Save"))
+        ]
+        scene.page(rows[0], area, lambda: b"", snapshot=True)
+        self.assertTrue(scene.unchanged(rows[0], area, exact=True))
+        self.assertFalse(scene.unchanged(rows[1], area, exact=True))
+
+    async def test_a_stray_letter_does_not_prevent_hiding_a_page(self) -> None:
+        scene = await self.scene()
+        area = [0.0, 0.0, 1.0, 1.0]
+        first, noisy = (
+            [
+                {
+                    "text": f"I know a man who can help you with this.{end}",
+                    "box": [0.1, 0.1, 0.8, 0.04],
+                }
+            ]
+            for end in ("", " l")
+        )
+        scene.page(first, area, lambda: b"", snapshot=True)
+        self.assertTrue(scene.unchanged(noisy, area))
+        # A sentence being written also grows by one letter.
+        self.assertFalse(scene.unchanged(noisy, area, exact=True))
+
+    async def test_a_space_between_words_makes_another_text(self) -> None:
+        scene = await self.scene()
+        for text in ("They are now here", "They are nowhere"):
+            row = {"text": text, "box": [0.1, 0.1, 0.8, 0.04]}
+            scene.page([row], [0, 0, 1, 1], lambda: b"", snapshot=True)
+            self.assertEqual(scene.texts, [text])
+            scene.pause()
+        self.assertEqual(_key("what you * do* know?"), _key("what you *do* know?"))
+
+    async def test_polish_does_not_reuse_a_sentence_with_another_number(self) -> None:
+        for language, calls in (("Italian", 1), ("Polish", 2)):
+            roles = Roles(None, "hy-mt3", language, {})
+            with patch.object(
+                roles, "translate", side_effect=["Zostały 2 dni", "Zostało 5 dni"]
+            ) as run:
+                scene = Scene(roles, None, None)
+                self.addAsyncCleanup(scene.close)
+                for text in ("2 days left", "5 days left"):
+                    row = {"text": text, "box": [0.1, 0.1, 0.8, 0.04]}
+                    scene.page([row], [0, 0, 1, 1], lambda: b"", snapshot=True)
+                    await scene.blocks.wait_for_labels()
+                self.assertEqual(run.await_count, calls)
 
     async def test_a_suspended_scene_shows_nothing_and_starts_again(self) -> None:
         scene = await self.scene()
