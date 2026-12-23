@@ -1,8 +1,8 @@
-import type { Choice } from "./ai";
 import { call } from "@decky/api";
-import { report, timed, type Settings } from "./session";
-import type { Rules } from "./preferences";
+import type { Choice } from "./ai";
 import type { Catalog } from "./models";
+import type { Rules } from "./preferences";
+import { report, type Settings, timed } from "./session";
 
 const MODEL_LIST_TIMEOUT_MS = 20000;
 export type SavedScreen = {

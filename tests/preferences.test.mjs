@@ -36,7 +36,9 @@ test("redundant spaces are removed as in the saved glossary", () => {
   assert.deepEqual(editRule({}, null, "  Guild   Master ", " Capo  gilda "), {
     "Guild Master": "Capo gilda",
   });
-  assert.deepEqual(editRule({}, null, "  Guild   Master ", null), { "Guild Master": "Guild Master" });
+  assert.deepEqual(editRule({}, null, "  Guild   Master ", null), {
+    "Guild Master": "Guild Master",
+  });
 });
 
 test("a term that differs from another rule only by case or spaces is refused", () => {
@@ -46,7 +48,11 @@ test("a term that differs from another rule only by case or spaces is refused", 
     ["Guild", "guild  master"],
   ];
   for (const [previous, term] of conflicts) {
-    assert.throws(() => editRule(RULES, previous, term, "Altro"), Error, `${previous} -> "${term}"`);
+    assert.throws(
+      () => editRule(RULES, previous, term, "Altro"),
+      Error,
+      `${previous} -> "${term}"`,
+    );
   }
 });
 

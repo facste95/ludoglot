@@ -174,7 +174,8 @@ test("deep analysis needs a model and its own permission for images", () => {
   assertCanSend({ ...cloud, consent: true }, true);
 });
 
-import { pace, changeProvider, PRESETS } from "../src/ai.ts";
+import { changeProvider, PRESETS, pace } from "../src/ai.ts";
+
 test("provider changes preserve user timings and switch only the preset translator", () => {
   for (const { data } of PRESETS) {
     const local = pace(data, true);

@@ -1,4 +1,3 @@
-import { rpc } from "./rpc";
 import {
   ButtonItem,
   DropdownItem,
@@ -9,6 +8,7 @@ import {
 } from "@decky/ui";
 import { useState } from "react";
 import { editRule, type Rules } from "./preferences";
+import { rpc } from "./rpc";
 import { currentGame } from "./steam";
 
 const groups = ["mine", "model", "proposals"] as const;

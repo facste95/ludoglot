@@ -6,9 +6,9 @@ import {
   TextField,
 } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { choice, connectionOk, providers, type Choice } from "./ai";
+import { type Choice, choice, connectionOk, providers } from "./ai";
+import { type Catalog, names } from "./models";
 import { rpc } from "./rpc";
-import { names, type Catalog } from "./models";
 
 type Props = {
   analysis?: boolean;
@@ -24,7 +24,8 @@ export function Provider({ analysis, layout, allowJoint, value, change, catalog,
   const options = Object.entries(providers).filter(
     ([id]) =>
       (id !== "google" || (!analysis && !layout)) &&
-      (id !== "off" || analysis || layout) && (id !== "joint" || (analysis && allowJoint)),
+      (id !== "off" || analysis || layout) &&
+      (id !== "joint" || (analysis && allowJoint)),
   );
   const select = (provider: string) => {
     if (provider === "google") return change(choice(provider, "nmt"));
@@ -44,9 +45,7 @@ export function Provider({ analysis, layout, allowJoint, value, change, catalog,
   };
   const localOptions = Object.keys(catalog.models).filter((id) => !analysis || id !== "hy-mt3");
   return (
-    <PanelSection
-      title={layout ? "Layout model" : analysis ? "Context analysis" : "Translation"}
-    >
+    <PanelSection title={layout ? "Layout model" : analysis ? "Context analysis" : "Translation"}>
       <Row>
         <DropdownItem
           label="Provider"

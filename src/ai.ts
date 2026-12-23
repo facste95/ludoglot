@@ -55,8 +55,7 @@ export function needsConsent(ai: AI) {
 }
 export function connectionOk(c: Choice) {
   if (["codex", "claude-code"].includes(c.provider)) return !c.token && !c.base;
-  if (c.provider === "google")
-    return c.model === "nmt" && !!c.token.trim() && !c.base && !c.effort;
+  if (c.provider === "google") return c.model === "nmt" && !!c.token.trim() && !c.base && !c.effort;
   if (c.provider !== "compatible")
     return ["gemini", "claude", "openai"].includes(c.provider) && !!c.token.trim() && !c.base;
   try {

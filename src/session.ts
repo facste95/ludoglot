@@ -227,7 +227,9 @@ export class Controller {
     this.publish({ ...this.state, guide });
   }
   private publish(value: ViewState) {
-    this.state = value;
+    // Most heartbeats repeat the same status. React redraws the overlay and the menu only for a
+    // new object, while the listeners also follow what is not in it, such as an open menu.
+    if (JSON.stringify(value) !== JSON.stringify(this.state)) this.state = value;
     for (const listener of this.listeners) listener();
   }
   stop(message = "") {

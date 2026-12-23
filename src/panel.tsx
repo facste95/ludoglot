@@ -1,40 +1,31 @@
-import { BoundsFields } from "./bounds";
-import { Options, readingPreset } from "./advanced";
-import { Shortcuts } from "./shortcuts";
-import { DeepAnalysis, LayoutTools, Screens } from "./deep";
-import {
-  pace,
-  BALANCED,
-  PRESETS,
-  changeProvider,
-  choice,
-  canSend,
-  localModel,
-  needsConsent,
-  recipient,
-  type AI,
-  type Choice,
-} from "./ai";
-import { Provider } from "./provider";
-import { rpc } from "./rpc";
 import { useQuickAccessVisible } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Options } from "./advanced";
+import {
+  type AI,
+  BALANCED,
+  type Choice,
+  canSend,
+  changeProvider,
+  choice,
+  localModel,
+  needsConsent,
+  pace,
+  recipient,
+} from "./ai";
+import { AreaSettings } from "./area";
+import { DeepAnalysis, LayoutTools, Screens } from "./deep";
 import { Glossary } from "./glossary";
-import { canStart, type Rules } from "./preferences";
-import { useCatalog, Models, names } from "./models";
-import { areaFor, overlayPosition } from "./display";
-import { type Controller, type Settings, START_DELAY, lastReading } from "./session";
+import { Models, names, useCatalog } from "./models";
+import { canStart } from "./preferences";
+import { useConnections, useProfile } from "./profile";
+import { Provider } from "./provider";
+import { type Controller, lastReading } from "./session";
 import { currentGame, menuAvailable } from "./steam";
 
 declare const LUDOGLOT_VERSION: string;
 
-type Profile = {
-  id: number;
-  settings: Settings;
-  rules: Rules;
-  automatic?: string[];
-};
 const languageOptions = (languages: Record<string, string>) =>
   Object.entries(languages).map(([data, label]) => ({
     data,
@@ -42,94 +33,6 @@ const languageOptions = (languages: Record<string, string>) =>
   }));
 
 const GAME_POLL_MS = 500;
-function useProfile(controller: Controller, id: number | null, enabled: boolean) {
-  const [loaded, setLoaded] = useState<Profile>();
-  const [error, setError] = useState("");
-  const [revision, reload] = useState(0);
-  const retry = () => reload((n) => n + 1);
-  // A single snapshot owns the settings and rules. Never combine different games or languages.
-  const profile = enabled && loaded?.id === id ? loaded : undefined;
-  useEffect(() => {
-    setLoaded(undefined);
-    setError("");
-    if (!enabled || !id) return;
-    const draft = controller.drafts.get(id);
-    let stale = false;
-    void Promise.all([
-      controller.available(),
-      rpc("profile", id, draft?.target ?? "", draft?.glossary ?? id),
-    ])
-      .then(([available, next]) => {
-        if (stale) return;
-        if (!available || !next?.settings) {
-          setError(available ? "Profile unavailable." : "Local service unavailable.");
-          return;
-        }
-        const saved = draft ?? next.settings;
-        const settings: Settings = {
-          ...saved,
-          band: saved.band === "custom" ? "custom" : "whole",
-        };
-        const position = overlayPosition(settings.band, settings.position);
-        setLoaded({
-          id,
-          settings: { ...settings, position },
-          rules: next.rules,
-          automatic: next.automatic,
-        });
-      })
-      .catch(() => {
-        if (!stale) setError("Profile unavailable.");
-      });
-    return () => {
-      stale = true;
-    };
-  }, [controller, id, enabled, revision]);
-  function change(next: Partial<Settings>) {
-    if (!id || !profile || currentGame().id !== id) return;
-    const value = { ...profile.settings, ...next };
-    value.position = overlayPosition(value.band, value.position);
-    controller.drafts.set(id, value);
-    if (value.target === profile.settings.target && value.glossary === profile.settings.glossary)
-      setLoaded({ ...profile, settings: value });
-    else {
-      setLoaded(undefined);
-      retry();
-    }
-  }
-  return {
-    config: profile?.settings ?? controller.settings,
-    profile,
-    error,
-    change,
-    retry,
-  };
-}
-
-function useConnections(controller: Controller, profile?: Profile) {
-  const [, redraw] = useState(0);
-  const saved = profile?.settings.options;
-  const role = (key: "translation" | "analysis" | "layout", fallback: string) => {
-    const v = saved?.[key];
-    return v ? { ...choice(v.provider, v.model), effort: v.effort } : choice(fallback);
-  };
-  const roles =
-    profile && controller.gameKey === profile.id && controller.connections
-      ? controller.connections
-      : {
-          translation: role("translation", "local"),
-          analysis: role("analysis", "off"),
-          layout: role("layout", "off"),
-        };
-  function update(key: "translation" | "analysis" | "layout", value: Choice) {
-    if (!profile) return;
-    controller.connections = { ...roles, [key]: value };
-    controller.gameKey = profile.id;
-    redraw((n) => n + 1);
-  }
-  return { ...roles, layout: roles.layout ?? choice("off"), update };
-}
-
 export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
   const visible = useQuickAccessVisible();
   const [downloadModel, setDownloadModel] = useState(controller.settings.model);
@@ -217,8 +120,10 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (role === "translation" && remote !== (value.provider !== "local") && ai.timing) {
       options.timing = changeProvider(ai.timing, remote);
     }
-    if (role === "translation" &&
-        (value.provider === "google" || (value.provider === "local" && value.model !== "gemma4-e2b")))
+    if (
+      role === "translation" &&
+      (value.provider === "google" || (value.provider === "local" && value.model !== "gemma4-e2b"))
+    )
       options.linked = false;
     change({
       options,
@@ -276,7 +181,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (conflict) return conflict;
     if (!allowJoint && ai.analysis.provider === "joint")
       return "Choose a separate context model or turn context off.";
-    if (!installed) return "Install " + missing.map((m) => names[m] ?? m).join(", ") + ".";
+    if (!installed) return `Install ${missing.map((m) => names[m] ?? m).join(", ")}.`;
     if (deep && reader.provider === "off") return "Choose a model for Deep analysis.";
     if (needsImages && !images) return "Allow image sharing.";
     if (!canSend({ ...ai, consent: true })) return "Check the service, endpoint, model and key.";
@@ -295,7 +200,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
           <PanelSectionRow>
             <div role="status">
               Google · {session.googleUsage.characters.toLocaleString()}
-              {session.googleUsage.limit ? " / " + session.googleUsage.limit.toLocaleString() : ""}
+              {session.googleUsage.limit ? ` / ${session.googleUsage.limit.toLocaleString()}` : ""}
               {" characters this session"}
               {session.googleUsage.blocked && " · Request blocked by limit"}
             </div>
@@ -354,10 +259,10 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 google && ["off", "local"].includes(ai.analysis.provider)
                   ? "Send recognized text to Google Translate. API charges may apply."
                   : "Translation · " +
-                recipient(ai.translation) +
-                " · Context · " +
-                recipient(ai.analysis) +
-                ". Text, terms and context may be sent to these services. API charges may apply."
+                    recipient(ai.translation) +
+                    " · Context · " +
+                    recipient(ai.analysis) +
+                    ". Text, terms and context may be sent to these services. API charges may apply."
               }
               checked={consent}
               onChange={setConsent}
@@ -492,11 +397,12 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                     description="Counts attempted characters from Start to Stop. Google's monthly usage is separate."
                     selectedOption={ai.googleLimit}
                     rgOptions={[1000, 10000, 50000, 100000, 0].map((data) => ({
-                      data, label: data ? data.toLocaleString() : "Unlimited",
+                      data,
+                      label: data ? data.toLocaleString() : "Unlimited",
                     }))}
-                    onChange={({data}) => {
+                    onChange={({ data }) => {
                       revoke();
-                      change({options: {...opts, googleLimit: data}});
+                      change({ options: { ...opts, googleLimit: data } });
                     }}
                   />
                 </PanelSectionRow>
@@ -582,11 +488,11 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                   label="Glossary profile"
                   selectedOption={config.glossary ?? game.id}
                   rgOptions={[
-                    { data: game.id, label: "Automatic · " + game.name },
+                    { data: game.id, label: `Automatic · ${game.name}` },
                     { data: 0, label: "No profile" },
                     ...(catalog.profiles ?? [])
                       .filter((n) => n !== game.id)
-                      .map((data) => ({ data, label: "Steam · " + data })),
+                      .map((data) => ({ data, label: `Steam · ${data}` })),
                   ]}
                   onChange={(v) => {
                     revoke();
@@ -614,154 +520,5 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
         </>
       )}
     </>
-  );
-}
-
-function AreaSettings({
-  ai,
-  draft,
-  setDraft,
-  config,
-  change,
-}: {
-  ai: AI;
-  draft?: number[];
-  setDraft: (value?: number[]) => void;
-  config: Settings;
-  change: (next: Partial<Settings>) => void;
-}) {
-  const preset = readingPreset(ai);
-  const edit = () =>
-    setDraft((config.area ?? [0.1, 0.2, 0.8, 0.6]).map((n) => Math.round(n * 100)));
-  return (
-    <PanelSection title="Screen">
-      <PanelSectionRow>
-        <DropdownItem
-          label="Area to read"
-          selectedOption={draft ? "custom" : config.band}
-          rgOptions={[
-            { data: "whole", label: "Entire screen" },
-            { data: "custom", label: "Custom" },
-          ]}
-          onChange={(o) => {
-            if (o.data === "custom") edit();
-            else {
-              setDraft(undefined);
-              change({ band: o.data, area: undefined });
-            }
-          }}
-        />
-      </PanelSectionRow>
-      {!draft && config.band === "custom" && (
-        <PanelSectionRow>
-          <ButtonItem onClick={edit}>Edit area</ButtonItem>
-        </PanelSectionRow>
-      )}
-      {draft && (
-        <>
-          <PanelSectionRow>
-            <div
-              style={{
-                position: "relative",
-                width: "100%",
-                aspectRatio: "16 / 10",
-                background: "#101a26",
-              }}
-            >
-              <div
-                style={{
-                  position: "absolute",
-                  boxSizing: "border-box",
-                  border: "2px solid #73d5ff",
-                  background: "#167bb766",
-                  left: draft[0] + "%",
-                  top: draft[1] + "%",
-                  width: draft[2] + "%",
-                  height: draft[3] + "%",
-                }}
-              />
-            </div>
-          </PanelSectionRow>
-          <BoundsFields
-            values={draft}
-            minSize={5}
-            change={(i, n) => setDraft(draft.map((v, j) => (i === j ? n : v)))}
-          />
-          <PanelSectionRow>
-            <ButtonItem
-              onClick={() => {
-                change({
-                  band: "custom",
-                  area: areaFor(draft[0], draft[1], draft[2], draft[3]),
-                });
-                setDraft(undefined);
-              }}
-            >
-              Confirm area
-            </ButtonItem>
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <ButtonItem onClick={() => setDraft(undefined)}>Cancel</ButtonItem>
-          </PanelSectionRow>
-        </>
-      )}
-      <PanelSectionRow>
-        <DropdownItem
-          label="Reading preset"
-          description={
-            config.manual
-              ? "Read on shortcut only."
-              : config.onInput
-                ? "Read after a button press."
-                : "Read automatically at the selected pace."
-          }
-          selectedOption={config.manual ? 0 : config.onInput ? -2 : (preset ?? -1)}
-          rgOptions={[
-            { data: 0, label: "Manual" },
-            { data: -2, label: "On input" },
-            ...PRESETS.map((p) => ({ ...p, label: `Automatic · ${p.label}` })),
-            ...(!preset ? [{ data: -1, label: "Custom" }] : []),
-          ]}
-          onChange={({ data }) =>
-            change(
-              data > 0
-                ? {
-                    manual: false,
-                    onInput: false,
-                    options: {
-                      ...config.options,
-                      timing: pace(data, ai.translation.provider === "local"),
-                    },
-                  }
-                : { manual: data === 0, onInput: data === -2 },
-            )
-          }
-        />
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <ToggleField
-          label="Enhanced OCR"
-          description="Increase local contrast and enlarge small text before recognition. Uses more CPU and may slow down reading."
-          checked={config.enhancedOCR === true}
-          onChange={(enhancedOCR) => change({ enhancedOCR })}
-        />
-      </PanelSectionRow>
-      <Shortcuts config={config} change={change} />
-      {config.manual && (
-        <PanelSectionRow>
-          <div>
-            Press to translate. Press again to hide the same page or read a new one. Choose buttons
-            unused by the game.
-          </div>
-        </PanelSectionRow>
-      )}
-      <PanelSectionRow>
-        <ToggleField
-          label="Wait 5 seconds"
-          checked={config.delay === START_DELAY}
-          onChange={(on) => change({ delay: on ? START_DELAY : 0 })}
-        />
-      </PanelSectionRow>
-    </PanelSection>
   );
 }

@@ -1,7 +1,8 @@
-import { test } from "node:test";
-import manifest from "../package.json" with { type: "json" };
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
+import manifest from "../package.json" with { type: "json" };
+
 let copies = 0;
 // Drive the shipped panel and overlay without a Steam client. Run effects after rendering.
 async function ship(t) {
@@ -109,7 +110,7 @@ async function ship(t) {
     jsx: (type, props, key) => ({ type, props, key }),
     jsxs: (type, props, key) => ({ type, props, key }),
   };
-  globalThis.SP_REACT = { useSyncExternalStore: (s, get) => get() };
+  globalThis.SP_REACT = { useSyncExternalStore: (_s, get) => get() };
   const listen = () => ({ unregister() {} });
   globalThis.SteamClient = {
     Input: {
@@ -182,7 +183,10 @@ async function ship(t) {
     DFL[type] = type;
   function draw(node, out, passive = false) {
     if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) return node.forEach((child) => draw(child, out, passive));
+    if (Array.isArray(node)) {
+      for (const child of node) draw(child, out, passive);
+      return;
+    }
     const { type, props } = node;
     if (typeof type === "function") {
       const name = (out === view.screen ? "screen " : "") + type.name + (node.key ?? "");
@@ -209,7 +213,7 @@ async function ship(t) {
         for (const hook of contexts[name]) hook?.cleanup?.();
         delete contexts[name];
       }
-      pending.forEach((fn) => fn());
+      for (const effect of pending) effect();
       await settle();
     }
   }
@@ -1024,6 +1028,10 @@ test("Google Translate needs no model list and cannot become the layout reader",
   field("Deep analysis").onChange(true);
   await render();
   assert.equal(field("Start").description, "Choose a model for Deep analysis.");
-  assert.equal(view.elements.filter(e => e.props.label === "Provider" &&
-    e.props.rgOptions.some(o => o.data === "google")).length, 1);
+  assert.equal(
+    view.elements.filter(
+      (e) => e.props.label === "Provider" && e.props.rgOptions.some((o) => o.data === "google"),
+    ).length,
+    1,
+  );
 });

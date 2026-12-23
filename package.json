@@ -6,10 +6,10 @@
   "type": "module",
   "scripts": {
     "check": "npm run lint && npm run typecheck && npm run package && npm test",
-    "lint": "biome lint src rollup.config.js && npm run py -- ruff check && npm run py -- ruff format --check",
+    "lint": "biome check && npm run py -- ruff check && npm run py -- ruff format --check",
     "typecheck": "tsc --noEmit && npm run py -- mypy",
     "package": "rollup -c && npm run py -- python scripts/build_zip.py",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs && PYTHONPATH=py_modules npm run py -- python -m unittest discover -s tests",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs && npm run py -- bash scripts/test.sh",
     "py": "uv run --isolated --no-project --python 3.12 --with ruff==0.17.8 --with mypy==2.5.0"
   },
   "dependencies": {

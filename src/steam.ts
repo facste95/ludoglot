@@ -1,5 +1,5 @@
-import { report } from "./session";
 import { findModuleExport, Router } from "@decky/ui";
+import { report } from "./session";
 
 export function currentGame() {
   const app = Router.MainRunningApp;

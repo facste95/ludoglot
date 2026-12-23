@@ -47,6 +47,23 @@ async function withPendingHeartbeat(overrides) {
   return { controller, hiddenSent, answer: pending.resolve, pendingTick };
 }
 
+test("a repeated status keeps the same snapshot, but still reaches the listeners", async () => {
+  const block = { text: "Porta", box: [0.1, 0.1, 0.2, 0.1] };
+  const page = () => ({ ...LISTENING, blocks: [{ ...block }] });
+  const controller = new Controller(backend({ heartbeat: async () => page() }));
+  await controller.start(GAME, true, CONFIG);
+  await controller.tick(GAME, false);
+  let calls = 0;
+  controller.subscribe(() => calls++);
+  const shown = controller.snapshot();
+  await controller.tick(GAME, false);
+  assert.equal(controller.snapshot(), shown);
+  assert.equal(calls, 1);
+  block.text = "Finestra";
+  await controller.tick(GAME, false);
+  assert.equal(controller.snapshot().blocks[0].text, "Finestra");
+});
+
 test("opening a menu hides the subtitle while a heartbeat is still pending", async () => {
   const { controller, answer, pendingTick } = await withPendingHeartbeat();
   const menuTick = controller.tick(GAME, true);

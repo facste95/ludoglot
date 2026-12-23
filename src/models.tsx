@@ -1,7 +1,7 @@
-import { localNames } from "./ai";
-import { rpc } from "./rpc";
 import { ButtonItem, PanelSectionRow as Row } from "@decky/ui";
 import { useEffect, useState } from "react";
+import { localNames } from "./ai";
+import { rpc } from "./rpc";
 
 type Artifact = { present?: boolean; name: string; url: string; size: number };
 export type Catalog = {
@@ -23,7 +23,7 @@ export const names: Record<string, string> = {
   "gemma-vision": "Gemma 4 E2B + vision",
   ...localNames,
 };
-const size = (n: number) => Math.ceil(n / 1e6) + " MB";
+const size = (n: number) => `${Math.ceil(n / 1e6)} MB`;
 
 const POLL_MS = 500;
 export function useCatalog(visible: boolean) {
@@ -132,7 +132,7 @@ export function Models({ catalog, model, refresh }: Props) {
             onClick={() => (confirm === model ? void action(true) : setConfirm(model))}
           >
             {confirm === model
-              ? "Confirm removal · " + names[model]
+              ? `Confirm removal · ${names[model]}`
               : model === "gemma-vision"
                 ? "Remove vision component only"
                 : "Remove model"}
@@ -158,7 +158,7 @@ export function Models({ catalog, model, refresh }: Props) {
           }
         >
           {busy
-            ? "Cancel · " + Math.floor(catalog.progress * 100) + "%"
+            ? `Cancel · ${Math.floor(catalog.progress * 100)}%`
             : item?.installed
               ? "Verify and repair"
               : "Download and install"}

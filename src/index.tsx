@@ -1,6 +1,6 @@
-import { afterClear } from "./display";
 import { call, definePlugin, routerHook } from "@decky/api";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { afterClear } from "./display";
 import { listenKeys } from "./keys";
 import { Outline, Page, Subtitle } from "./overlay";
 import { Panel } from "./panel";

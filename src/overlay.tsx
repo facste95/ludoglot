@@ -1,7 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Block, PanelBox } from "./session";
 import type { Position } from "./display";
-import { placePanel, fitLabel, widenLabel, labelLook, labelBounds, readingTime, scrollPage, subtitlePages } from "./display";
+import {
+  fitLabel,
+  labelBounds,
+  labelLook,
+  placePanel,
+  readingTime,
+  scrollPage,
+  subtitlePages,
+  widenLabel,
+} from "./display";
+import type { Block, PanelBox } from "./session";
 
 export function Outline({ box }: { box: number[] }) {
   return (
@@ -116,8 +125,11 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
     const advance = () => {
       clearTimeout(timer);
       const { top, delay } = scrollPage(
-        node.clientHeight, node.scrollHeight, Number.parseFloat(node.style.fontSize) * LINE_HEIGHT,
-        length, performance.now() - started,
+        node.clientHeight,
+        node.scrollHeight,
+        Number.parseFloat(node.style.fontSize) * LINE_HEIGHT,
+        length,
+        performance.now() - started,
       );
       node.scrollTop = top;
       timer = delay ? setTimeout(advance, Math.ceil(delay)) : undefined;
@@ -129,7 +141,10 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
       clearTimeout(timer);
       if (timer !== undefined) {
         clearTimeout(recentlyHidden.get(key)?.timer);
-        recentlyHidden.set(key, { started, timer: setTimeout(() => recentlyHidden.delete(key), 800) });
+        recentlyHidden.set(key, {
+          started,
+          timer: setTimeout(() => recentlyHidden.delete(key), 800),
+        });
       }
     };
   }, [place, text, panel, line, rows, room, style?.size, style?.font]);

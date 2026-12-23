@@ -85,6 +85,7 @@ extension Check {
 
   @MainActor static func checkGlossaryStop() async throws {
     let (state, engine) = try await fixtureProfile()
+    setShortcuts(state)
     state.terms = [Term(source: "Lake", target: "Lago")]
     state.permission = true
     state.models = [MacModel(id: "hy-mt3", name: "Test", size: 1, installed: true, present: true)]

@@ -130,6 +130,30 @@ extension Check {
     precondition(state.otherCopy && !state.active && engine.count("stop") == 1 && !state.offline)
   }
 
+  /// A session that shows nothing new must not redraw the settings at every tick.
+  @MainActor static func checkQuiet(_ window: NSWindow) async throws {
+    var focused = true
+    let (state, engine) = manualState(window) { focused }
+    engine.loading = false
+    engine.reading = answer("ready", raw: 2, kept: 1, shown: 1)
+    state.reading = "fast"
+    state.offline = true
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
+    state.start()
+    try await expect("translation", within: 3) { overlay() != nil }
+    var changes = 0
+    let watch = state.objectWillChange.sink { changes += 1 }
+    defer { watch.cancel() }
+    for phase in [true, false] {
+      focused = phase
+      try await pause(0.4)
+      changes = 0
+      try await pause(1)
+      precondition(changes == 0, "\(changes) redraws, focus \(phase)")
+    }
+    state.stop()
+  }
+
   /// Simulate a Vision call which ignores its cancellation and delivers a late result.
   @MainActor static func checkLateVision(_ window: NSWindow) async throws {
     let (state, engine) = manualState(window) { true }
@@ -143,18 +167,18 @@ extension Check {
     }
     state.start()
     try await pause(0.3)
-    fire(.g)
+    fire(readKey)
     try await expect("warn before Vision returns", within: 2) {
       !state.lastOutcome.isEmpty && engine.count("pause") == 1
     }
     state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "New"]]) }
-    fire(.g)
+    fire(readKey)
     try await pause(0.2)
     precondition(engine.feeds.isEmpty, "no parallel scans")
     release.signal()
     try await pause(0.3)
     precondition(engine.feeds.isEmpty && overlay() == nil, "no late result")
-    fire(.g)
+    fire(readKey)
     try await expect("manual retry", within: 2) { engine.feeds.count == 1 }
     state.stop()
     precondition(state.lastOutcome.isEmpty)
@@ -246,10 +270,10 @@ extension Check {
     engine.reading = answer("filtered", raw: 1, kept: 0, shown: 0)
     state.start()
     try await pause(0.3)
-    fire(.g)
+    fire(readKey)
     try await expect("first reading", within: 5) { engine.feeds.count == 1 }
     try await pause(0.4)
-    fire(.g)
+    fire(readKey)
     try await expect("a press after an empty reading must read again", within: 3) {
       engine.feeds.count == 2
     }
@@ -258,13 +282,13 @@ extension Check {
 
     // Text that is still being translated is not an empty page.
     engine.reading = answer("translating", raw: 2, kept: 1, shown: 0)
-    fire(.g)
+    fire(readKey)
     try await expect("third reading", within: 5) { engine.feeds.count == 3 }
     try await pause(0.4)
     engine.reading = answer("ready", raw: 2, kept: 1, shown: 1)
     try await expect("late translation", within: 2) { overlay() != nil }
     engine.reading = ["unchanged": true]
-    fire(.g)
+    fire(readKey)
     try await expect("the same page is hidden", within: 5) { overlay() == nil }
     state.stop()
   }
@@ -283,7 +307,7 @@ extension Check {
       state.start()
       try await pause(0.3)
       if name != "no reading" {
-        fire(.g)
+        fire(readKey)
         // A reading that times out never reaches the engine.
         try await expect("\(name) reading", within: 5) {
           engine.count(name == "timeout" ? "pause" : "feed") == 1
@@ -321,6 +345,7 @@ extension Check {
     state.selected = game.id
     state.models = app.models
     state.delay = 0
+    setShortcuts(state)
     state.offline = true
     let panel = settings(state)
     defer { panel.orderOut(nil) }

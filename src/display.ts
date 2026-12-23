@@ -55,10 +55,10 @@ export function areaFor(x: number, y: number, width: number, height: number) {
 
 export function labelBounds([x, y, w, h]: number[]) {
   return {
-    left: x * 100 + "%",
-    top: y * 100 + "%",
-    width: w * 100 + "%",
-    height: h * 100 + "%",
+    left: `${x * 100}%`,
+    top: `${y * 100}%`,
+    width: `${w * 100}%`,
+    height: `${h * 100}%`,
   };
 }
 
@@ -115,12 +115,12 @@ export function fitLabel(node: HTMLElement, screen: number, label: Room) {
   // A menu entry looks better slightly smaller than on two lines.
   const growing = (label.rows ?? 1) > 1 ? wanted : wanted * 0.75;
   for (let size = wanted; ; size = Math.max(MIN_FONT, size - 1)) {
-    node.style.fontSize = size + "px";
-    node.style.height = height + "px";
+    node.style.fontSize = `${size}px`;
+    node.style.height = `${height}px`;
     const wide = node.scrollWidth > node.clientWidth;
     if (!wide && node.scrollHeight <= node.clientHeight) return;
     if ((!wide && size <= growing && node.scrollHeight <= room) || size <= MIN_FONT) {
-      node.style.height = Math.min(room, node.scrollHeight) + "px";
+      node.style.height = `${Math.min(room, node.scrollHeight)}px`;
       return;
     }
   }
@@ -266,7 +266,11 @@ export function binding(config: Bindings, action: ShortcutAction): Shortcut {
 export function conflict(config: Bindings, action: ShortcutAction, device: boolean) {
   const all = (["shortcut", "pauseShortcut", "sessionShortcut"] as const).flatMap((name) => [
     { name, device: false, value: binding(config, name) },
-    { name, device: true, value: { device: "evdev", keys: config.deviceKeys?.[name] ?? [] } as const },
+    {
+      name,
+      device: true,
+      value: { device: "evdev", keys: config.deviceKeys?.[name] ?? [] } as const,
+    },
   ]);
   const own = all.find((v) => v.name === action && v.device === device);
   return own && all.find((v) => v !== own && overlapping(v.value, own.value))?.name;

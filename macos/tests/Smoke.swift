@@ -32,13 +32,23 @@ import SwiftUI
       SampleGame.run()
       return
     }
+    // Vision can block without honoring a cancellation.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 120) { fatalError("checks too slow") }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     // The area chooser runs a nested modal loop. Keep the application loop alive
     // for the checks that follow the choice, just as in the actual app.
     Task {
       do {
-        try await runChecks()
+        switch group {
+        case "settings": try await checkSettings()
+        case "session": try await checkSession()
+        case "manual": try await checkManualSession()
+        case "outcomes": try await checkOutcomes()
+        case "model": try await checkModel()
+        default: fatalError("unknown group \(group)")
+        }
+        print("\(group) OK")
         app.terminate(nil)
       } catch {
         fatalError("Smoke checks interrupted: \(error)")
@@ -47,14 +57,40 @@ import SwiftUI
     app.run()
   }
 
-  @MainActor static func runChecks() async throws {
+  static let group = CommandLine.arguments.last ?? ""
+  /// Shortcuts are exclusive in the whole Mac, so groups that run together need different ones.
+  static let readKey = [
+    "settings": HotKey(kVK_ANSI_L), "manual": HotKey(kVK_ANSI_M),
+    "outcomes": HotKey(kVK_ANSI_K), "model": HotKey(kVK_ANSI_J),
+  ][group] ?? .g
+  @MainActor static func setShortcuts(_ state: MacState) {
+    state.setKey(readKey, for: .translate)
+    if group != "session" { state.setKey(nil, for: .overlay) }
+  }
+
+  static let frame = NSRect(x: 120, y: 180, width: 840, height: 660)
+
+  /// The app connected to the real engine, once it knows its models.
+  @MainActor static func opened() async throws -> MacState {
     let state = MacState()
     state.duplicate = { false }
     state.open()
-    defer { state.engine.quit() }
-    // Vision can block without honoring a cancellation.
-    DispatchQueue.global().asyncAfter(deadline: .now() + 240) { fatalError("checks too slow") }
     try await expect("catalog", within: 10) { !state.models.isEmpty }
+    return state
+  }
+
+  @MainActor static func testWindow() -> NSWindow {
+    let window = NSWindow(
+      contentRect: frame, styleMask: [.titled, .closable, .resizable], backing: .buffered,
+      defer: false)
+    window.orderFrontRegardless()
+    return window
+  }
+
+  /// Choices, glossary, profiles, text recognition and drawing. No session, no shortcut.
+  @MainActor static func checkSettings() async throws {
+    let state = try await opened()
+    defer { state.engine.quit() }
     print(
       "model count", state.models.count, "destinations", state.languages.count, "permission",
       state.permission, "windows", state.windows.count)
@@ -121,12 +157,55 @@ import SwiftUI
     precondition(state.configurationIssue != nil)
     state.analysis.provider = "off"
     precondition(state.configurationIssue == nil)
-    let rect = NSRect(x: 120, y: 180, width: 840, height: 660)
-    let window = NSWindow(
-      contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered,
-      defer: false)
+    checkCombinations()
+    checkPanels()
+    try await checkScreens()
+  }
+
+  /// A window with text, for the groups that read it with a scripted engine.
+  @MainActor static func sceneWindow() async throws -> NSWindow {
+    let window = testWindow()
+    drawScene(window)
+    try await pause(0.4)
+    return window
+  }
+
+  /// Reading on input, and the registered shortcuts.
+  @MainActor static func checkSession() async throws {
+    let window = try await sceneWindow()
+    checkShortcuts()
+    try await checkInputMode(window)
+    try await checkSuspension(window)
+  }
+
+  /// Reading at the press of a shortcut.
+  @MainActor static func checkManualSession() async throws {
+    let window = try await sceneWindow()
+    try await checkManual(window)
+    try await checkSecondPress(window)
+    try await checkLayoutPicture(window)
+  }
+
+  /// What a session says about its readings, also when text recognition is late or fails.
+  @MainActor static func checkOutcomes() async throws {
+    let window = try await sceneWindow()
+    try await checkQuiet(window)
+    try await checkCopies(window)
+    try await checkLateVision(window)
+    try await checkReaderMode(window)
+    try await checkAutomaticTimeout(window)
+    try await checkFinishedScan(window)
+    try await checkEmptyReading(window)
+    try await checkLastOutcome(window)
+  }
+
+  /// The real engine and model, on a window of this process and on one of another process.
+  @MainActor static func checkModel() async throws {
+    let state = try await opened()
+    defer { state.engine.quit() }
+    let rect = frame
+    let window = testWindow()
     window.contentView = NSHostingView(rootView: SettingsView(state: state))
-    window.orderFrontRegardless()
     try await Task.sleep(nanoseconds: 400_000_000)
     let id = CGWindowID(window.windowNumber)
     let second = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
@@ -145,16 +224,7 @@ import SwiftUI
         id: id, pid: getpid(), owner: "Safari", title: "Edgar Allan Poe (2004)", frame: rect,
         bundle: ""
       ).blocked)
-    let readings = try await checkScene(window, rect)
-    checkShortcuts()
-    checkCombinations()
-    checkPanels()
-    try await checkScreens()
-    try await checkInputMode(window)
-    try await checkSuspension(window)
-    try await checkManual(window)
-    try await checkSecondPress(window)
-    try await checkLayoutPicture(window)
+    let readings = try await checkScene(window)
     try await checkLocalShortcut(window, state)
     let label = NSTextField(labelWithString: "")
     label.alignment = .center
@@ -259,16 +329,8 @@ import SwiftUI
       _ = await rpc("pause")
     }
     _ = await rpc("stop")
-    try await checkCopies(window)
-    try await checkLateVision(window)
-    try await checkReaderMode(window)
-    try await checkAutomaticTimeout(window)
-    try await checkFinishedScan(window)
-    try await checkEmptyReading(window)
-    try await checkLastOutcome(window)
     window.orderOut(nil)
     try await checkOtherProcess(state)
-    print("STOP OK")
   }
 
   static func pause(_ seconds: Double) async throws {
@@ -328,7 +390,7 @@ import SwiftUI
     state.manual = true
     precondition(!state.offline, "a different way of reading needs a new confirmation")
     state.offline = true
-    state.setKey(.g, for: .translate)
+    setShortcuts(state)
     precondition(state.offline && state.canStart, "the combination keeps the confirmation")
     return (state, engine)
   }
@@ -337,25 +399,25 @@ import SwiftUI
   @MainActor static func checkManual(_ window: NSWindow) async throws {
     var focused = true
     let (state, engine) = manualState(window) { focused }
-    var taken: Shortcut? = Shortcut(.g, exclusive: true) {}
+    var taken: Shortcut? = Shortcut(readKey, exclusive: true) {}
     precondition(taken?.registered == true)
     state.start()
     precondition(
-      !state.active && state.offline && engine.sent.isEmpty && state.status.contains("⌃⌥G"),
+      !state.active && state.offline && engine.sent.isEmpty && state.status.contains(readKey.label),
       "conflict \(state.status)")
     taken = nil
 
     state.start()
-    precondition(state.active && !Shortcut(.g, exclusive: true) {}.registered, "registered")
+    precondition(state.active && !Shortcut(readKey, exclusive: true) {}.registered, "registered")
     try await pause(0.3)
-    fire(.g)
+    fire(readKey)
     try await pause(0.5)
     precondition(engine.feeds.isEmpty, "no reading while the model loads")
     engine.loading = false
     try await pause(0.6)
     precondition(engine.feeds.isEmpty, "no reading before a press")
     focused = false
-    fire(.g)
+    fire(readKey)
     try await pause(0.3)
     focused = true
     try await pause(0.6)
@@ -363,7 +425,7 @@ import SwiftUI
     precondition(
       engine.feeds.isEmpty && engine.count("pause") == 0, "no reading out of focus")
 
-    fire(.g)
+    fire(readKey)
     try await pause(2)
     precondition(engine.feeds.count == 1, "one reading per press")
     let feed = engine.feeds[0]
@@ -374,14 +436,14 @@ import SwiftUI
     precondition(overlay()?.ignoresMouseEvents == true, "passive overlay")
 
     engine.reading = ["unchanged": true]
-    fire(.g)
+    fire(readKey)
     try await expect("hidden", within: 3) { overlay() == nil }
     precondition(engine.feeds.count == 2 && engine.feeds[1]["again"] as? Bool == true, "compared")
     try await pause(0.6)
     precondition(engine.sent.last?.command == "pause", "idle after hiding")
     engine.reading = ["blocks": [["text": "Prova", "box": [0.1, 0.1, 0.3, 0.1]]]]
 
-    fire(.g)
+    fire(readKey)
     try await pause(2)
     precondition(engine.feeds.count == 3 && overlay() != nil, "second reading")
     focused = false
@@ -391,13 +453,13 @@ import SwiftUI
     try await pause(0.6)
     precondition(engine.feeds.count == 3 && overlay() == nil, "idle when the focus returns")
 
-    fire(.g)
-    fire(.g)
+    fire(readKey)
+    fire(readKey)
     try await pause(2)
     precondition(engine.feeds.count == 3 && overlay() == nil, "cancelled reading")
 
     state.stop()
-    precondition(Shortcut(.g, exclusive: true) {}.registered, "released on stop")
+    precondition(Shortcut(readKey, exclusive: true) {}.registered, "released on stop")
   }
 
   /// With a translation in view, new text replaces it and the same page only hides it.
@@ -407,12 +469,12 @@ import SwiftUI
     state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.start()
     try await pause(0.3)
-    fire(.g)
+    fire(readKey)
     try await expect("first page", within: 2) { overlay() != nil }
     precondition(engine.feeds.last?["again"] == nil)
 
     engine.reading = ["blocks": [["text": "Nuova", "box": [0.1, 0.1, 0.3, 0.1]]]]
-    fire(.g)
+    fire(readKey)
     try await expect("one press for new text", within: 2) {
       shown().first?["text"] as? String == "Nuova"
     }
@@ -420,18 +482,18 @@ import SwiftUI
     precondition(engine.feeds.last?["again"] as? Bool == true)
 
     engine.reading = ["unchanged": true]
-    fire(.g)
+    fire(readKey)
     try await expect("the same page is hidden", within: 2) { overlay() == nil }
     precondition(engine.feeds.count == 3 && engine.count("pause") == 1)
     try await pause(0.3)
     precondition(state.status.hasPrefix("Press") && engine.feeds.count == 3, state.status)
 
     engine.reading = ["blocks": [["text": "Prova", "box": [0.1, 0.1, 0.3, 0.1]]]]
-    fire(.g)
+    fire(readKey)
     try await expect("shown again", within: 2) { overlay() != nil }
     precondition(engine.feeds.last?["again"] == nil)
     state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result() }
-    fire(.g)
+    fire(readKey)
     try await expect("a page without text hides the old one", within: 2) { overlay() == nil }
     state.stop()
   }
@@ -460,7 +522,7 @@ import SwiftUI
     engine.reading = [
       "blocks": [block], "picture": true, "layout": ["state": "new", "count": 0] as Message,
     ]
-    fire(.g)
+    fire(readKey)
     try await expect("picture", within: 2) { engine.count("picture") > 0 }
     try await pause(0.4)
     precondition(engine.count("picture") == 1, "one picture for each reading")
@@ -498,7 +560,7 @@ import SwiftUI
     state.models = app.models
     state.delay = 0
     state.manual = true
-    state.setKey(.g, for: .translate)
+    setShortcuts(state)
     state.offline = true
     state.start()
     defer { state.stop() }
@@ -509,13 +571,13 @@ import SwiftUI
     precondition(state.active && state.status.hasPrefix("Press"), "manual start")
     for _ in 0..<2 {
       let start = Date()
-      fire(.g)
+      fire(readKey)
       while state.active && shown().count < 4 && Date() < deadline {
         try await pause(0.05)
       }
       precondition(shown().count == 4, "manual translation")
       print("manual OCR + overlay", shown().count, Date().timeIntervalSince(start))
-      fire(.g)
+      fire(readKey)
       while !shown().isEmpty && Date() < deadline { try await pause(0.05) }
       precondition(shown().isEmpty, "dismiss")
     }
@@ -638,17 +700,18 @@ import SwiftUI
     state.area = unit
   }
 
-  /// Reads a title, two choices and a dialogue in place, then one choice alone.
-  @MainActor static func checkScene(_ window: NSWindow, _ rect: NSRect) async throws -> [Message] {
-    let scene = NSView(frame: rect)
+  static let entries = [
+    ("The old vault", NSRect(x: 270, y: 540, width: 300, height: 50)),
+    ("Open the gate", NSRect(x: 60, y: 300, width: 300, height: 50)),
+    ("Walk away", NSRect(x: 500, y: 300, width: 300, height: 50)),
+    ("Bring me the silver key", NSRect(x: 170, y: 60, width: 500, height: 50)),
+  ]
+
+  /// A title, two choices and a dialogue.
+  @MainActor static func drawScene(_ window: NSWindow) {
+    let scene = NSView(frame: frame)
     scene.wantsLayer = true
     scene.layer?.backgroundColor = NSColor.black.cgColor
-    let entries = [
-      ("The old vault", NSRect(x: 270, y: 540, width: 300, height: 50)),
-      ("Open the gate", NSRect(x: 60, y: 300, width: 300, height: 50)),
-      ("Walk away", NSRect(x: 500, y: 300, width: 300, height: 50)),
-      ("Bring me the silver key", NSRect(x: 170, y: 60, width: 500, height: 50)),
-    ]
     for (text, place) in entries {
       let label = NSTextField(labelWithString: text)
       label.font = NSFont.systemFont(ofSize: 32, weight: .medium)
@@ -659,6 +722,11 @@ import SwiftUI
     }
     window.contentView = scene
     window.display()
+  }
+
+  /// Reads the scene in place, then one choice alone.
+  @MainActor static func checkScene(_ window: NSWindow) async throws -> [Message] {
+    drawScene(window)
     try await Task.sleep(nanoseconds: 300_000_000)
     let frame = window.frame
     let source = GameWindow(

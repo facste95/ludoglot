@@ -131,7 +131,11 @@ export function Options({
           <ToggleField
             label="Font, colors and opacity"
             checked={baseOpen}
-            description={anonymous ? "Temporary for this session." : "Saved for this game when translation starts."}
+            description={
+              anonymous
+                ? "Temporary for this session."
+                : "Saved for this game when translation starts."
+            }
             onChange={setBaseOpen}
           />
         </Row>
@@ -176,7 +180,10 @@ export function Options({
               <DropdownItem
                 label="Background opacity"
                 selectedOption={base.opacity ?? 100}
-                rgOptions={Array.from({ length: 11 }, (_, i) => ({ data: i * 10, label: i * 10 + "%" }))}
+                rgOptions={Array.from({ length: 11 }, (_, i) => ({
+                  data: i * 10,
+                  label: `${i * 10}%`,
+                }))}
                 onChange={(o) => change({ baseStyle: { ...base, opacity: o.data } })}
               />
             </Row>

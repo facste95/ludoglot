@@ -44,28 +44,40 @@ struct GameWindow: Identifiable {
         && (bounds["Width"] ?? 0) > 220 && (bounds["Height"] ?? 0) > 110
     }?["kCGWindowNumber"] as? UInt32
   }
+}
+
+extension GameWindow {
+  /// A row of the window list, if it is a window that can be read.
+  private init?(_ row: [String: Any]) {
+    guard row["kCGWindowLayer"] as? Int == 0,
+      let id = row["kCGWindowNumber"] as? UInt32,
+      let pid = row["kCGWindowOwnerPID"] as? pid_t, pid != getpid(),
+      let owner = row["kCGWindowOwnerName"] as? String,
+      let bounds = row["kCGWindowBounds"] as? [String: CGFloat],
+      let x = bounds["X"], let y = bounds["Y"],
+      let w = bounds["Width"], let h = bounds["Height"], w > 220, h > 110,
+      let app = NSRunningApplication(processIdentifier: pid)
+    else { return nil }
+    let visible = row["kCGWindowIsOnscreen"] as? Bool == true
+    let title = row["kCGWindowName"] as? String ?? ""
+    if !visible && (app.activationPolicy != .regular || title.isEmpty) { return nil }
+    self.init(
+      id: id, pid: pid, owner: owner, title: title,
+      frame: CGRect(x: x, y: y, width: w, height: h), bundle: app.bundleIdentifier ?? "",
+      onScreen: visible)
+    if blocked { return nil }
+  }
   static func visible() -> [GameWindow] {
     let rows =
       CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], 0)
       as? [[String: Any]] ?? []
-    return rows.compactMap { row -> GameWindow? in
-      guard row["kCGWindowLayer"] as? Int == 0,
-        let id = row["kCGWindowNumber"] as? UInt32,
-        let pid = row["kCGWindowOwnerPID"] as? pid_t, pid != getpid(),
-        let owner = row["kCGWindowOwnerName"] as? String,
-        let bounds = row["kCGWindowBounds"] as? [String: CGFloat],
-        let x = bounds["X"], let y = bounds["Y"],
-        let w = bounds["Width"], let h = bounds["Height"], w > 220, h > 110
-      else { return nil }
-      guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
-      let visible = row["kCGWindowIsOnscreen"] as? Bool == true
-      let title = row["kCGWindowName"] as? String ?? ""
-      if !visible && (app.activationPolicy != .regular || title.isEmpty) { return nil }
-      let bundle = app.bundleIdentifier ?? ""
-      let item = GameWindow(
-        id: id, pid: pid, owner: owner, title: row["kCGWindowName"] as? String ?? "",
-        frame: CGRect(x: x, y: y, width: w, height: h), bundle: bundle, onScreen: visible)
-      return item.blocked ? nil : item
+    return rows.compactMap(GameWindow.init)
+  }
+  /// The same window now. A session asks ten times a second, so the other windows are left out.
+  static func current(_ window: GameWindow) -> GameWindow? {
+    let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.id) as? [[String: Any]]
+    return rows?.first.flatMap(GameWindow.init).flatMap {
+      $0.id == window.id && $0.pid == window.pid && $0.bundle == window.bundle ? $0 : nil
     }
   }
 }

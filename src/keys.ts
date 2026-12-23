@@ -1,5 +1,5 @@
 import { Navigation, QuickAccessTab } from "@decky/ui";
-import { buttons, chord, pauseBinding, steamKeys, type Shortcut } from "./display";
+import { buttons, chord, pauseBinding, type Shortcut, steamKeys } from "./display";
 import { rpc } from "./rpc";
 import { type Controller, report } from "./session";
 import { currentGame, menuVisible } from "./steam";

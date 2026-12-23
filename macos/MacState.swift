@@ -1,60 +1,5 @@
 import SwiftUI
 
-struct MacChoice {
-  var provider: String
-  var effort = ""
-  var model = ""
-  var token = ""
-  var base = ""
-  var models: [String] = []
-  var remote: Bool { !["off", "local", "joint"].contains(provider) }
-  var extraEfforts: Bool {
-    (provider == "openai" && model == "gpt-6-luna")
-      || (provider == "claude" && model == "claude-haiku-5-5")
-  }
-  var valid: Bool {
-    if ["off", "joint"].contains(provider) { return true }
-    return !model.isEmpty
-      && (!remote || ["codex", "claude-code"].contains(provider)
-        || (provider == "compatible" ? !base.isEmpty : !token.isEmpty))
-  }
-  var json: [String: String] {
-    ["provider": provider, "model": model, "token": token, "base": base, "effort": effort]
-  }
-  mutating func changed(from old: Self, local: String) {
-    if provider != old.provider {
-      self = MacChoice(provider: provider, model: provider == "local" ? local : "")
-      if provider == "google" { model = "nmt" }
-      if provider == "codex" { models = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] }
-      if provider == "claude-code" { models = ["sonnet", "opus", "haiku", "claude-fable-5-2"] }
-      if !models.isEmpty { model = models[0] }
-    } else if base != old.base {
-      token = ""
-      model = ""
-      models = []
-    } else if token != old.token {
-      models = []
-    }
-    if !extraEfforts && ["none", "max"].contains(effort) { effort = "" }
-  }
-}
-
-struct MacModel: Identifiable {
-  let id: String
-  let name: String
-  let size: Int
-  let installed: Bool
-  let present: Bool
-}
-struct Term: Identifiable {
-  private(set) var id = UUID()
-  // Keep the row in its section until the user finishes typing.
-  var source: String { didSet { if source != oldValue { edited = true } } }
-  var target: String { didSet { if target != oldValue { edited = true } } }
-  var automatic = false
-  private(set) var edited = false
-}
-
 @MainActor final class MacState: ObservableObject {
   @Published var windows: [GameWindow] = []
   @Published var selected: UInt32 = 0 {
@@ -168,8 +113,18 @@ struct Term: Identifiable {
   @Published var busy = false
   @Published var progress = 0.0
   private var keepNoticeOnPause = false
-  @Published var status = "Choose a window to get started." {
-    didSet { keepNoticeOnPause = false }
+  @Published private var message = "Choose a window to get started."
+  /// Set at every tick of a session, so it redraws the settings only when the words change.
+  var status: String {
+    get { message }
+    set {
+      keepNoticeOnPause = false
+      update(\.message, newValue)
+    }
+  }
+  /// Publishing a value redraws the whole window, even when the value is the same.
+  private func update<T: Equatable>(_ path: ReferenceWritableKeyPath<MacState, T>, _ value: T) {
+    if self[keyPath: path] != value { self[keyPath: path] = value }
   }
   private func showNotice(_ message: String) {
     status = message
@@ -251,8 +206,13 @@ struct Term: Identifiable {
   var game: GameWindow? { windows.first { $0.id == selected } }
   var profile: String {
     if mode == "auto" { return game?.automatic ?? "" }
-    let name = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
-    return mode == "manual" && !name.isEmpty ? "manual:" + name : ""
+    return mode == "manual" && !typedName.isEmpty ? "manual:" + typedName : ""
+  }
+  private var typedName: String { profileName.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private func remember(_ name: String) {
+    guard !name.isEmpty, !savedProfiles.contains(name) else { return }
+    savedProfiles.append(name)
+    UserDefaults.standard.set(savedProfiles, forKey: "namedProfiles")
   }
   var managed: String {
     if translation.provider == "local" { return translation.model }
@@ -723,8 +683,7 @@ struct Term: Identifiable {
       rules[term.source] = term.target
     }
     revoke()
-    let savedName =
-      mode == "manual" ? profileName.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    let savedName = mode == "manual" ? typedName : ""
     status = "Saving glossary…"
     let version = profileVersion
     let automatic = terms.filter { $0.automatic && !$0.edited }.map(\.source)
@@ -734,10 +693,7 @@ struct Term: Identifiable {
     syncingTerms = true
     engine.send("save", request) { reply in
       let success = reply["ok"] as? Bool == true
-      if success && !savedName.isEmpty && !self.savedProfiles.contains(savedName) {
-        self.savedProfiles.append(savedName)
-        UserDefaults.standard.set(self.savedProfiles, forKey: "namedProfiles")
-      }
+      if success { self.remember(savedName) }
       guard self.profileVersion == version else {
         if !self.syncingTerms && !self.active {
           self.status =
@@ -803,13 +759,7 @@ struct Term: Identifiable {
       guard self.generation == version else { return }
       self.handle(reply)
       guard self.active else { return }
-      if mode == "manual" {
-        let name = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !savedProfiles.contains(name) {
-          savedProfiles.append(name)
-          UserDefaults.standard.set(savedProfiles, forKey: "namedProfiles")
-        }
-      }
+      if mode == "manual" { remember(typedName) }
       let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
         Task { @MainActor in self?.tick() }
       }
@@ -885,11 +835,7 @@ struct Term: Identifiable {
     sessionWindow.flatMap(locate)
   }
   private static func find(_ sessionWindow: GameWindow) -> (GameWindow, Bool)? {
-    let rows = GameWindow.visible().filter { $0.pid == sessionWindow.pid }
-    guard
-      let row = rows.first(where: { $0.id == sessionWindow.id && $0.bundle == sessionWindow.bundle }
-      )
-    else { return nil }
+    guard let row = GameWindow.current(sessionWindow) else { return nil }
     let focused =
       NSWorkspace.shared.frontmostApplication?.processIdentifier == row.pid
       && row.onScreen && GameWindow.front(pid: row.pid) == row.id
@@ -902,22 +848,23 @@ struct Term: Identifiable {
     guard let raw = diag["raw"] as? Int, let kept = diag["kept"] as? Int,
       let shown = diag["shown"] as? Int, raw >= 0, kept >= shown, shown >= 0
     else { return }
+    let outcome: String
     switch diag["phase"] as? String {
-    case "empty": lastOutcome = Self.emptyReading
+    case "empty": outcome = Self.emptyReading
     case "filtered":
-      let count = raw == 1 ? "1 line detected" : "\(raw) lines detected"
-      lastOutcome = count + " · No translatable text."
+      outcome = (raw == 1 ? "1 line detected" : "\(raw) lines detected") + " · No translatable text."
     case "stabilizing":
-      lastOutcome =
+      outcome =
         interrupted ? "Text was still changing when reading paused." : "Waiting for stable text."
     case "translating":
-      lastOutcome = interrupted ? "Reading paused while translating." : "Translating…"
-    case "ready": lastOutcome = "Translated blocks · \(shown) of \(kept)"
+      outcome = interrupted ? "Reading paused while translating." : "Translating…"
+    case "ready": outcome = "Translated blocks · \(shown) of \(kept)"
     case "retry":
-      lastOutcome = interrupted ? "Reading paused before retry." : "Waiting to retry."
-    case "failed": lastOutcome = "Translation failed. Check the service and model."
-    default: break
+      outcome = interrupted ? "Reading paused before retry." : "Waiting to retry."
+    case "failed": outcome = "Translation failed. Check the service and model."
+    default: return
     }
+    update(\.lastOutcome, outcome)
   }
 
   private func handle(_ reply: Message, fed: Bool = false) {
@@ -929,7 +876,9 @@ struct Term: Identifiable {
     if let usage = reply["googleUsage"] as? Message, let count = usage["characters"] as? Int {
       let cap = googleLimit == 0 ? "" : " / " + googleLimit.formatted()
       let blocked = usage["blocked"] as? Bool == true ? " · Request blocked by limit" : ""
-      googleUsage = "Google · " + count.formatted() + cap + " characters this session" + blocked
+      update(
+        \.googleUsage,
+        "Google · " + count.formatted() + cap + " characters this session" + blocked)
     }
     if reply["unchanged"] as? Bool == true {
       if onInput {
@@ -944,12 +893,12 @@ struct Term: Identifiable {
     if fed { changedSinceInput = true }
     if fed && onInput && looked < Self.mostLooks { looks = max(looks, 2) }
     if let layout = reply["layout"] as? Message {
-      layoutState = layout["state"] as? String ?? ""
-      layoutCount = layout["count"] as? Int ?? 0
-      layoutScreen = layout["screen"] as? String ?? ""
+      update(\.layoutState, layout["state"] as? String ?? "")
+      update(\.layoutCount, layout["count"] as? Int ?? 0)
+      update(\.layoutScreen, layout["screen"] as? String ?? "")
     }
     if reply["picture"] as? Bool == true { teach() }
-    if let picks = reply["suggestions"] as? [String: String] { suggestions = picks }
+    if let picks = reply["suggestions"] as? [String: String] { update(\.suggestions, picks) }
     ready = reply["loading"] as? Bool != true
     let message = reply["message"] as? String ?? ""
     let blocks = reply["blocks"] as? [Message] ?? []
@@ -1271,66 +1220,5 @@ struct Term: Identifiable {
     idleStatus = status
     outcomeIsCurrent = false
     pause()
-  }
-}
-
-@main struct Ludoglot: App {
-  @StateObject private var state = MacState()
-  @State private var opened = false
-  private let version =
-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-
-  private func open() {
-    if state.checkCopies() && !opened {
-      opened = true
-      state.open()
-    }
-    NSApp.activate(ignoringOtherApps: true)
-  }
-
-  var body: some Scene {
-    Window("Ludoglot \(version)", id: "main") {
-      ZStack {
-        if opened {
-          SettingsView(state: state)
-            .disabled(state.otherCopy)
-            .opacity(state.otherCopy ? 0 : 1)
-            .accessibilityHidden(state.otherCopy)
-        }
-        if state.otherCopy {
-          VStack(spacing: 16) {
-            Label("Another copy is open", systemImage: "macwindow.on.rectangle").font(.title2)
-            Text("Quit TranslateGame or Ludoglot and try again.")
-            Button("Retry", action: open).keyboardShortcut(.defaultAction)
-          }.frame(minWidth: 450, minHeight: 240)
-        }
-      }
-      .environment(\.locale, Locale(identifier: "en"))
-      .onAppear(perform: open)
-      .onReceive(NSWorkspace.shared.publisher(for: \.runningApplications)) { _ in
-        if opened && !state.otherCopy { state.checkCopies() }
-      }
-      .onDisappear {
-        if state.active { state.stop() }
-        NSApp.terminate(nil)
-      }
-      .onReceive(
-        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
-      ) { _ in
-        state.engine.quit()
-      }
-    }.defaultSize(width: 840, height: 660)
-    MenuBarExtra(
-      "Ludoglot",
-      systemImage: state.suspended ? "captions.bubble" : "captions.bubble.fill",
-      isInserted: Binding(get: { state.active }, set: { _ in })
-    ) {
-      Button(state.suspended ? "Turn reading on" : "Turn reading off") { state.toggleOverlay() }
-      if state.manual || state.onInput {
-        Button("Translate now") { state.translateNow() }.disabled(state.suspended)
-      }
-      Divider()
-      Button("Stop") { state.stop() }
-    }
   }
 }

@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 engine=$(bash macos/engine.sh)
 python=$(uv python find --offline --managed-python 3.12)
 prefix=$("$python" -I -c 'import sys;print(sys.base_prefix)')
-sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
-[[ -d "$sdk" ]] || sdk=$(xcrun --show-sdk-path)
+version=$(plutil -extract version raw package.json)
+IFS=. read -r major minor patch <<< "$version"
 mkdir -p out
 temp=$(mktemp -d out/mac.XXXXXXXX)
 trap 'rm -rf "$temp"' EXIT
@@ -14,10 +14,8 @@ app=$temp/Ludoglot.app
 bin=$app/Contents/MacOS
 res=$app/Contents/Resources
 mkdir -p "$bin" "$res/engine" "$res/py_modules/translate_game" "$res/python/bin" "$res/python/lib"
-clang -isysroot "$sdk" -mmacosx-version-min=14.0 -fobjc-arc -c macos/Frame.m -o "$temp/frame.o"
-swiftc -sdk "$sdk" -target arm64-apple-macos14.0 -swift-version 5 -parse-as-library \
-    -import-objc-header macos/Frame.h macos/*.swift "$temp/frame.o" -o "$bin/Ludoglot"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+bash macos/compile.sh "$bin/Ludoglot" macos/*.swift
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -25,8 +23,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Ludoglot</string>
 <key>CFBundleDisplayName</key><string>Ludoglot</string>
 <key>CFBundleIdentifier</key><string>it.translategame.desktop</string>
-<key>CFBundleVersion</key><string>8</string>
-<key>CFBundleShortVersionString</key><string>0.5.0</string>
+<key>CFBundleVersion</key><string>$((major * 10000 + minor * 100 + patch))</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>Ludoglot</string>
 <key>CFBundleIconFile</key><string>Ludoglot</string>
