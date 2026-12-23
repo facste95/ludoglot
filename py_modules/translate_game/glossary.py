@@ -4,6 +4,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, NotRequired, TypedDict
 
@@ -155,11 +156,17 @@ def _pattern(phrase: str) -> str:
     return before + r"\s+".join(map(re.escape, phrase.split())) + after
 
 
+@lru_cache(maxsize=256)
+def _compiled(phrase: str, flags: re.RegexFlag) -> re.Pattern[str]:
+    # Reuse escaping and boundary construction as well as the compiled expression.
+    return re.compile(_pattern(phrase), flags)
+
+
 def _find(text: str, phrases: Iterable[str], flags: re.RegexFlag = re.NOFLAG) -> list[Span]:
     """Whole phrases in text order. Where two overlap, the longer one wins."""
     spans: list[Span] = []
     for phrase in sorted(phrases, key=len, reverse=True):
-        for match in re.finditer(_pattern(phrase), text, flags):
+        for match in _compiled(phrase, flags).finditer(text):
             start, end = match.span()
             if all(end <= span.start or start >= span.end for span in spans):
                 spans.append(Span(start, end, phrase))

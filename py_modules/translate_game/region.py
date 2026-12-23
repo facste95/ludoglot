@@ -86,8 +86,12 @@ def _clearance(rgb: bytes, width: int, box: tuple[int, int, int, int], color: st
             changes = 0
             for offset in offsets:
                 pos = offset + x * RGB_CHANNELS
-                delta = max(abs(rgb[pos] - r), abs(rgb[pos + 1] - g), abs(rgb[pos + 2] - b))
-                changes += 2 if delta >= 85 else int(delta >= 36)
+                red = abs(rgb[pos] - r)
+                green = abs(rgb[pos + 1] - g)
+                blue = abs(rgb[pos + 2] - b)
+                if red < 36 and green < 36 and blue < 36:
+                    continue
+                changes += 2 if max(red, green, blue) >= 85 else 1
                 if changes >= 3:
                     return min(width, max(0, x - step * 2)) / width
         return 0.0 if step < 0 else 1.0
