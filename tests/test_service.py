@@ -42,9 +42,9 @@ SECOND = "Come back at 12"
 SERVER, OCR, ENGLISH = Path("/engine/llama-server"), Path("/engine/ocr"), Path("/engine/eng")
 
 STEP = 0.001
-BEAT = 0.02
-PATIENCE = 250  # Beats before a missing result is a failure: 5 s.
-QUIET = 15  # Beats that would reveal unwanted activity: 0.3 s.
+BEAT = 0.004
+PATIENCE = int(5 / BEAT)
+QUIET = 15  # Keep observing for the same number of simulated heartbeats.
 
 Status = Mapping[str, Any]
 
@@ -507,7 +507,12 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                     # What was in progress completes late and must not revive the session.
                     self.deck.held.clear()
                     reads = self.deck.reads
-                    await asyncio.sleep(QUIET * BEAT)
+                    # Wait for the shutdown itself, including any late cleanup of held work.
+                    assert plugin.running is not None
+                    async with asyncio.timeout(5):
+                        while not plugin.running.closing:
+                            await asyncio.sleep(0)
+                        await asyncio.shield(plugin.running.closing)
                     self.assertEqual((self.deck.open, self.deck.reads), ([], reads))
                     if ending != "unload":
                         status = await plugin.heartbeat(GAME, False)
