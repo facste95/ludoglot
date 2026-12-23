@@ -346,10 +346,10 @@ Profiles do not save API keys, tokens, addresses or consents. `layout.json` cont
 
 For very small text, try **Accurate OCR for small text**. On a synthetic 1280 × 800 image with Helvetica at 14 points, fast mode confused “rn” with “m” in “Return” several times. Accurate mode read all 20 repetitions of the sentence correctly. Results depend on the font and background.
 
-With 0.6.0 I ran `macos/test.sh` through to `STOP OK`, and used the released build on the open *Writ of Flight* Expansion screen with Hy-MT3 in Italian and **Accurate OCR for small text**.
+With 0.6.0 I ran `macos/test.sh` through to `STOP OK`, and used the app's code on the open *Writ of Flight* Expansion screen with Hy-MT3 in Italian and **Accurate OCR for small text**.
 
 - **Translation.** All 17 blocks were read and shown in place, the first ones in about 1.5 s. The abbreviation `0 AM`, a unit of the game, became `0 ORE`: a glossary entry fixes cases like this. Fast mode misread some words of this pixel font.
-- **Processor use of the app**, as a share of one core, on the still screen. About 7% with **Balanced**, 2–3% with **On input** and 1% or less when paused. Version 0.5.0 used about 14% in all three cases.
+- **Processor use of the app**, as a share of one core, on the still screen. About 7% with **Balanced**, 2% with **On input** and 1% when paused. Version 0.5.0 used about 37%, 17% and 14% on the same screen. Each value is one measurement of six seconds.
 
 Earlier versions.
 

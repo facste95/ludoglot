@@ -5,7 +5,7 @@ Newest versions come first. Each section becomes the release notes on GitHub.
 ## 0.6.0
 
 - **Dialogue in context.** Hy-MT3 receives the last translated lines together with the new one, so gender, pronouns and ambiguous words follow the conversation. Ludoglot also tells apart swapped menu entries and sentences still being written, and checks quantities more closely.
-- **Lighter on Mac.** The app is now compiled with optimizations, skips frames that have not changed and redraws its window only when something changes. On an open *Writ of Flight* menu, its processor use fell from about 14% of one core to 7% while reading at intervals, 3% with **On input** and 1% or less when paused.
+- **Lighter on Mac.** The app is now compiled with optimizations, skips frames that have not changed and redraws its window only when something changes. On an open *Writ of Flight* menu, with accurate reading, its processor use fell from about 37% of one core to 7% while reading at intervals, from 17% to 2% with **On input**, and from 14% to 1% when paused.
 - **Faster pages.** On a page with 96 labels, preparing the layout takes about a third of the time. Large glossaries weigh much less on each reading.
 - **Shortcuts on Steam Deck.** Each action accepts a controller combination and one from a keyboard, a mouse or another device. A third shortcut, off at first, stops the session or opens Decky. A combination contained in another one is refused.
 - **More reliable.** Stopping during a request closes every process it started. A failed or late answer no longer affects the lines after it, and a damaged settings file no longer blocks the start.
