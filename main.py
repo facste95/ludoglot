@@ -48,7 +48,7 @@ class Plugin:
         ids = {
             int(p.stem.split("-")[0])
             for p in (self.root / "glossary").glob("*-*.json")
-            if p.stem.split("-")[0].isdigit() and len(p.stem) < 22
+            if p.stem.split("-")[0].isdecimal() and len(p.stem) < 22
         }
         return {**self.assets.catalog(), "profiles": sorted(n for n in ids if valid_game(n))}
 
@@ -94,7 +94,7 @@ class Plugin:
         try:
             path = self.root / f"{app}.json"
             config = settings(json.loads(path.read_text())) if path.exists() else DEFAULTS.copy()
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, RecursionError):
             config = DEFAULTS.copy()
         except OSError:
             return {}

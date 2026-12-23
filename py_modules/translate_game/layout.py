@@ -255,7 +255,7 @@ def _part(unit: Line, rows: list[Line], zone: Zone) -> str:
     if ink and len(known) > 1:
         nearest = min(known, key=lambda part: distance(part["color"], ink))
         return str(nearest["role"])
-    return next(role for role in roles if role != "choice") if len(roles) > 1 else "choice"
+    return next((role for role in roles if role != "choice"), "choice")
 
 
 def units(lines: list[Line], layout: Layout) -> list[Line]:
@@ -513,6 +513,8 @@ def _checked_zones(value: object) -> Layout:
             not isinstance(box, list)
             or len(box) != 4
             or not all(map(_fraction, box))
+            or not box[2]
+            or not box[3]
             or not (gap is None or type(gap) in (int, float))
             or zone.get("unit") not in UNITS
             or zone.get("role") not in ROLES

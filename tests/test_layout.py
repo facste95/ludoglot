@@ -10,7 +10,7 @@ from typing import Any
 from unittest.mock import patch
 
 from translate_game.assets import Paths
-from translate_game.layout import MAX_FAILURES, Layouts, fit, read_screens, units
+from translate_game.layout import MAX_FAILURES, Layouts, checked_screens, fit, read_screens, units
 from translate_game.layout import learned as learned_screen
 from translate_game.providers import Remote
 from translate_game.roles import Roles
@@ -53,6 +53,22 @@ def texts(found: list[Line]) -> list[str]:
 
 
 class LearnedLayoutTest(unittest.TestCase):
+    def test_zero_width_label_cannot_enter_a_saved_layout(self) -> None:
+        zone = {"unit": "line", "role": "menu", "align": "left", "box": [0.1, 0.4, 0, 0.1]}
+        with self.assertRaises(ValueError):
+            checked_screens([{"zones": [zone]}])
+
+    def test_repeated_choice_roles_have_a_fallback(self) -> None:
+        zone = {
+            "unit": "paragraph",
+            "role": "choice",
+            "align": "left",
+            "box": [0, 0, 1, 1],
+            "parts": [{"role": "choice"}, {"role": "choice"}],
+        }
+        layout = checked_screens([{"zones": [zone]}])[0]["zones"]
+        self.assertEqual(units(lines("Leave"), layout)[0]["role"], "choice")
+
     def test_groups_the_same_screen_and_ignores_its_status(self) -> None:
         layout = learned(REPLY, SCREEN)
         self.assertEqual(

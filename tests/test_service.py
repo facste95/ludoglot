@@ -1011,3 +1011,14 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status["active"], status["message"]), (False, "Translation stopped"))
         await plugin.stop()
         self.assertNotIn("48", (self.settings / f"{GAME}.json").read_text())
+
+    async def test_deeply_nested_settings_fall_back_to_defaults(self) -> None:
+        plugin = await self.plugin()
+        (self.settings / f"{GAME}.json").write_text("[" * 10000 + "]" * 10000)
+        self.assertEqual((await plugin.profile(GAME, ""))["settings"], DEFAULTS)
+
+    async def test_catalog_ignores_non_decimal_profile_filenames(self) -> None:
+        plugin = await self.plugin()
+        await plugin.save_rules(GAME, "it", {"Sword": "Spada"})
+        (self.settings / "glossary" / "²-it.json").write_text("{}")
+        self.assertEqual((await plugin.catalog())["profiles"], [GAME])
