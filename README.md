@@ -12,9 +12,6 @@
 
 Ludoglot reads the English text of an offline game, translates it and writes it back in place of the original, in the game's own colors. By default, both text recognition and translation run on your device. Once the model is downloaded, you can play without a connection.
 
-> [!WARNING]
-> **Test version.** The Mac app has been tried with *Disco Elysium* and *Writ of Flight*. The Steam Deck plugin has only been tested in simulation, never on a real device.
-
 ## What it does
 
 - **Translates in place.** Dialogue, choices and menus stay where the game put them. The lines of one speech are translated together.
