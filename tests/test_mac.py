@@ -303,6 +303,21 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                     process.kill()
                     await process.wait()
 
+    async def test_a_message_over_the_limit_ends_the_engine(self) -> None:
+        import os
+        import sys
+
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "macos/bridge.py",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            env={**os.environ, "HOME": str(self.folder), "PYTHONPATH": "py_modules"},
+        )
+        async with asyncio.timeout(TIMEOUT):
+            reply, _ = await process.communicate(b" " * (13 * 1024 * 1024) + b"\n")
+        self.assertEqual((reply, process.returncode), (b"", 0))
+
     async def test_a_learned_page_and_a_repeated_command(self) -> None:
         line = {"text": KEYS, "box": [0.7, 0.4, 0.2, 0.02]}
         page = {"blocks": [line], "area": [0, 0, 1, 1], "snapshot": True}

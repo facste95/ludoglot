@@ -106,7 +106,8 @@ class Bridge:
         )
         if folder:
             try:
-                if configure(folder)["cacheLimit"]:
+                # Without a choice of models, the cache could not tell their translations apart.
+                if ai and configure(folder)["cacheLimit"]:
                     self.scene.blocks.memory = TranslationCache(folder, target, ai, roles.rules)
             except (OSError, sqlite3.Error):
                 self.scene.warning = "Translation cache unavailable."
@@ -273,6 +274,10 @@ class Bridge:
         await self.assets.close()
 
 
+def answer(request: int | None, reply: Message) -> None:
+    print(json.dumps({"id": request, **reply}), flush=True)
+
+
 async def run() -> None:
     root = Path.home() / "Library/Application Support/TranslateGame"
     engine = Path(__file__).resolve().parent / "engine/llama-server"
@@ -285,17 +290,17 @@ async def run() -> None:
     loop.add_signal_handler(signal.SIGTERM, transport.close)
 
     async def respond(msg: Message) -> None:
-        reply = await bridge.handle(msg)
-        print(json.dumps({"id": msg["id"], **reply}), flush=True)
+        answer(msg["id"], await bridge.handle(msg))
 
     listing: asyncio.Task[None] | None = None
+    listing_id: int | None = None
     try:
-        listing_id = None
         while True:
             try:
                 raw = await reader.readline()
             except ValueError:
-                continue
+                # The app caps its messages, and the lost one would wait for an answer forever.
+                break
             if not raw:
                 break
             try:
@@ -308,24 +313,12 @@ async def run() -> None:
                 listing_id = msg["id"]
                 listing = asyncio.create_task(respond(msg))
             elif msg.get("cmd") == "models":
-                print(
-                    json.dumps(
-                        {
-                            "id": msg["id"],
-                            "ok": False,
-                            "message": "A request is already in progress",
-                        }
-                    ),
-                    flush=True,
-                )
+                answer(msg["id"], {"ok": False, "message": "A request is already in progress"})
             else:
                 if msg.get("cmd") == "stop" and listing and not listing.done():
                     listing.cancel()
                     await asyncio.gather(listing, return_exceptions=True)
-                    print(
-                        json.dumps({"id": listing_id, "ok": False, "message": "Request canceled"}),
-                        flush=True,
-                    )
+                    answer(listing_id, {"ok": False, "message": "Request canceled"})
                 await respond(msg)
             del msg, raw
     finally:

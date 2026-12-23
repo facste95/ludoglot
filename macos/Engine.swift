@@ -6,6 +6,8 @@ typealias Message = [String: Any]
   private let process = Process()
   private let input = Pipe()
   private let output = Pipe()
+  /// Keeps the order of the commands. A page can exceed the pipe and wait for the engine.
+  private let writer = DispatchQueue(label: "engine.input", qos: .userInitiated)
   private var next = 0
   private var pending: [Int: (Message) -> Void] = [:]
   private var buffer = Data()
@@ -67,15 +69,22 @@ typealias Message = [String: Any]
     item["id"] = next
     item["cmd"] = cmd
     pending[next] = reply
-    do {
-      var bytes = try JSONSerialization.data(withJSONObject: item)
-      bytes.append(10)
-      try input.fileHandleForWriting.write(contentsOf: bytes)
-    } catch { failed() }
+    guard var bytes = try? JSONSerialization.data(withJSONObject: item) else {
+      failed()
+      return
+    }
+    bytes.append(10)
+    let stream = input.fileHandleForWriting
+    writer.async { [weak self] in
+      do { try stream.write(contentsOf: bytes) } catch {
+        DispatchQueue.main.async { self?.failed() }
+      }
+    }
   }
 
   func quit() {
     failure = nil
-    try? input.fileHandleForWriting.close()
+    let stream = input.fileHandleForWriting
+    writer.async { try? stream.close() }
   }
 }
