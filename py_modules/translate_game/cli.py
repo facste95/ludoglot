@@ -16,7 +16,8 @@ from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .providers import MAX_REPLY, MODEL_NAME
+from .capture import finish_cleanup
+from .providers import MAX_IMAGE, MAX_REPLY, MODEL_NAME, PNG_SIGNATURE
 from .runtime import DIE_WITH_PARENT
 
 PROGRAMS = {"codex": "codex", "claude-code": "claude"}
@@ -37,10 +38,8 @@ FOLDERS = (
 TIMEOUT = 180  # A high effort can reason for minutes before a short answer.
 EXIT_TIMEOUT = 1.5
 MAX_PROMPT = 256 * 1024
-MAX_IMAGE = 4 * 1024 * 1024
 MAX_DIAGNOSTIC = 8 * 1024
 READ_SIZE = 64 * 1024
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 CODEX_FLAGS = [
     *("--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules"),
@@ -225,6 +224,12 @@ async def _run(command: list[str], payload: bytes, folder: Path) -> bytes:
         )
         tail = bytearray()
         diagnostic = asyncio.create_task(_diagnostic(process.stderr, tail))
+
+        async def cleanup() -> None:
+            diagnostic.cancel()
+            await asyncio.gather(diagnostic, return_exceptions=True)
+            await _stop(process)
+
         try:
             reply = await _exchange(process, payload)
             if process.returncode:
@@ -234,9 +239,7 @@ async def _run(command: list[str], payload: bytes, folder: Path) -> bytes:
                 raise _failure(bytes(tail))
             return reply
         finally:
-            diagnostic.cancel()
-            await asyncio.gather(diagnostic, return_exceptions=True)
-            await _stop(process)
+            await finish_cleanup(cleanup())
 
 
 class Cli:

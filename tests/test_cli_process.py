@@ -14,7 +14,7 @@ from unittest import mock
 
 from translate_game import cli
 from translate_game.cli import Cli
-from translate_game.providers import MAX_REPLY
+from translate_game.providers import MAX_IMAGE, MAX_REPLY
 
 PROGRAMS = {"codex": "codex", "claude-code": "claude"}
 MODEL = "custom-model.1"
@@ -67,6 +67,10 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # Fake assistants never renew credentials. Still exercise the forced group kill.
+        grace = mock.patch.object(cli, "EXIT_TIMEOUT", 0.1)
+        grace.start()
+        self.addCleanup(grace.stop)
         patcher = mock.patch.object(cli, "FOLDERS", (self.root,))
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -163,7 +167,7 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_input_starts_nothing(self) -> None:
         self.install("codex", RECORD + ANSWER["codex"])
         client = Cli("codex")
-        huge = PNG + bytes(cli.MAX_IMAGE)
+        huge = PNG + bytes(MAX_IMAGE)
         for prompt, image in (
             ("x" * (cli.MAX_PROMPT + 1), None),
             ("Test", b"GIF89a"),
@@ -269,3 +273,29 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(cli, "TIMEOUT", 1), self.assertRaises(RuntimeError):
             await Cli("codex").generate(MODEL, PROMPT)
         await self.assert_gone()
+
+    async def test_repeated_cancellation_waits_for_group_cleanup(self) -> None:
+        self.install("codex", HANG)
+        stopping = asyncio.Event()
+        stopped = asyncio.Event()
+        original = cli._stop
+
+        async def cleanup(process: asyncio.subprocess.Process) -> None:
+            stopping.set()
+            try:
+                await asyncio.sleep(0)
+            finally:
+                await original(process)
+            stopped.set()
+
+        with mock.patch.object(cli, "_stop", cleanup):
+            task = asyncio.create_task(Cli("codex").generate(MODEL, PROMPT))
+            await self.saved("pids")
+            task.cancel()
+            async with asyncio.timeout(5):
+                await stopping.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertTrue(stopped.is_set())
+            await self.assert_gone()

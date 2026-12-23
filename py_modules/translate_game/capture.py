@@ -5,7 +5,7 @@ import json
 import os
 import signal
 from asyncio.subprocess import DEVNULL, PIPE, Process
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from typing import Any
 
 WIDTH, HEIGHT = 1280, 800
@@ -75,6 +75,20 @@ def gamescope_serial(nodes: list[dict[str, Any]]) -> str:
 def child_env() -> dict[str, str]:
     # The loader injects its own library paths. Never forward them to system binaries.
     return {"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+
+
+async def finish_cleanup(cleanup: Coroutine[Any, Any, None]) -> None:
+    """A second cancellation must not strand a subprocess during shutdown."""
+    shutdown = asyncio.create_task(cleanup)
+    cancelled = False
+    while not shutdown.done():
+        try:
+            await asyncio.shield(shutdown)
+        except asyncio.CancelledError:
+            cancelled = True
+    shutdown.result()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 async def terminate(process: Process) -> None:
@@ -264,13 +278,4 @@ class Capture:
                 self._process = None
 
     async def close(self) -> None:
-        shutdown = asyncio.create_task(self._shutdown())
-        cancelled = False
-        while not shutdown.done():
-            try:
-                await asyncio.shield(shutdown)
-            except asyncio.CancelledError:
-                cancelled = True
-        shutdown.result()
-        if cancelled:
-            raise asyncio.CancelledError
+        await finish_cleanup(self._shutdown())
