@@ -318,3 +318,32 @@ class RecognizeTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(reading, return_exceptions=True)
         self.assertTrue(reading.cancelled())
         self.assert_reaped()
+
+    async def test_stopping_during_ocr_cancellation_still_reaps_the_child(self) -> None:
+        # A pause cancels reading. A session stop can follow before SIGTERM takes effect.
+        started = asyncio.Event()
+        terminating = asyncio.Event()
+        release = asyncio.Event()
+        reaped = asyncio.Event()
+
+        async def communicate(frame: bytes | None = None) -> tuple[bytes, bytes]:
+            if frame is not None:
+                started.set()
+                await asyncio.Event().wait()
+            terminating.set()
+            await release.wait()
+            reaped.set()
+            return b"", b""
+
+        child = mock.Mock(returncode=None, communicate=communicate)
+        with mock.patch("asyncio.create_subprocess_exec", return_value=child):
+            async with asyncio.timeout(TIMEOUT):
+                task = asyncio.create_task(self.recognize(b"HANG"))
+                await started.wait()
+                task.cancel()
+                await terminating.wait()
+                task.cancel()
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertTrue(reaped.is_set())

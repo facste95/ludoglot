@@ -92,8 +92,11 @@ async def finish_cleanup(cleanup: Coroutine[Any, Any, None]) -> None:
 
 
 async def terminate(process: Process) -> None:
-    if process.returncode is not None:
-        return
+    if process.returncode is None:
+        await finish_cleanup(_terminate(process))
+
+
+async def _terminate(process: Process) -> None:
     try:
         process.terminate()
         await asyncio.wait_for(process.communicate(), timeout=EXIT_TIMEOUT)
