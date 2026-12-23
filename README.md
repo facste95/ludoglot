@@ -17,7 +17,6 @@ Ludoglot reads the English text of an offline game, translates it and writes it 
 - **Translates in place.** Dialogue, choices and menus stay where the game put them. The lines of one speech are translated together, and the local model also sees the previous dialogue.
 - **Works locally.** The default model, Hy-MT3 1.8B, is about 1.35 GB and needs no key or subscription.
 - **Reads when you want.** On command, after every button press, or at regular intervals.
-- **Recognizes screens.** With **Deep analysis**, a model learns the layout of a screen once. After that, your device recognizes it on its own.
 - **Respects your terms.** Each game has a glossary for names, places and words to leave untranslated.
 - **Accepts other services.** Google Translate, Gemini, Claude, OpenAI, compatible servers such as Ollama, and the `codex` and `claude` CLIs. They are optional and always ask for consent first.
 
@@ -66,7 +65,7 @@ Make sure you have no unsaved progress the first time you try it. On some SteamO
 
 ## Privacy
 
-With the local model, text and images stay on your device. Dialogue text and images are not saved, unless you turn on the translation cache on Mac, which keeps translated text only. If you choose an external service, Ludoglot shows who will receive the data and asks for separate consent for text and images. API keys stay in memory and are never written to profiles. See the [details](docs/FEATURES.md#privacy-consent-and-external-services).
+Images of the game never leave your device, and with the local model neither does the text. Dialogue is not saved, unless you turn on the translation cache on Mac, which keeps translated text only. If you choose an external service, Ludoglot shows who will receive the text and asks for consent first. On Mac, API keys are saved in the Keychain. On Steam Deck they stay in memory. They are never written to profiles. See the [details](docs/FEATURES.md#privacy-consent-and-external-services).
 
 ## Roadmap: Windows version
 
@@ -75,7 +74,7 @@ A Windows app is planned for a future version. There is no release date yet.
 | Step | Status |
 |---|:---:|
 | Translation core shared between platforms | ✅ |
-| Glossary, game profiles and recognized screens | ✅ |
+| Glossary and game profiles | ✅ |
 | Google Translate, Gemini, Claude, OpenAI and compatible services | ✅ |
 | Catalog of downloadable local models | ✅ |
 | Core and local engine running on Windows | ❌ |

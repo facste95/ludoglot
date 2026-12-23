@@ -119,6 +119,7 @@ class Glossary:
         rules = previous["rules"]
         existing = {k.casefold() for k in rules}
         new = {k: v for k, v in _validated(added).items() if k.casefold() not in existing}
+        new = dict(list(new.items())[: MAX_RULES - len(rules)])
         if not new:
             return previous
         known = {k: rules[k] for k in previous.get("automatic", [])}
@@ -194,7 +195,36 @@ def expected(text: str, rules: dict[str, str]) -> str:
     return result + text[start:]
 
 
-def fixed(text: str, rules: dict[str, str]) -> str | None:
+def _in_capitals(text: str) -> bool:
+    """Tell whether a text is written all in capitals, apart from its buttons and placeholders."""
+    words = CONTROL.sub(" ", text)
+    return words.isupper() and sum(map(str.isalpha, words)) > 1
+
+
+def match_case(text: str, result: str, rules: dict[str, str], language: str = "") -> str:
+    """Write a translation in capitals like its original, except for its buttons.
+
+    A rule for a term in capitals already says how to write it.
+    """
+    if not _in_capitals(text):
+        return result
+
+    def upper(part: str) -> str:
+        return (part.replace("i", "İ") if language == "Turkish" else part).upper()
+
+    exact = {rules[s.phrase] for s in _find(text, rules, re.IGNORECASE) if s.phrase.isupper()}
+    kept = _find(result, exact)
+    kept += [
+        s for s in control_spans(result) if all(s.end <= k.start or k.end <= s.start for k in kept)
+    ]
+    parts, start = [], 0
+    for span in sorted(kept):
+        parts += [upper(result[start : span.start]), result[span.start : span.end]]
+        start = span.end
+    return "".join([*parts, upper(result[start:])])
+
+
+def fixed(text: str, rules: dict[str, str], language: str = "") -> str | None:
     """The translation of a text made only of glossary terms, which needs no model."""
     terms = _find(text, rules, re.IGNORECASE)
     result, start = "", 0
@@ -204,7 +234,9 @@ def fixed(text: str, rules: dict[str, str]) -> str | None:
     rest = text
     for term in reversed(terms):
         rest = rest[: term.start] + rest[term.end :]
-    return result + text[start:] if terms and not _has_letters(rest) else None
+    if not terms or _has_letters(rest):
+        return None
+    return match_case(text, result + text[start:], rules, language)
 
 
 def hints(text: str, rules: dict[str, str]) -> dict[str, str]:
@@ -212,8 +244,23 @@ def hints(text: str, rules: dict[str, str]) -> dict[str, str]:
     return {term.phrase: rules[term.phrase] for term in _find(text, rules, re.IGNORECASE)}
 
 
+def used(text: str, terms: dict[str, str]) -> dict[str, str]:
+    """The names of a text among some terms. "Reality" is a name where "reality" is not."""
+    return {
+        span.phrase: terms[span.phrase]
+        for span in _find(text, terms, re.IGNORECASE)
+        if (written := text[span.start : span.end]) == span.phrase or written.isupper()
+    }
+
+
 def honored(text: str, result: str, rules: dict[str, str]) -> bool:
-    """Tell whether a translation contains every fixed term as its rule says."""
+    """Tell whether a translation contains every fixed term as its rule says.
+
+    In a text all in capitals the term can be in capitals too.
+    """
+    if _in_capitals(text):
+        result = result.casefold()
+        rules = {term: value.casefold() for term, value in rules.items()}
     required = Counter(rules[term.phrase] for term in _find(text, rules, re.IGNORECASE))
     return required <= Counter(span.phrase for span in _find(result, required))
 
@@ -418,7 +465,11 @@ async def render_batch(
 async def render(
     text: str, rules: dict[str, str], translate: Translate, *, single: bool = False
 ) -> str:
-    """Translate text with every matched term rendered exactly as its rule says."""
+    """Translate text with every matched term rendered exactly as its rule says.
+
+    With single there is one request only, and a whole sentence wins over a term that the model
+    had to inflect.
+    """
     terms = _find(text, rules, re.IGNORECASE)
     starts = [0, *(term.end for term in terms)]
     ends = [*(term.start for term in terms), len(text)]
@@ -432,8 +483,7 @@ async def render(
             return result
 
         if single:
-            # Joint mode cannot issue a repair request. Correct casing and obvious
-            # name substitutions. For ambiguous alignment, show only the locked terms.
+            # Correct only the case and an obvious name.
             for word in required:
                 result = re.sub(
                     _pattern(word), word.replace("\\", "\\\\"), result, flags=re.IGNORECASE
@@ -445,7 +495,7 @@ async def render(
             if len(names) == 1 and sum(missing.values()) == 1 and len(terms) == 1:
                 name = names[0]
                 return result[: name.start()] + next(iter(missing)) + result[name.end() :]
-            return " · ".join(rules[t.phrase] for t in terms)
+            return result
     # The model is not needed, or it changed a term: join the fixed terms and the free parts.
     parts = [await _translate_free(free[0], translate)]
     for term, following in zip(terms, free[1:], strict=True):

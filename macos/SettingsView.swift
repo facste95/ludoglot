@@ -29,8 +29,8 @@ struct SettingsView: View {
   @ViewBuilder private var content: some View {
     switch pane {
     case .game: GamePane(state: state)
-    case .modes: ModesPane(state: state)
-    case .screens: ScreensPane(state: state)
+    case .modes: ModesPane(state: state) { pane = .accounts }
+    case .accounts: AccountsPane(state: state, accounts: state.accounts)
     case .shortcuts: ShortcutsPane(state: state)
     case .glossary: GlossaryPane(state: state)
     }
@@ -38,7 +38,7 @@ struct SettingsView: View {
 }
 
 enum Pane: CaseIterable, Identifiable {
-  case game, modes, screens, shortcuts, glossary
+  case game, modes, accounts, shortcuts, glossary
 
   var id: Self { self }
 
@@ -46,7 +46,7 @@ enum Pane: CaseIterable, Identifiable {
     switch self {
     case .game: "Window"
     case .modes: "Modes"
-    case .screens: "Screens"
+    case .accounts: "Accounts"
     case .shortcuts: "Shortcuts"
     case .glossary: "Glossary"
     }
@@ -56,7 +56,7 @@ enum Pane: CaseIterable, Identifiable {
     switch self {
     case .game: "gamecontroller"
     case .modes: "slider.horizontal.3"
-    case .screens: "rectangle.3.group"
+    case .accounts: "key"
     case .shortcuts: "keyboard"
     case .glossary: "character.book.closed"
     }
@@ -85,7 +85,6 @@ private struct SessionBar: View {
         if !state.googleUsage.isEmpty {
           Text(state.googleUsage).font(.callout).monospacedDigit()
         }
-        if state.deepActive || !state.layoutScreen.isEmpty { layout }
       } else {
         Toggle(
           "Allow reading · \(state.band == "whole" ? "Entire window" : "Selected area") · Offline game",
@@ -93,11 +92,6 @@ private struct SessionBar: View {
         )
         .disabled(state.selected == 0)
         if state.needsConsent { consent }
-        if state.needsImages {
-          Toggle(
-            "Send pictures and text of new screens to " + destination(state.effectiveReader)
-              + consentNote, isOn: $state.imageConsent)
-        }
       }
       HStack(spacing: 12) {
         Image(systemName: symbol)
@@ -154,24 +148,6 @@ private struct SessionBar: View {
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.bar)
-  }
-
-  private var layout: some View {
-    HStack {
-      Text(
-        [
-          "learning": "Deep analysis · Learning this screen…",
-          "ready": "Screen · " + state.layoutScreen,
-          "failed": "Deep analysis · Could not learn this screen",
-        ][state.layoutState] ?? (state.manual || state.onInput
-            ? "Deep analysis · New screens will be learned" : "Deep analysis · Screen not learned"))
-      Spacer()
-      if state.deepActive {
-        Button(state.layoutState == "ready" ? "Learn again" : "Learn this screen") { state.learnAgain() }
-          .disabled(state.layoutState == "learning" || state.suspended)
-          .help("Learns the zones, the grouping and the colors of the screen in view.")
-      }
-    }.font(.callout)
   }
 
   private var consent: some View {
@@ -273,7 +249,7 @@ private struct GamePane: View {
               prompt: Text("Use the same name to reopen it"))
           }
           if state.profile.isEmpty {
-            Text("Without a profile, the glossary and learned screens are temporary.").foregroundStyle(.secondary)
+            Text("Without a profile, the glossary is temporary.").foregroundStyle(.secondary)
           }
         }
         Section("Translation cache") {
@@ -302,7 +278,7 @@ private struct GamePane: View {
                     }
                     Button("Cancel", role: .cancel) {}
                   } message: {
-                    Text("This clears all languages for this profile. Glossary and screens stay intact.")
+                    Text("This clears all languages for this profile. The glossary stays intact.")
                   }
               }
               Text("Least recently used lines are removed first. Session only erases saved translations.")
@@ -422,19 +398,18 @@ private struct GamePane: View {
 private struct ModesPane: View {
   @State private var removing: MacModel?
   @ObservedObject var state: MacState
+  let openAccounts: () -> Void
 
   var body: some View {
     Form {
       Group {
         Section {
           RoleFields(
-            choice: $state.translation,
+            state: state, role: .translation,
             providers: [
               "local", "google", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
             ],
-            local: state.models.filter { $0.id != "gemma-vision" },
-            busy: state.busy
-          ) { state.loadModels(.translation) }
+            local: state.models, openAccounts: openAccounts)
           if state.translation.provider == "google" {
             Picker("Character limit per session", selection: $state.googleLimit) {
               ForEach([1000, 10000, 50000, 100000], id: \.self) { Text($0.formatted()).tag($0) }
@@ -444,7 +419,7 @@ private struct ModesPane: View {
               .font(.callout).foregroundStyle(.secondary)
           }
           if state.canLink {
-            Toggle("Use this model for every task", isOn: $state.linked)
+            Toggle("Use this model for the context too", isOn: $state.linked)
           }
         } header: {
           purpose("Translation", "Always needed. Translates the text read in the window.")
@@ -454,19 +429,17 @@ private struct ModesPane: View {
             Text("Uses the translation model.").foregroundStyle(.secondary)
           } else {
             RoleFields(
-              choice: $state.analysis,
+              state: state, role: .analysis,
               providers: [
                 "off", "local", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
               ] + (state.canJoin || state.analysis.provider == "joint" ? ["joint"] : []),
-              local: state.models.filter { $0.id != "hy-mt3" && $0.id != "gemma-vision" },
-              busy: state.busy
-            ) { state.loadModels(.analysis) }
+              local: state.models.filter { $0.id != "hy-mt3" }, openAccounts: openAccounts)
           }
           if state.effectiveAnalysis.provider != "off" { ContextOptions(state: state) }
         } header: {
           purpose(
-            "Context analysis",
-            "Optional. Changes the words. A model takes notes on characters, places and the current scene, so that names and tone stay the same from one line to the next.")
+            "Context",
+            "Optional. Helps dialogue: who is speaking, about what, and which names to leave alone. Menus and buttons need it less.")
         } footer: {
           if state.translation.provider == "local", state.analysis.provider == "local" {
             Text("Different local models need more memory.").foregroundStyle(.secondary)
@@ -518,10 +491,7 @@ private struct ModesPane: View {
         Button("Remove", role: .destructive) { state.uninstall(model.id) }
         Button("Cancel", role: .cancel) {}
       } message: { model in
-        Text(
-          model.id == "gemma-vision"
-            ? "Only the Gemma vision component will be removed."
-            : model.name + " · To use it again, reinstall it.")
+        Text(model.name + " · To use it again, reinstall it.")
       }
     }
   }
@@ -533,10 +503,9 @@ private struct ModesPane: View {
   private func uses(_ id: String) -> String {
     let assignments = [
       ("Translation", state.translation), ("Context", state.effectiveAnalysis),
-    ] + (state.deepActive ? [("Deep analysis", state.effectiveReader)] : [])
+    ]
     return assignments.compactMap { name, choice in
-      guard choice.provider == "local" else { return nil }
-      return choice.model == id || (name == "Deep analysis" && id == "gemma-vision") ? name : nil
+      choice.provider == "local" && choice.model == id ? name : nil
     }.joined(separator: " · ")
   }
 
@@ -547,41 +516,46 @@ private struct ModesPane: View {
 
 @MainActor
 struct RoleFields: View {
-  @Binding var choice: MacChoice
+  @ObservedObject var state: MacState
+  let role: MacState.Role
   let providers: [String]
   let local: [MacModel]
-  let busy: Bool
-  let load: () -> Void
+  let openAccounts: () -> Void
+
+  private var choice: MacChoice { state[keyPath: MacState.choices[role]!] }
+  private func part(_ path: WritableKeyPath<MacChoice, String>) -> Binding<String> {
+    let whole = MacState.choices[role]!
+    return Binding(
+      get: { state[keyPath: whole][keyPath: path] },
+      set: { state[keyPath: whole][keyPath: path] = $0 })
+  }
 
   var body: some View {
-    Picker("Service", selection: $choice.provider) {
+    Picker("Service", selection: part(\.provider)) {
       ForEach(providers, id: \.self) { Text(providerNames[$0] ?? $0).tag($0) }
     }
     switch choice.provider {
     case "off", "joint":
       EmptyView()
     case "google":
-      SecureField(text: $choice.token, prompt: Text("Required")) {
-        Text("Cloud Translation API key")
-        Text("Kept in memory only. Google charges by character. Only recognized text is sent.")
-      }
-      Text("Translation only. Choose a separate model for Deep analysis.").font(.callout)
+      account
+      Text("Google charges by character. Only the recognized text is sent.").font(.callout)
     case "codex", "claude-code":
       Text("Install the CLI and sign in first. Requests may use the network and your account quota.")
         .font(.callout)
-      ModelPicker(selection: $choice.model, options: choice.models.map { ($0, $0) })
-      TextField("Model ID", text: $choice.model)
+      ModelPicker(selection: part(\.model), options: choice.models.map { ($0, $0) })
+      TextField("Model ID", text: part(\.model))
     case "local":
       ModelPicker(
-        selection: $choice.model,
+        selection: part(\.model),
         options: local.map { ($0.id, $0.installed ? "\($0.name) · installed" : $0.name) }
       )
-      .disabled(busy)
+      .disabled(state.busy)
     default:
       remote
     }
     if ["codex", "claude-code", "claude", "openai"].contains(choice.provider) {
-      Picker("Reasoning effort", selection: $choice.effort) {
+      Picker("Reasoning effort", selection: part(\.effort)) {
         Text("Default").tag("")
         if choice.extraEfforts { Text("None · no reasoning").tag("none") }
         ForEach(["low", "medium", "high", "xhigh"], id: \.self) { Text($0).tag($0) }
@@ -594,31 +568,38 @@ struct RoleFields: View {
     }
   }
 
-  @ViewBuilder private var remote: some View {
-    if custom {
-      TextField(text: $choice.base, prompt: Text(verbatim: "http://192.168.1.20:11434/v1")) {
-        Text("API endpoint")
-        Text("HTTP is only available on a local network without a token.")
+  private var account: some View {
+    LabeledContent {
+      Button("Open Accounts", action: openAccounts)
+    } label: {
+      Text(choice.provider == "compatible" ? "Server" : "API key")
+      switch state.accounts.access {
+      case .unread, .reading: Text("Reading the saved keys…")
+      case .denied: Text("The saved keys cannot be read.").foregroundStyle(.orange)
+      case .ready:
+        if choice.missing != nil {
+          Text("Not set yet.").foregroundStyle(.orange)
+        } else {
+          Text(choice.provider == "compatible" ? choice.base : "Saved on this Mac")
+        }
       }
     }
-    SecureField(text: $choice.token, prompt: Text(custom ? "Optional" : "Required")) {
-      Text(custom ? "Token" : "API key")
-      Text("Kept in memory only. Clear the field to remove it.")
-    }
+  }
+
+  @ViewBuilder private var remote: some View {
+    account
     LabeledContent {
-      Button("Load models", action: load)
-        .disabled(custom ? choice.base.isEmpty : choice.token.isEmpty)
+      Button("Load models") { state.loadModels(role) }
+        .disabled(choice.missing != nil || state.listing)
     } label: {
       Text("Model list")
       Text("Contacts the service without sending dialogue.")
     }
     if !choice.models.isEmpty {
-      ModelPicker(selection: $choice.model, options: choice.models.map { ($0, $0) })
+      ModelPicker(selection: part(\.model), options: choice.models.map { ($0, $0) })
     }
-    TextField("Model ID", text: $choice.model, prompt: Text("Select a model or type its ID"))
+    TextField("Model ID", text: part(\.model), prompt: Text("Select a model or type its ID"))
   }
-
-  private var custom: Bool { choice.provider == "compatible" }
 }
 
 @MainActor
@@ -748,7 +729,12 @@ private struct GlossaryPane: View {
         Text("\(title) · \(items.count)")
       } footer: {
         if automatic {
-          Text("Edit a term or select Pin, then save to make it your own.")
+          HStack(alignment: .firstTextBaseline) {
+            Text(
+              "Names the model found. They only advise it, while your rules are always followed. Edit a term or select Pin, then save to make it your own.")
+            Spacer()
+            Button("Remove all") { state.terms.removeAll { $0.automatic } }
+          }
         }
       }
     }

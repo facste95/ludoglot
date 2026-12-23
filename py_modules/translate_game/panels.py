@@ -44,20 +44,12 @@ def _is_prose(unit: Line) -> bool:
 
 
 class _Column:
-    def __init__(self, unit: Line, zones: list[dict[str, Any]]) -> None:
+    def __init__(self, unit: Line) -> None:
         self.units = [unit]
         self.box = list(unit["box"])
-        self._zones = zones
-
-    def _unit(self, unit: Line) -> str:
-        return str(self._zones[unit["zone"]]["unit"]) if "zone" in unit else ""
 
     def accepts(self, unit: Line) -> bool:
         last = self.units[-1]
-        titled = "title" in (unit.get("role"), last.get("role"))
-        if not titled and "line" in (self._unit(unit), self._unit(last)):
-            return False
-        same_zone = "zone" in unit and unit["zone"] == last.get("zone")
         x, y, width, height = self.box
         left, top, across, _ = unit["box"]
         limit = GAP * max(unit["line"], last["line"])
@@ -67,7 +59,7 @@ class _Column:
         if shared < INSIDE * min(width, across):
             return False
         a, b = unit.get("background"), last.get("background")
-        return same_zone or not (a and b) or distance(a, b) <= SAME_COLOR
+        return not (a and b) or distance(a, b) <= SAME_COLOR
 
     def add(self, unit: Line) -> None:
         self.units.append(unit)
@@ -104,7 +96,7 @@ class _Column:
                     parts.append([unit])
             columns = []
             for part in parts:
-                column = _Column(part[::step][0], self._zones)
+                column = _Column(part[::step][0])
                 for unit in part[::step][1:]:
                     column.add(unit)
                 columns.append(column)
@@ -130,7 +122,7 @@ def _even(units: list[Line], key: str, values: list[Any], same: Any, middle_of: 
             units[i][key] = shared
 
 
-def _look(column: _Column, zones: list[dict[str, Any]]) -> str | None:
+def _look(column: _Column) -> str | None:
     """One background for the whole panel. Also evens the ink and the size of its units."""
     units = column.units
     prose = [unit for unit in units if _is_prose(unit)]
@@ -152,19 +144,10 @@ def _look(column: _Column, zones: list[dict[str, Any]]) -> str | None:
         lambda a, b: distance(a, b) <= SAME_INK,
         middle,
     )
-    measured = middle(unit["background"] for unit in units if "background" in unit)
-    learned = next(
-        (zones[u["zone"]] for u in units if "zone" in u and zones[u["zone"]].get("background")), {}
-    )
-    known = learned.get("background")
-    if known and (learned.get("fixed") or not measured or distance(known, measured) <= SAME_COLOR):
-        return str(known)
-    return measured
+    return middle(unit["background"] for unit in units if "background" in unit)
 
 
-def gather(
-    units: list[Line], zones: list[dict[str, Any]], lines: list[Line] | None = None
-) -> list[Panel]:
+def gather(units: list[Line], lines: list[Line] | None = None) -> list[Panel]:
     """Mark the units of each panel with its number and return the panels, from top to bottom.
 
     The lines are all the text on the screen. A panel never covers the ones it does not translate.
@@ -180,12 +163,12 @@ def gather(
         if near:
             near.add(unit)
         else:
-            columns.append(_Column(unit, zones))
+            columns.append(_Column(unit))
     result: list[Panel] = []
     for column in (part for whole in columns for part in whole.apart(lines or units)):
         if not column.is_panel():
             continue
-        background = _look(column, zones)
+        background = _look(column)
         for unit in column.units:
             unit["panel"] = len(result)
             if background:
@@ -195,19 +178,10 @@ def gather(
     return result
 
 
-def inks(units: list[Line], zones: list[dict[str, Any]]) -> None:
-    """Choose the text colour of each unit: what the user fixed, or a readable game colour."""
+def inks(units: list[Line]) -> None:
+    """Choose the text colour of each unit: the one of the game, when it is readable."""
     for unit in units:
-        zone = zones[unit["zone"]] if "zone" in unit else {}
         ink = unit.pop("ink", None)
-        if zone.get("fixed"):
-            unit["color"] = zone.get("color") or ink
-            if zone.get("background"):
-                unit["background"] = zone["background"]
-            if unit["color"] is None:
-                del unit["color"]
-            continue
-        ink = ink or zone.get("color")
         if "background" in unit:
             unit["color"] = legible(ink, unit["background"])
         elif ink:

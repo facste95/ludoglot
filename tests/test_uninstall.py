@@ -21,12 +21,12 @@ def artifact(name: str) -> Artifact:
     return Artifact(name, f"https://example.invalid/{name}", len(data), sha256(data).hexdigest())
 
 
-ENGINE, OCR, ENGLISH, HY, QWEN, GEMMA, PROJECTOR = map(
-    artifact, ("engine", "ocr", "eng", "hy.gguf", "qwen.gguf", "gemma.gguf", "projector.gguf")
+ENGINE, OCR, ENGLISH, HY, QWEN, GEMMA = map(
+    artifact, ("engine", "ocr", "eng", "hy.gguf", "qwen.gguf", "gemma.gguf")
 )
 COMMON = (ENGINE, OCR, ENGLISH)
 MODELS = {"hy-mt3": HY, "qwen3": QWEN, "gemma4-e2b": GEMMA}
-INSTALLED = {item.name for item in (*COMMON, *MODELS.values(), PROJECTOR)}
+INSTALLED = {item.name for item in (*COMMON, *MODELS.values())}
 
 
 class UninstallTest(unittest.IsolatedAsyncioTestCase):
@@ -44,8 +44,6 @@ class UninstallTest(unittest.IsolatedAsyncioTestCase):
                 ENGINE=ENGINE,
                 OCR=OCR,
                 ENGLISH=ENGLISH,
-                PROJECTOR=PROJECTOR,
-                VISION=(GEMMA, PROJECTOR),
             ),
             mock.patch("translate_game.install.urlopen", side_effect=URLError("offline")),
         ):
@@ -65,13 +63,6 @@ class UninstallTest(unittest.IsolatedAsyncioTestCase):
         models = self.assets.catalog()["models"]
         self.assertFalse(models["qwen3"]["installed"])
         self.assertTrue(models["hy-mt3"]["installed"])
-
-    def test_removing_vision_keeps_the_text_model_it_shares(self) -> None:
-        self.assets.uninstall("gemma-vision")
-        self.assertEqual(self.files(), INSTALLED - {PROJECTOR.name})
-        state = self.assets.catalog()
-        self.assertFalse(state["vision"]["installed"])
-        self.assertTrue(state["models"]["gemma4-e2b"]["installed"])
 
     def test_only_catalog_models_can_be_named(self) -> None:
         for model in ("other", "", "../outside.gguf", str(self.outside), HY.name, "ocr-only"):

@@ -43,7 +43,7 @@ extension Check {
       id: CGWindowID(panel.windowNumber), pid: getpid(),
       owner: "Fixture", title: "Test", frame: panel.frame, bundle: "Test")
     let text = await Task.detached {
-      WindowOCR.scan(source, band: "whole", picture: false, timeout: 30, accurate: true)?.text.lowercased() ?? ""
+      WindowOCR.scan(source, band: "whole", timeout: 30, accurate: true)?.text.lowercased() ?? ""
     }.value
     precondition(
       text.contains("my rules") && text.contains("by the model") && text.contains("suggestions"))

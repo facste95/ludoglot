@@ -3,7 +3,6 @@ from typing import Any
 
 from translate_game.colors import contrast, distance, legible, middle
 from translate_game.grouping import paragraphs, readable
-from translate_game.layout import Layouts, Screen, _measured_gap, checked_screens, names, units
 from translate_game.panels import gather, inks, spread
 
 DARK, PALE, RED = "#131211", "#d1d6c1", "#ef5520"
@@ -49,8 +48,8 @@ class PanelsTest(unittest.TestCase):
     def test_a_conversation_is_one_panel_with_its_paragraphs(self) -> None:
         found = paragraphs(DIALOGUE)
         self.assertEqual([unit["rows"] for unit in found], [3, 2, 1, 1])
-        panels = gather(found, [])
-        inks(found, [])
+        panels = gather(found)
+        inks(found)
         self.assertEqual(len(panels), 1)
         self.assertEqual(panels[0]["count"], 4)
         self.assertEqual({unit["panel"] for unit in found}, {0})
@@ -60,12 +59,12 @@ class PanelsTest(unittest.TestCase):
     def test_a_menu_is_not_a_panel(self) -> None:
         found = paragraphs(MENU)
         self.assertEqual(len(found), len(MENU))
-        self.assertEqual(gather(found, []), [])
+        self.assertEqual(gather(found), [])
 
     def test_a_button_with_its_own_colour_stays_out(self) -> None:
         button = line("CONTINUE", 0.36, width=0.2, background="#8f2610")
         found = paragraphs([*DIALOGUE, button])
-        panels = gather(found, [])
+        panels = gather(found)
         self.assertEqual(len(panels), 1)
         self.assertNotIn("panel", next(unit for unit in found if unit["text"] == "CONTINUE"))
 
@@ -85,7 +84,7 @@ def envelope(item: dict[str, Any]) -> list[float]:
 class SpaceTest(unittest.TestCase):
     def layout(self, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[Any]]:
         found = paragraphs(rows)
-        panels = gather(found, [], rows)
+        panels = gather(found, rows)
         spread(found, panels, rows, [0, 0, 1, 1])
         return found, panels
 
@@ -169,100 +168,3 @@ class SpaceTest(unittest.TestCase):
             [unit["text"][:10] for unit in found if "panel" in unit], ["Your first", "Your title"]
         )
         self.assert_apart([*panels, *(unit for unit in found if "panel" not in unit)])
-
-
-def zone(name: str, unit: str, box: list[float], **more: Any) -> dict[str, Any]:
-    role = more.pop("role", "description" if unit == "paragraph" else "menu")
-    return {
-        "name": name,
-        "unit": unit,
-        "role": role,
-        "align": "left",
-        "box": box,
-        "gap": None,
-    } | more
-
-
-CENTRE = [
-    line(f"SETTING {word}", 0.2 + i * 0.05, x=0.4, width=0.1)
-    for i, word in enumerate(["ALPHA", "BRAVO", "DELTA", "GAMMA"])
-]
-HELP = [
-    line("TIME", 0.10, x=0.80, width=0.05),
-    line("The day goes on while you choose what to say", 0.14, x=0.72),
-    line("and it stops while you walk alone.", 0.165, x=0.72, width=0.2),
-    line("TASKS", 0.21, x=0.80, width=0.05),
-    line("Finish your tasks to learn something new and", 0.25, x=0.72),
-    line("look for the people who know the town best", 0.275, x=0.72),
-    line("before the evening comes.", 0.30, x=0.72, width=0.15),
-]
-PAGES = checked_screens(
-    [
-        {
-            "name": "Pause menu",
-            "zones": [
-                zone("Central menu", "line", [0.4, 0.2, 0.1, 0.172], line=0.022, rows=4),
-                zone("Right menu", "paragraph", [0.72, 0.1, 0.24, 0.222], line=0.022, rows=7),
-            ],
-        }
-    ]
-)
-
-
-class KnownScreenTest(unittest.TestCase):
-    def layouts(self, screens: list[Screen]) -> Layouts:
-        layouts = Layouts(None, None)
-        layouts._known = screens
-        return layouts
-
-    def test_titles_in_the_middle_of_a_column_stay_apart(self) -> None:
-        found = [unit for unit in units([*CENTRE, *HELP], PAGES[0]["zones"]) if unit["zone"] == 1]
-        self.assertEqual([unit["rows"] for unit in found], [1, 2, 1, 3])
-        self.assertEqual([unit["align"] for unit in found], ["center", "left", "center", "left"])
-
-    def test_a_title_between_two_paragraphs_does_not_measure_their_spacing(self) -> None:
-        self.assertIsNone(_measured_gap([HELP[1:3], HELP[4:]], HELP))
-        self.assertIsNotNone(_measured_gap([HELP[1:3], HELP[4:]], [*HELP[1:3], *HELP[4:]]))
-
-    def test_recognizes_a_page_without_any_model(self) -> None:
-        layouts = self.layouts(PAGES)
-        self.assertIsNotNone(layouts.units([*CENTRE, *HELP]))
-        self.assertEqual((layouts.name, layouts.state), ("Pause menu", "ready"))
-
-    def test_another_page_of_the_same_menu_is_not_the_known_one(self) -> None:
-        layouts = self.layouts(PAGES)
-        self.assertIsNone(layouts.units(CENTRE))
-        self.assertIsNone(layouts.units(DIALOGUE))
-
-    def test_a_line_of_another_colour_does_not_belong_to_a_button(self) -> None:
-        layout = checked_screens(
-            [
-                {
-                    "zones": [
-                        zone("Dialogue", "paragraph", [0.65, 0.1, 0.24, 0.1], background=DARK),
-                        zone("Button", "line", [0.65, 0.2, 0.1, 0.03], background="#8f2610"),
-                    ]
-                }
-            ]
-        )[0]["zones"]
-        found = units(DIALOGUE, layout)
-        self.assertEqual({unit["zone"] for unit in found}, {0})
-
-    def test_the_colours_of_the_user_win(self) -> None:
-        screens = checked_screens(PAGES)
-        screens[0]["zones"][1].update(background="#001020", color="#ffee00", fixed=True)
-        found = units([*CENTRE, *HELP], screens[0]["zones"])
-        panels = gather(found, screens[0]["zones"])
-        inks(found, screens[0]["zones"])
-        self.assertEqual(panels[0]["background"], "#001020")
-        self.assertEqual({u["color"] for u in found if u["zone"] == 1}, {"#ffee00"})
-
-    def test_screens_have_different_names(self) -> None:
-        blank = {**PAGES[0], "name": ""}
-        self.assertEqual(
-            names([PAGES[0], PAGES[0], blank]), ["Pause menu", "Pause menu 2", "Screen 3"]
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()

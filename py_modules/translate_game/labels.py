@@ -109,6 +109,6 @@ def menu_labels(texts: Iterable[str], rules: dict[str, str]) -> dict[str, str]:
 
 def speaker_label(name: str, language: str, rules: dict[str, str]) -> str:
     """How to show the name of a speaker. Only the rules of the user can change a proper one."""
-    if (chosen := fixed(name, rules)) is not None:
+    if (chosen := fixed(name, rules, language)) is not None:
         return chosen
     return _YOU.get(language, name) if name == "YOU" and not hints(name, rules) else name

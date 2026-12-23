@@ -34,12 +34,6 @@ export type Status = {
   active: boolean;
   message: string;
   text: string;
-  layout?: {
-    state: "off" | "new" | "learning" | "ready" | "failed";
-    count: number;
-    screen?: string;
-    skip?: boolean;
-  };
   suggestions?: Record<string, string>;
 };
 // The menu pauses capture. Describe the last read separately from the current action.
@@ -62,21 +56,6 @@ export function lastReading({ phase, raw, kept, shown }: Reading) {
       return "Translation failed. Check the service and model.";
     default:
       return "";
-  }
-}
-
-export function layoutStatus({ state, count }: NonNullable<Status["layout"]>, automatic = false) {
-  const saved = count === 1 ? "1 layout saved" : `${count} layouts saved`;
-  switch (state) {
-    case "learning":
-      return "Learning this layout. The text is already being translated.";
-    case "ready":
-      return `Layout recognized · ${saved}`;
-    case "failed":
-      return "Could not learn this layout. The text is grouped automatically.";
-    default:
-      if (automatic) return saved;
-      return `A new screen will be learned at the next command · ${saved}`;
   }
 }
 

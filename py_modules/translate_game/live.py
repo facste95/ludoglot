@@ -316,10 +316,10 @@ class Blocks:
                     self._numeric.pop(key, None)
         return ""
 
-    def feed(self, reading: list[Block], *, snapshot: bool = False, regroup: bool = False) -> None:
+    def feed(self, reading: list[Block], *, snapshot: bool = False) -> None:
         if self._closed or self._failed:
             return
-        if snapshot and not regroup:
+        if snapshot:
             # A new command is an explicit retry, even during automatic back-off.
             self.problem = ""
             self._retry.clear()
@@ -642,15 +642,6 @@ class Blocks:
         self._retry.update(dict.fromkeys(self._pending, until))
         self._pending.clear()
         self._partial.clear()
-
-    async def wait_for_labels(self) -> None:
-        # Cancelling the optional picture must not cancel any pending translations.
-        while self._pending and not self._failed and not self._closed:
-            if self._jobs:
-                await asyncio.wait(list(self._jobs))
-            else:
-                await asyncio.sleep(0.01)
-            await asyncio.sleep(0)
 
     def clear_cache(self) -> None:
         self._flush()

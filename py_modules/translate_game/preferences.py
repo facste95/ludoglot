@@ -12,18 +12,11 @@ FONTS = ("sans", "serif", "mono")
 MIN_SIZE, MAX_SIZE = 8, 80  # Pixels on a screen 800 pixels high.
 MODES = ("classic", "adaptive", "replace")
 SHORTCUTS = ("r", "g", "y")
-STORY = {
-    "characters",
-    "setting",
-    "context",
-    "glossary",
-    "suggest",
-    "autoAdd",
-    "consistency",
-    "tone",
-    "review",
-}
-FUNCTIONS = ("translation", "analysis", "layout")
+STORY = ("context", "suggest", "autoAdd")
+# Up to 0.7.0 these were separate options, most of them without any effect of their own.
+OLD_STORY = {"characters": "context", "setting": "context"}
+OLD_STORY |= dict.fromkeys(("glossary", "consistency", "tone", "review"), "")
+FUNCTIONS = ("translation", "analysis")
 PROVIDERS = (
     "local",
     "google",
@@ -38,17 +31,21 @@ PROVIDERS = (
 )
 
 
-def flags(value: Any, allowed: set[str]) -> list[str]:
-    if not isinstance(value, list) or not all(isinstance(k, str) and k in allowed for k in value):
+def story(value: Any) -> list[str]:
+    """The options of the context, also from the settings of an older version."""
+    if not isinstance(value, list) or not all(
+        isinstance(k, str) and (k in STORY or k in OLD_STORY) for k in value
+    ):
         raise ValueError("Invalid option")
-    return list(dict.fromkeys(value))
+    chosen = {OLD_STORY.get(k, k) for k in value}
+    return [k for k in STORY if k in chosen]
 
 
 def limits(value: Any) -> dict[str, list[int]]:
     if not isinstance(value, dict):
         raise ValueError("Invalid timing")  # noqa: TRY004
-    # Versions up to 0.2.0 also saved the times of the graphics analysis.
-    value = {key: pair for key, pair in value.items() if key != "graphics"}
+    # Older versions also saved the times of the analyses that looked at the screen.
+    value = {key: pair for key, pair in value.items() if key not in ("graphics", "layout")}
     for key, pair in value.items():
         if (
             key not in (*FUNCTIONS, "ocr")
@@ -110,9 +107,6 @@ def reading(value: object) -> dict[str, Any]:
 
 def _public(data: dict[str, Any]) -> dict[str, Any]:
     safe: dict[str, Any] = {}
-    if "layout" not in data and "graphics" in data:
-        # Up to 0.2.0 this model looked at the graphics. The same connection can read layouts.
-        data = {**data, "layout": data["graphics"]}
     for key in FUNCTIONS:
         c = data.get(key, {})
         if not isinstance(c, dict) or c.get("provider") not in PROVIDERS:
@@ -131,17 +125,14 @@ def _public(data: dict[str, Any]) -> dict[str, Any]:
         safe["googleLimit"] = limit
     if style := base_style(data.get("baseStyle")):
         safe["baseStyle"] = style
-    for key in ("linked", "deep"):
-        if data.get(key) is True:
-            safe[key] = True
-    if data.get("screens") is False:
-        safe["screens"] = False
+    if data.get("linked") is True:
+        safe["linked"] = True
     if choices := reading(data.get("reading")):
         safe["reading"] = choices
     if "timing" in data:
         safe["timing"] = limits(data["timing"])
     if "story" in data:
-        safe["story"] = flags(data["story"], STORY)
+        safe["story"] = story(data["story"])
     if data.get("display") in MODES:
         safe["display"] = data["display"]
     return safe

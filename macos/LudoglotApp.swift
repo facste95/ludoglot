@@ -43,6 +43,7 @@ import SwiftUI
       .onReceive(
         NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
       ) { _ in
+        state.accounts.flush()
         state.engine.quit()
       }
     }.defaultSize(width: 840, height: 660)
@@ -52,7 +53,8 @@ import SwiftUI
       isInserted: Binding(get: { state.active }, set: { _ in })
     ) {
       Button(state.suspended ? "Turn reading on" : "Turn reading off") { state.toggleOverlay() }
-      if state.manual || state.onInput {
+      Button("Hide translations") { state.hideTranslations() }.disabled(state.suspended)
+      if state.manual || state.onInput || state.hidden {
         Button("Translate now") { state.translateNow() }.disabled(state.suspended)
       }
       Divider()

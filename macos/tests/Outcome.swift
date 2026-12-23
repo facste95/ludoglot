@@ -101,7 +101,7 @@ extension Check {
       id: CGWindowID(window.windowNumber), pid: getpid(), owner: "Test", title: "Test",
       frame: window.frame, bundle: "Test")
     let text = await Task.detached {
-      WindowOCR.scan(source, band: "bottom", picture: false, timeout: 30, accurate: true)?.text
+      WindowOCR.scan(source, band: "bottom", timeout: 30, accurate: true)?.text
     }.value
     precondition(text?.isEmpty == false, "settings not readable")
     return text ?? ""
@@ -138,7 +138,7 @@ extension Check {
     engine.reading = answer("ready", raw: 2, kept: 1, shown: 1)
     state.reading = "fast"
     state.offline = true
-    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
+    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
     state.start()
     try await expect("translation", within: 3) { overlay() != nil }
     var changes = 0
@@ -161,7 +161,7 @@ extension Check {
     state.extras.timing["ocr"] = [250, 1]
     state.offline = true
     let release = DispatchSemaphore(value: 0)
-    state.scan = { _, _, _, _, _, _, _ in
+    state.scan = { _, _, _, _, _, _ in
       _ = release.wait(timeout: .now() + 6)
       return WindowOCR.Result(lines: [["text": "Late"]])
     }
@@ -171,7 +171,7 @@ extension Check {
     try await expect("warn before Vision returns", within: 2) {
       !state.lastOutcome.isEmpty && engine.count("pause") == 1
     }
-    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "New"]]) }
+    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "New"]]) }
     fire(readKey)
     try await pause(0.2)
     precondition(engine.feeds.isEmpty, "no parallel scans")
@@ -193,9 +193,9 @@ extension Check {
     state.extras.timing["ocr"] = [200, 1]
     state.offline = true
     let result = WindowOCR.Result(lines: [["text": "Test"]])
-    state.scan = { _, _, _, _, _, _, _ in
+    state.scan = { _, _, _, _, _, _ in
       DispatchQueue.main.async {
-        state.scan = { _, _, _, _, _, _, _ in result }
+        state.scan = { _, _, _, _, _, _ in result }
         Thread.sleep(forTimeInterval: 1.4)
       }
       Thread.sleep(forTimeInterval: 0.6)
@@ -216,7 +216,7 @@ extension Check {
       precondition(!state.accurateOCR)
       state.warm = {}
       state.accurateOCR = choice
-      state.scan = { _, _, _, _, _, accurate, _ in
+      state.scan = { _, _, _, _, accurate, _ in
         precondition(accurate == choice)
         return WindowOCR.Result(timedOut: true)
       }
@@ -236,10 +236,10 @@ extension Check {
     state.manual = false
     state.extras.timing["ocr"] = [450, 1]
     state.offline = true
-    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
+    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
     state.start()
     try await expect("first automatic reading", within: 2) { engine.feeds.count == 1 }
-    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(timedOut: true) }
+    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(timedOut: true) }
     try await expect("automatic deadline", within: 2) { state.lastOutcome.contains("timed out") }
     precondition(engine.count("pause") == 0, "an OCR deadline must not cancel translation")
     let expired = state.lastOutcome
@@ -250,7 +250,7 @@ extension Check {
 
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
-    state.scan = { _, _, _, _, _, _, _ in
+    state.scan = { _, _, _, _, _, _ in
       _ = release.wait(timeout: .now() + 6)
       return nil
     }

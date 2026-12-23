@@ -90,3 +90,36 @@ class ParagraphsTest(unittest.TestCase):
         ):
             self.assertAlmostEqual(value, expected)
         self.assertEqual((unit["line"], unit["rows"]), (HEIGHT, 2))
+
+    def test_a_centred_paragraph_keeps_a_name_and_a_short_last_line(self) -> None:
+        def centred(*texts: str) -> list[dict[str, Any]]:
+            return [
+                {
+                    "text": text,
+                    "box": [0.8 - len(text) * CHARACTER / 2, 0.1 + i * STEP, len(text) * CHARACTER]
+                    + [HEIGHT],
+                }
+                for i, text in enumerate(texts)
+            ]
+
+        for lines in (
+            (
+                "Do you have a plan behind Doctor",
+                "Hendrika's back? Leave the inn after",
+                "midnight.",
+            ),
+            (
+                'Vesterholt is spoken "VES-ter-holt"; the',
+                "name Aukje is spoken as in the north and",
+                "with no other sound; Hendrika is spoken",
+                '"HEN-dree-ka"',
+            ),
+        ):
+            with self.subTest(lines[0]):
+                self.assertEqual(
+                    [u["text"] for u in paragraphs(centred(*lines))], [" ".join(lines)]
+                )
+        title = centred(
+            "The road to the old harbour is closed until", "somebody repairs the bridge.", "Tasks"
+        )
+        self.assertEqual([unit["text"] for unit in paragraphs(title)][-1], "Tasks")

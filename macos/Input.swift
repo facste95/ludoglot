@@ -8,7 +8,7 @@ struct HotKey: Hashable {
   let modifiers: UInt32
   static let standard = UInt32(controlKey | optionKey)
   static let t = HotKey(kVK_ANSI_T), r = HotKey(kVK_ANSI_R), h = HotKey(kVK_ANSI_H)
-  static let g = HotKey(kVK_ANSI_G), y = HotKey(kVK_ANSI_Y)
+  static let x = HotKey(kVK_ANSI_X), g = HotKey(kVK_ANSI_G), y = HotKey(kVK_ANSI_Y)
 
   init(_ code: Int, _ modifiers: UInt32 = standard) {
     self.code = UInt32(code)
@@ -131,19 +131,21 @@ final class Shortcut {
 
 /// What a shortcut can do. Each action takes a combination of keys, one of a controller, or both.
 enum ShortcutAction: String, CaseIterable, Identifiable {
-  case session, translate, overlay
+  case session, translate, hide, overlay
   var id: Self { self }
   var title: String {
     switch self {
     case .session: "Start or stop"
     case .translate: "Translate now"
+    case .hide: "Hide translations"
     case .overlay: "Turn reading off or on"
     }
   }
   var detail: String {
     switch self {
     case .session: "Works even when Ludoglot is in the background."
-    case .translate: "In Manual, press again on a new page to translate it, or on the same page to hide the translation. In the other modes, reads right away."
+    case .translate: "In Manual, press again on a new page to translate it, or on the same page to hide the translation. In the other modes, reads right away and shows hidden translations again."
+    case .hide: "Removes what is on screen, and Ludoglot stays on. In automatic modes, translations return with the next new text."
     case .overlay: "Hides the translations and stops the text recognition, but keeps the model loaded."
     }
   }
@@ -158,7 +160,8 @@ struct Combination: Equatable {
 struct Shortcuts: Equatable {
   private var bindings: [ShortcutAction: Combination]
   static let standard = Shortcuts([
-    .session: Combination(key: .t), .translate: Combination(key: .r), .overlay: Combination(key: .h),
+    .session: Combination(key: .t), .translate: Combination(key: .r),
+    .hide: Combination(key: .x), .overlay: Combination(key: .h),
   ])
   private init(_ bindings: [ShortcutAction: Combination]) { self.bindings = bindings }
 
@@ -189,10 +192,18 @@ struct Shortcuts: Equatable {
   }
   init(saved: [String: Any]?) {
     self = .standard
+    var added: [ShortcutAction] = []
     for action in ShortcutAction.allCases {
-      guard let data = saved?[action.rawValue] as? [String: Any] else { continue }
+      guard let data = saved?[action.rawValue] as? [String: Any] else {
+        added.append(action)
+        continue
+      }
       self[action] = Combination(
         key: (data["key"] as? String).flatMap(HotKey.init(saved:)), pad: data["pad"] as? [String] ?? [])
+    }
+    // The default of an action added by an update never takes a combination chosen by the user.
+    for action in added {
+      if let key = self[action].key, conflict(key, for: action) != nil { self[action].key = nil }
     }
   }
 }

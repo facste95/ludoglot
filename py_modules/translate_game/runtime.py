@@ -16,14 +16,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from .catalog import VISION_MODEL
 from .glossary import NUMBER_TOKEN, _has_letters, _trim_fragment, has_numbers, numbers_preserved
-from .providers import _encoded
 
 LOAD_TIMEOUT = 120
 HEALTH_TIMEOUT = 2
 HEALTH_INTERVAL = 0.1
-REASONING_MODELS = {"qwen3", "qwen3-1.7b", "qwen3-4b", "gemma4-e2b", VISION_MODEL}
+REASONING_MODELS = {"qwen3", "qwen3-1.7b", "qwen3-4b", "gemma4-e2b"}
 TEXT_CONTEXT = 2048
 # Parallel decoding on Apple Silicon. Keep the CPU-only Deck server to one slot.
 HY_SLOTS = 4 if sys.platform == "darwin" else 1
@@ -33,7 +31,6 @@ GROUP_LINES = 16
 GROUP_BYTES = 640
 GROUP_TARGET = 140
 GROUP_SPLIT_MIN = 6
-VISION_CONTEXT = 8192  # An image and the list of all the lines on screen.
 HTTP_OK = (b"HTTP/1.0 200", b"HTTP/1.1 200")
 # The kernel kills the server if the plugin dies without closing it. Linux only.
 DIE_WITH_PARENT = ["/usr/bin/setpriv", "--pdeathsig", "KILL"]
@@ -163,16 +160,6 @@ def prompt(text: str, language: str, glossary: dict[str, str] | None) -> str:
     )
 
 
-def _content(instruction: str, image: bytes | None) -> str | list[dict[str, Any]]:
-    if image is None:
-        return instruction
-    url = f"data:image/png;base64,{_encoded(image)}"
-    return [
-        {"type": "image_url", "image_url": {"url": url}},
-        {"type": "text", "text": instruction},
-    ]
-
-
 def _answer(body: bytes) -> str:
     try:
         choice = json.loads(body)["choices"][0]
@@ -264,13 +251,10 @@ def _plan_chunks(sources: list[str], slots: int, busy: int = 0) -> list[list[str
 class LocalRuntime:
     """Closing is final: use a new instance to load a model again."""
 
-    def __init__(
-        self, server: Path, model: Path, model_id: str, projector: Path | None = None
-    ) -> None:
+    def __init__(self, server: Path, model: Path, model_id: str) -> None:
         self._server = server.absolute()
         self._model = model.absolute()
         self._model_id = model_id
-        self._projector = projector.absolute() if projector else None
         self._key = secrets.token_urlsafe(32)
         self._process: Process | None = None
         self._private: TemporaryDirectory[str] | None = None
@@ -444,7 +428,6 @@ class LocalRuntime:
     async def generate(
         self,
         instruction: str,
-        image: bytes | None = None,
         *,
         progress: Progress | None = None,
         turns: list[tuple[str, str]] | None = None,
@@ -455,13 +438,11 @@ class LocalRuntime:
         """
         if not self._running():
             raise RuntimeError("Model not started")
-        if image is not None and self._projector is None:
-            raise ValueError("The model does not accept images")
         messages: list[dict[str, Any]] = []
         for asked, answered in turns or []:
             messages.append({"role": "user", "content": asked})
             messages.append({"role": "assistant", "content": answered})
-        messages.append({"role": "user", "content": _content(instruction, image)})
+        messages.append({"role": "user", "content": instruction})
         request: dict[str, Any] = {"messages": messages}
         if self._model_id == "hy-mt3":
             # Use greedy decoding with Tencent's recommended repetition penalty for repeatable menus.
@@ -518,11 +499,17 @@ class LocalRuntime:
         command += [str(self._server), "-m", str(self._model)]
         command += ["--host", str(self._socket), "--api-key-file", str(key_file)]
         command += ["--offline", "--no-ui", "--no-slots", "--log-disable"]
-        context = VISION_CONTEXT if self._projector else TEXT_CONTEXT
         slots = HY_SLOTS if self._model_id == "hy-mt3" else 1
-        command += ["-c", str(context * slots), "-np", str(slots), "-t", "3", "--cache-ram", "0"]
-        if self._projector:
-            command += ["--mmproj", str(self._projector)]
+        command += [
+            "-c",
+            str(TEXT_CONTEXT * slots),
+            "-np",
+            str(slots),
+            "-t",
+            "3",
+            "--cache-ram",
+            "0",
+        ]
         if self._model_id in REASONING_MODELS:
             command += ["--reasoning", "off"]
         return command

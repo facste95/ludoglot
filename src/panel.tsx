@@ -15,7 +15,6 @@ import {
   recipient,
 } from "./ai";
 import { AreaSettings } from "./area";
-import { DeepAnalysis, LayoutTools, Screens } from "./deep";
 import { Glossary } from "./glossary";
 import { Models, names, useCatalog } from "./models";
 import { canStart } from "./preferences";
@@ -56,7 +55,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => {
     setOffline(false);
   }, [game.id, visible]);
-  const { translation, analysis, layout, update } = useConnections(controller, profile);
+  const { translation, analysis, update } = useConnections(controller, profile);
   const picks = controller.picks;
   const proposals =
     picks?.game === (config.glossary ?? game.id) && picks?.target === config.target
@@ -65,7 +64,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const draftArea = session.guide?.game === game.id ? session.guide.box : undefined;
   // Keep the draft during a language reload, unless the controls become unavailable.
   useEffect(() => () => controller.preview(), [controller, game.id, visible, error]);
-  const [images, setImages] = useState(false);
   const [queued, setQueued] = useState(false);
   useEffect(() => setQueued(false), [visible, session.active, session.suspended]);
   const opts = config.options ?? {};
@@ -74,19 +72,14 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const google = translator.provider === "google";
   const canLink = !google && (translator.provider !== "local" || translator.model === "gemma4-e2b");
   const linked = canLink && opts.linked === true;
-  const deep = opts.deep === true;
-  const reader = linked ? translator : layout;
-  const needsImages = deep && !["off", "local"].includes(reader.provider);
   const allowJoint = !google && (translation.provider !== "local" || config.model !== "hy-mt3");
   const remote = translation.provider !== "local";
   const [consent, setConsent] = useState(false);
   useEffect(() => {
     setConsent(false);
-    setImages(false);
   }, [game.id, visible]);
   function revoke() {
     setConsent(false);
-    setImages(false);
     setOffline(false);
   }
   const ai: AI = {
@@ -95,10 +88,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     linked,
     analysis: linked ? choice("joint") : analysis,
     consent,
-    layout: reader,
-    deep,
-    imageConsent: images,
-    story: opts.story ?? ["characters", "setting", "context"],
+    story: opts.story ?? ["context"],
     display,
     baseStyle: opts.baseStyle,
     timing: {
@@ -106,15 +96,10 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
       ...opts.timing,
     },
   };
-  function updateRole(
-    role: "translation" | "analysis" | "layout",
-    value: Choice,
-    patch: Partial<AI> = {},
-  ) {
+  function updateRole(role: "translation" | "analysis", value: Choice) {
     revoke();
     const options = {
       ...opts,
-      ...patch,
       [role]: { ...choice(value.provider, value.model), effort: value.effort },
     };
     if (role === "translation" && remote !== (value.provider !== "local") && ai.timing) {
@@ -132,41 +117,19 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     update(role, value);
   }
 
-  function toggleDeep(on: boolean) {
-    // The service that already translates is the simplest first choice.
-    if (on && !linked && layout.provider === "off" && remote && canLink) {
-      updateRole("layout", translation, { deep: true });
-      return;
-    }
-    revoke();
-    change({ options: { ...opts, deep: on } });
-  }
-
   let conflict = "";
   try {
     localModel(ai);
   } catch {
-    conflict = "Choose the same Qwen3 or Gemma model for both local roles.";
+    conflict = "Choose Qwen3 or Gemma for the context.";
   }
   const unavailable = issue || (!menuAvailable() ? "Could not detect the Steam menu" : "");
   const required = new Set(
-    [ai.translation, ai.analysis, ...(deep ? [reader] : [])]
-      .filter((c) => c.provider === "local")
-      .map((c) => c.model),
+    [ai.translation, ai.analysis].filter((c) => c.provider === "local").map((c) => c.model),
   );
-  if (deep && reader.provider === "local") {
-    required.delete("gemma4-e2b");
-    required.add("gemma-vision");
-  }
   if (!required.size) required.add("ocr-only");
   const missing = Array.from(required).filter(
-    (m) =>
-      !catalog ||
-      !(m === "ocr-only"
-        ? catalog.ocr?.installed
-        : m === "gemma-vision"
-          ? catalog.vision?.installed
-          : canStart(catalog, m)),
+    (m) => !catalog || !(m === "ocr-only" ? catalog.ocr?.installed : canStart(catalog, m)),
   );
   const installed = catalog && !catalog.busy && !missing.length;
   const ready = !draftArea && !unavailable && !failure && profile && installed;
@@ -182,8 +145,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     if (!allowJoint && ai.analysis.provider === "joint")
       return "Choose a separate context model or turn context off.";
     if (!installed) return `Install ${missing.map((m) => names[m] ?? m).join(", ")}.`;
-    if (deep && reader.provider === "off") return "Choose a model for Deep analysis.";
-    if (needsImages && !images) return "Allow image sharing.";
     if (!canSend({ ...ai, consent: true })) return "Check the service, endpoint, model and key.";
     if (needsConsent(ai) && !consent) return "Allow text sharing.";
     return "";
@@ -237,20 +198,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             </ButtonItem>
           </PanelSectionRow>
         )}
-        {!session.active && profile && needsImages && (
-          <PanelSectionRow>
-            <ToggleField
-              label="Allow image sharing"
-              description={
-                "Deep analysis sends new screens and their text, for this session, to " +
-                recipient(reader) +
-                ". Charges may apply."
-              }
-              checked={images}
-              onChange={setImages}
-            />
-          </PanelSectionRow>
-        )}
         {!session.active && profile && needsConsent(ai) && (
           <PanelSectionRow>
             <ToggleField
@@ -298,13 +245,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
           </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
-      {session.active && session.layout && game.id && controller.owns(game.id) && (
-        <LayoutTools
-          layout={session.layout}
-          automatic={!config.manual && !config.onInput}
-          enabled={!session.suspended && config.options?.deep === true}
-        />
-      )}
       {!session.active && catalog && (
         <>
           {error && game.id ? (
@@ -340,18 +280,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 revoke();
                 change(next);
               }}
-            />
-          )}
-          {profile && config.glossary !== 0 && <Screens key={profile.id} app={profile.id} />}
-          {profile && (
-            <DeepAnalysis
-              enabled={deep}
-              toggle={toggleDeep}
-              linked={linked}
-              value={layout}
-              change={(v) => updateRole("layout", v)}
-              catalog={catalog}
-              automatic={!config.manual && !config.onInput}
             />
           )}
           <PanelSection title={profile ? "Languages" : undefined}>
@@ -446,14 +374,9 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 const uses = [
                   ["Translation", ai.translation],
                   ["Context", ai.analysis],
-                  ["Deep analysis", deep ? reader : choice("off")],
                 ] as const;
                 const label = uses
-                  .filter(
-                    ([, v]) =>
-                      v.provider === "local" &&
-                      (v.model === id || (id === "gemma-vision" && v.model === "gemma4-e2b")),
-                  )
+                  .filter(([, v]) => v.provider === "local" && v.model === id)
                   .map(([name]) => name)
                   .join(" · ");
                 return (
@@ -468,7 +391,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 selectedOption={downloadModel}
                 rgOptions={Object.keys({
                   ...catalog.models,
-                  ...(catalog.vision ? { "gemma-vision": catalog.vision } : {}),
                   "ocr-only": catalog.ocr,
                 }).map((data) => ({ data, label: names[data] ?? data }))}
                 onChange={(o) => setDownloadModel(o.data)}

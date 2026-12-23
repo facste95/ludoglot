@@ -53,7 +53,7 @@ async function ship(t) {
       if (view.fail === method) throw new Error("offline fixture");
       if (method === "start") {
         view.started = args[2];
-        return { active: true, message: "", text: "", layout: view.layout };
+        return { active: true, message: "", text: "" };
       }
       if (method === "heartbeat") {
         pulses.push(args[3]);
@@ -63,20 +63,13 @@ async function ship(t) {
           text: "",
           canSnap: !args[1],
           diag: view.diag,
-          layout: view.layout,
         };
       }
       if (method === "input_devices") return view.devices ?? [];
       if (method === "record_shortcut") return args[0] === "poll" ? view.chord : null;
       if (method === "suspend") return true;
-      if (method === "screens") return view.screens ?? [];
-      if (method === "save_screens") {
-        view.screens = args[1];
-        return true;
-      }
       if (method === "available") return true;
       if (method === "catalog") return view.busy ? { ...catalog, busy: "qwen3" } : catalog;
-      if (method === "learn_layout") return true;
       if (method === "save_rules") {
         view.saved = args;
         if (view.rejectSave) return false;
@@ -393,37 +386,32 @@ test("modes group only the effective providers, their options and timing", async
   };
 
   assert.ok(titles().includes("Modes"));
-  assert.equal(field("Narrative options"), undefined);
-  assert.equal(field("Deep analysis").checked, false);
+  assert.equal(field("Follow the story"), undefined);
   await set("Frequency and timeouts", true);
   assert.ok(field("OCR · interval (ms)"));
-  assert.equal(field("Narrative · timeout (s)"), undefined);
+  assert.equal(field("Context · timeout (s)"), undefined);
   await set("Reading preset", { data: 0 });
   assert.equal(field("OCR · interval (ms)"), undefined);
   assert.ok(field("OCR · timeout (s)"));
   assert.ok(field("Translation · timeout (s)"));
   await provider(1, "local");
-  await set("Narrative options", true);
-  assert.ok(field("Character names and aliases"));
-  assert.ok(field("Narrative · interval (ms)"));
-  assert.equal(field("Suggest terms"), undefined);
-  await set("Glossary and translation checks", true);
-  assert.ok(field("Suggest terms"));
-  await set("Character names and aliases", false);
-  await set("Places and setting", false);
-  await set("Current scene", false);
-  assert.equal(field("Narrative · interval (ms)"), undefined);
-  await set("Character names and aliases", true);
-  assert.ok(field("Narrative · interval (ms)"));
+  assert.equal(field("Follow the story").checked, true);
+  assert.equal(field("Add them automatically").disabled, true);
+  assert.ok(field("Context · interval (ms)"));
+  await set("Follow the story", false);
+  assert.equal(field("Context · interval (ms)"), undefined);
+  await set("Suggest names and terms", true);
+  assert.equal(field("Add them automatically").disabled, false);
+  assert.ok(field("Context · interval (ms)"));
   await set("Local model", { data: "qwen3" });
   await provider(1, "joint");
-  assert.equal(field("Narrative · timeout (s)"), undefined);
-  assert.ok(field("Narrative options"));
+  assert.equal(field("Context · timeout (s)"), undefined);
+  assert.ok(field("Follow the story"));
   await set("Translate to", { data: "fr" });
   assert.equal(field("Local model").selectedOption, "qwen3");
 });
 
-test("a single model keeps separate image and text confirmation and restores other roles", async (t) => {
+test("a single model restores the other roles and asks for the consent again", async (t) => {
   const { field, plugin, render, settings, view } = await ship(t);
   t.after(() => plugin.onDismount());
   settings.manual = true;
@@ -432,22 +420,14 @@ test("a single model keeps separate image and text confirmation and restores oth
   await render();
   field("One model for everything").onChange(true);
   await render();
-  assert.equal(field("Allow image sharing"), undefined);
-  field("Deep analysis").onChange(true);
-  await render();
-  assert.ok(field("Narrative options"));
+  assert.ok(field("Follow the story"));
   assert.equal(view.elements.filter((e) => e.props.label === "Provider").length, 1);
   field("Allow text sharing for this session").onChange(true);
-  await render();
-  assert.equal(field("Allow image sharing").checked, false);
-  field("Allow image sharing").onChange(true);
   await render();
   field("One model for everything").onChange(false);
   await render();
   assert.equal(field("Allow text sharing for this session").checked, false);
-  assert.equal(field("Allow image sharing"), undefined);
-  assert.equal(field("Start").description, "Choose a model for Deep analysis.");
-  assert.equal(field("Narrative options"), undefined);
+  assert.equal(field("Follow the story"), undefined);
 });
 
 test("a saved custom interval stays selectable and a preset changes the effective timings", async (t) => {
@@ -482,55 +462,21 @@ test("a saved custom interval stays selectable and a preset changes the effectiv
   assert.equal(field("Shortcut"), undefined);
 });
 
-test("deep analysis works in every mode and starts from the translation service", async (t) => {
+test("the appearance of a game reaches the session", async (t) => {
   const { field, plugin, render, settings, view } = await ship(t);
   t.after(() => plugin.onDismount());
   settings.manual = true;
   settings.options = { baseStyle: { font: "serif", size: 24 } };
-  view.dictionary = { rules: {}, layouts: 2 };
   await render();
   field("Provider").onChange({ data: "codex" });
   await render();
-  field("Deep analysis").onChange(true);
-  await render();
-  assert.match(field("Deep analysis").description, /learns each new screen once/);
-  assert.match(field("Allow image sharing").description, /Codex/);
   field("Allow text sharing for this session").onChange(true);
-  await render();
-  assert.equal(field("Start").description, "Allow image sharing.");
-  field("Allow image sharing").onChange(true);
   field("Confirm offline play").onChange(true);
   await render();
   field("Start").onClick();
   await render();
-  const { ai } = view.started;
-  assert.deepEqual([ai.deep, ai.imageConsent, ai.layout.provider], [true, true, "codex"]);
-  assert.deepEqual(ai.baseStyle, { font: "serif", size: 24 });
-  plugin.content.props.controller.stop();
-  await render();
-  field("Reading preset").onChange({ data: 500 });
-  await render();
-  assert.equal(field("Deep analysis").checked, true);
-  assert.equal(field("Allow image sharing").checked, false);
-});
-
-test("a session shows what was learned and can learn the screen again", async (t) => {
-  const { field, plugin, render, settings, view } = await ship(t);
-  t.after(() => plugin.onDismount());
-  await render();
-  const { controller } = plugin.content.props;
-  await controller.start(123, true, { ...settings, manual: true });
-  await render();
-  assert.equal(field("Learn again"), undefined);
-  controller.stop();
-  view.layout = { state: "ready", count: 1 };
-  await controller.start(123, true, { ...settings, manual: true, options: { deep: true } });
-  await render();
-  assert.ok(field("Layout recognized · 1 layout saved"));
-  field("Learn again").onClick();
-  await render();
-  assert.ok(view.calls.includes("learn_layout"));
-  assert.match(field("Learn again").description, /next command/);
+  assert.deepEqual(view.started.ai.baseStyle, { font: "serif", size: 24 });
+  assert.deepEqual(view.started.ai.story, ["context"]);
 });
 
 test("reloading saved settings also drops the discarded providers", async (t) => {
@@ -563,7 +509,7 @@ test("the preset describes visible timings while preserving hidden custom values
   assert.equal(field("Reading preset").selectedOption, -1);
   field("Frequency and timeouts").onChange(true);
   await render();
-  assert.equal(field("Narrative · interval (ms)").selectedOption, 4123);
+  assert.equal(field("Context · interval (ms)").selectedOption, 4123);
 });
 
 test("a delayed profile cannot inherit a different game's language or settings", async (t) => {
@@ -738,7 +684,7 @@ test("the area being edited is outlined over the idle game and follows the slide
   );
   for (const tick of ticks) tick();
   await settle();
-  const reads = ["available", "catalog", "profile", "screens", "input_devices"];
+  const reads = ["available", "catalog", "profile", "input_devices"];
   assert.deepEqual(
     view.calls.filter((method) => !reads.includes(method)),
     [],
@@ -966,50 +912,7 @@ test("a keyboard is added to the buttons, and similar combinations are refused",
   assert.deepEqual(draft().deviceKeys, {});
 });
 
-test("saved screens can be skipped, edited and forgotten", async (t) => {
-  const { plugin, field, view, render } = await ship(t);
-  t.after(() => plugin.onDismount());
-  view.screens = [
-    {
-      name: "Story",
-      skip: false,
-      zones: [{ name: "Text area", unit: "paragraph", color: "#222222" }],
-    },
-  ];
-  await render();
-  field("Translate this screen").onChange(false);
-  await render();
-  field("Text area").onChange({ data: "line" });
-  await render();
-  assert.deepEqual(view.screens, [
-    { name: "Story", skip: true, zones: [{ name: "Text area", unit: "line", color: "#222222" }] },
-  ]);
-  field("Forget this screen").onClick();
-  await render();
-  assert.deepEqual(view.screens, []);
-});
-
-test("the automatic session can learn once and stay hidden until resumed", async (t) => {
-  const { plugin, field, view, render, settings } = await ship(t);
-  t.after(() => plugin.onDismount());
-  await render();
-  view.layout = { state: "ready", count: 1, screen: "Dialogue" };
-  const ctl = plugin.content.props.controller;
-  await ctl.start(123, true, { ...settings, options: { deep: true } });
-  await render();
-  assert.ok(field("Screen · Dialogue"));
-  field("Learn this screen").onClick();
-  await render();
-  assert.ok(view.calls.includes("learn_layout"));
-  field("Hide translation").onClick();
-  await render();
-  assert.equal(field("Learn this screen"), undefined);
-  field("Show translation").onClick();
-  await render();
-  assert.ok(field("Learn this screen"));
-});
-
-test("Google Translate needs no model list and cannot become the layout reader", async (t) => {
+test("Google Translate needs no model list and cannot follow the story", async (t) => {
   const { field, plugin, render, view } = await ship(t);
   t.after(() => plugin.onDismount());
   await render();
@@ -1025,9 +928,6 @@ test("Google Translate needs no model list and cannot become the layout reader",
   field("Cloud Translation API key").onChange({ target: { value: "fake" } });
   await render();
   assert.equal(field("Start").description, "Allow text sharing.");
-  field("Deep analysis").onChange(true);
-  await render();
-  assert.equal(field("Start").description, "Choose a model for Deep analysis.");
   assert.equal(
     view.elements.filter(
       (e) => e.props.label === "Provider" && e.props.rgOptions.some((o) => o.data === "google"),

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor final class MacState: ObservableObject {
@@ -37,68 +38,48 @@ import SwiftUI
   @Published var manual = false { didSet { revoke() } }
   /// Reads after each key, click or controller button instead of at regular intervals.
   @Published var onInput = false { didSet { revoke() } }
-  /// Uses the zones of the screens already learned. Without them, only the general rules apply.
-  @Published var useScreens = true { didSet { if useScreens != oldValue { revoke() } } }
-  /// Learns the zones of each new screen: what they are, how to group them and their colours.
-  @Published var deep = false {
-    didSet {
-      guard deep != oldValue else { return }
-      // The service that already translates is the simplest first choice.
-      if deep && !linked && layoutModel.provider == "off" && translator.remote && canLink {
-        layoutModel = translator
-      }
-      revoke()
-    }
-  }
   @Published private(set) var shortcuts = Shortcuts.standard
   @Published private(set) var controllers: [String] = []
   /// Off for a while: no reading and no translation in view, with the session still open.
   @Published private(set) var suspended = false
+  /// The user took this page away. The session goes on, and new text is shown again.
+  @Published private(set) var hidden = false
   @Published var offline = false
   @Published var googleLimit = 10000 { didSet { revoke() } }
   @Published private(set) var googleUsage = ""
   @Published var consent = false
+  let accounts = Accounts()
   @Published private var translator = MacChoice(provider: "local", model: "hy-mt3")
   @Published private var analyst = MacChoice(provider: "off")
   @Published var extras = Extras() { didSet { revoke() } }
-  @Published var imageConsent = false
-  /// What the engine knows about the screen of this session: new, learning, ready or failed.
-  @Published private(set) var layoutState = ""
-  @Published private(set) var layoutCount = 0
-  @Published private(set) var layoutScreen = ""
-  @Published var screens: [LearnedScreen] = []
   @Published var suggestions: [String: String] = [:]
-  @Published private var layoutModel = MacChoice(provider: "off")
-  var reader: MacChoice {
-    get { layoutModel }
-    set {
-      var c = newValue
-      c.changed(from: layoutModel, local: "gemma4-e2b")
-      layoutModel = c
-      revoke()
-    }
-  }
   @Published var linked = false { didSet { revoke() } }
   var canLink: Bool { translation.provider != "google" && (translation.remote || translation.model == "gemma4-e2b") }
-  var effectiveReader: MacChoice { linked ? translation : reader }
   var effectiveAnalysis: MacChoice { linked ? MacChoice(provider: "joint") : analysis }
   var canJoin: Bool { translation.provider != "google" && (translation.remote || translation.model != "hy-mt3") }
-  var deepActive: Bool { useScreens && deep }
-  var needsImages: Bool { deepActive && effectiveReader.remote }
   var required: Set<String> {
-    var models = Set(
-      [translation, effectiveAnalysis].filter { $0.provider == "local" }.map { $0.model })
-    if deepActive && effectiveReader.provider == "local" {
-      models.remove("gemma4-e2b")
-      models.insert("gemma-vision")
-    }
-    return models
+    Set([translation, effectiveAnalysis].filter { $0.provider == "local" }.map { $0.model })
+  }
+  /// The last choice of each service, so that trying another one loses nothing.
+  private var tried: [String: MacChoice] = [:]
+  /// Keys and addresses live in the accounts. A choice only borrows them.
+  private func filled(_ choice: MacChoice) -> MacChoice {
+    var choice = choice
+    choice.token = accounts[choice.provider].token
+    choice.base = accounts[choice.provider].base
+    return choice
+  }
+  private func replaced(_ old: MacChoice, by new: MacChoice, _ role: String, local: String) -> MacChoice {
+    var choice = new
+    if new.provider != old.provider { tried[role + old.provider] = old }
+    choice.changed(from: old, local: local, last: tried[role + new.provider])
+    if Accounts.services.contains(choice.provider) { accounts.open() }
+    return choice
   }
   var translation: MacChoice {
-    get { translator }
+    get { filled(translator) }
     set {
-      var choice = newValue
-      choice.changed(from: translator, local: "hy-mt3")
+      let choice = replaced(translator, by: newValue, "translation ", local: "hy-mt3")
       if translator.remote != choice.remote {
         extras.changeProvider(fromRemote: translator.remote, preset: activePreset)
       }
@@ -108,11 +89,9 @@ import SwiftUI
     }
   }
   var analysis: MacChoice {
-    get { analyst }
+    get { filled(analyst) }
     set {
-      var choice = newValue
-      choice.changed(from: analyst, local: "qwen3")
-      analyst = choice
+      analyst = replaced(analyst, by: newValue, "analysis ", local: "qwen3")
       revoke()
     }
   }
@@ -236,7 +215,17 @@ import SwiftUI
   private var ready = false
   private var deadline = Date()
   private var sessionWindow: GameWindow?
-  init(engine: Engine? = nil) { self.engine = engine ?? Engine() }
+  private var watching: AnyCancellable?
+  init(engine: Engine? = nil) {
+    self.engine = engine ?? Engine()
+    watching = accounts.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    accounts.changed = { [weak self] service in
+      guard let self else { return }
+      if translator.provider == service { translator.models = [] }
+      if analyst.provider == service { analyst.models = [] }
+      revoke()
+    }
+  }
 
   var game: GameWindow? { windows.first { $0.id == selected } }
   var profile: String {
@@ -260,12 +249,8 @@ import SwiftUI
     if effectiveAnalysis.provider == "joint" && !canJoin {
       return "Choose a separate context model or turn context off."
     }
-    if deepActive && effectiveReader.provider == "off" {
-      return "Choose the Deep analysis model in Modes."
-    }
-    if !translation.valid || !effectiveAnalysis.valid || (deepActive && !effectiveReader.valid)
-      || (linked && !canLink)
-    {
+    if let accountIssue { return accountIssue }
+    if !translation.valid || !effectiveAnalysis.valid || (linked && !canLink) {
       return "Finish setup in Modes."
     }
     let missing = required.subtracting(models.filter { $0.installed }.map { $0.id })
@@ -276,6 +261,15 @@ import SwiftUI
         : "Install in Modes · " + names.joined(separator: ", ")
     }
     return nil
+  }
+  private var accountIssue: String? {
+    let online = [translation, effectiveAnalysis].filter { Accounts.services.contains($0.provider) }
+    guard !online.isEmpty else { return nil }
+    switch accounts.access {
+    case .unread, .reading: return "Reading the saved keys…"
+    case .denied: return "Allow the use of the saved keys in Accounts."
+    case .ready: return online.compactMap(\.missing).first.map { "Add the \($0) in Accounts." }
+    }
   }
   /// What is still missing before a session can start.
   var startIssue: String? {
@@ -289,19 +283,15 @@ import SwiftUI
     if let configurationIssue { return configurationIssue }
     if !offline { return "Select Allow reading to start." }
     if needsConsent && !consent { return "Allow the text to be sent to start." }
-    if needsImages && !imageConsent { return "Allow the pictures to be sent to start." }
     return nil
   }
   var canStart: Bool { !active && startIssue == nil }
   /// The confirmations stay valid until Ludoglot quits, or until one of the choices they cover
   /// changes. Otherwise the shortcut could start only one session.
   private func revoke() {
-    imageConsent = false
     offline = false
     consent = false
   }
-  /// The last page read, until the engine says whether it needs to learn its layout.
-  private var picture: CGImage?
   private var warmed = false
   var warm: () -> Void = WindowOCR.warm
   private var nextRead = Date.distantPast
@@ -348,16 +338,6 @@ import SwiftUI
     }
   }
 
-  func learnAgain() {
-    guard active, deepActive else { return }
-    activity.add("This screen will be learned again")
-    engine.send("learn")
-    if manual {
-      showNotice("Press \(readLabel) to learn this screen again.")
-    } else {
-      followNow()
-    }
-  }
   private func readCache(_ reply: Message) {
     cacheLimit = reply["cacheLimit"] as? Int ?? 0
     cacheCount = reply["cacheCount"] as? Int ?? 0
@@ -378,24 +358,6 @@ import SwiftUI
     }
   }
 
-  func loadScreens() {
-    guard !active, !profile.isEmpty else { return }
-    let version = profileVersion
-    engine.send("screens", ["profile": profile]) { reply in
-      guard version == self.profileVersion, let rows = reply["screens"] as? [Message] else { return }
-      self.screens = rows.map { LearnedScreen(data: $0) }
-      self.layoutCount = rows.count
-    }
-  }
-
-  func saveScreens() {
-    guard !active, !profile.isEmpty else { return }
-    layoutCount = screens.count
-    engine.send("saveScreens", ["profile": profile, "screens": screens.map(\.data)]) { reply in
-      if reply["ok"] as? Bool != true { self.showNotice("Could not save the screens.") }
-    }
-  }
-
   private func restore(_ data: Message) {
     func choice(_ name: String, _ fallback: MacChoice) -> MacChoice {
       guard let c = data[name] as? [String: String], let provider = c["provider"] else {
@@ -403,7 +365,7 @@ import SwiftUI
       }
       var v = MacChoice(provider: provider)
       v.changed(from: MacChoice(provider: ""), local: "")
-      let old = ["translation": translator, "analysis": analyst, "layout": layoutModel][name]
+      let old = ["translation": translator, "analysis": analyst][name]
       if let old, old.provider == provider { v = old }
       v.model = c["model"] ?? ""
       v.effort = c["effort"] ?? ""
@@ -412,12 +374,12 @@ import SwiftUI
     googleLimit = data["googleLimit"] as? Int ?? 10000
     translator = choice("translation", MacChoice(provider: "local", model: "hy-mt3"))
     analyst = choice("analysis", MacChoice(provider: "off"))
-    layoutModel = choice("layout", MacChoice(provider: "off"))
+    if [translator, analyst].contains(where: { Accounts.services.contains($0.provider) }) {
+      accounts.open()
+    }
     extras = Extras()
     extras.restore(data)
     linked = data["linked"] as? Bool == true && canLink
-    deep = data["deep"] as? Bool == true
-    useScreens = data["screens"] as? Bool ?? true
     let reading = data["reading"] as? Message ?? [:]
     manual = reading["manual"] as? Bool ?? manual
     onInput = !manual && reading["input"] as? Bool ?? (onInput && !manual)
@@ -479,7 +441,9 @@ import SwiftUI
     startingSoon = true
     Task {
       // The end of the previous session still updates the profile for a moment.
-      for _ in 0..<50 where syncingTerms || loadingProfile { try? await Task.sleep(for: .seconds(0.1)) }
+      for _ in 0..<50 where syncingTerms || loadingProfile || accounts.access == .reading {
+        try? await Task.sleep(for: .seconds(0.1))
+      }
       startingSoon = false
       guard !active else { return }
       start()
@@ -501,6 +465,7 @@ import SwiftUI
     switch action {
     case .session: toggleSession()
     case .translate: translateNow()
+    case .hide: hideTranslations()
     case .overlay: toggleOverlay()
     }
   }
@@ -592,15 +557,10 @@ import SwiftUI
 
   private func catalog() {
     engine.send("catalog") { [weak self] reply in
-      guard let self, var items = reply["models"] as? [Message] else { return }
-      if var vision = reply["vision"] as? Message {
-        vision["id"] = "gemma-vision"
-        items.append(vision)
-      }
+      guard let self, let items = reply["models"] as? [Message] else { return }
       let names = [
         "qwen3-1.7b": "Qwen3 1.7B", "qwen3-4b": "Qwen3 4B",
         "hy-mt3": "Hy-MT3 1.8B", "qwen3": "Qwen3 0.6B", "gemma4-e2b": "Gemma 4 E2B",
-        "gemma-vision": "Gemma 4 E2B + vision",
       ]
       self.models = items.compactMap { row in
         guard let id = row["id"] as? String, let size = row["size"] as? Int else { return nil }
@@ -625,9 +585,9 @@ import SwiftUI
     engine.send("install", ["model": model]) { _ in self.catalog() }
   }
   func cancelInstall() { engine.send("cancel") }
-  enum Role { case translation, analysis, layout }
-  private static let choices: [Role: ReferenceWritableKeyPath<MacState, MacChoice>] = [
-    .translation: \.translation, .analysis: \.analysis, .layout: \.reader,
+  enum Role { case translation, analysis }
+  static let choices: [Role: ReferenceWritableKeyPath<MacState, MacChoice>] = [
+    .translation: \.translation, .analysis: \.analysis,
   ]
   func loadModels(_ role: Role) {
     guard !listing, !active, let path = Self.choices[role] else { return }
@@ -657,15 +617,11 @@ import SwiftUI
   private var drafts: [String: Message] = [:]
   private var options: Message {
     var data = extras.json
-    for (name, value) in [
-      ("translation", translator), ("analysis", analyst), ("layout", layoutModel),
-    ] {
+    for (name, value) in [("translation", translator), ("analysis", analyst)] {
       data[name] = ["provider": value.provider, "model": value.model, "effort": value.effort]
     }
     data["googleLimit"] = googleLimit
     data["linked"] = linked
-    data["deep"] = deep
-    data["screens"] = useScreens
     var reading: Message = ["manual": manual, "accurate": accurateOCR, "input": onInput]
     if band == "custom" { reading["area"] = area.fractions }
     data["reading"] = reading
@@ -685,8 +641,6 @@ import SwiftUI
 
   private func reload() {
     profileVersion += 1
-    layoutCount = 0
-    screens = []
     glossaryAccess = .ready
     syncingTerms = false
     let version = profileVersion
@@ -704,7 +658,6 @@ import SwiftUI
       guard self.profileVersion == version else { return }
       self.loadingProfile = false
       self.readCache(reply)
-      self.layoutCount = reply["layouts"] as? Int ?? 0
       guard self.applyTerms(reply) else {
         self.glossaryAccess = .repair
         self.status = "Cannot read the glossary. You can replace it in Glossary."
@@ -791,7 +744,7 @@ import SwiftUI
     }
     guard let game else { return }
     var keys: [Shortcut] = []
-    for action in [ShortcutAction.translate, .overlay] {
+    for action in [ShortcutAction.translate, .hide, .overlay] {
       guard let key = shortcuts[action].key else { continue }
       let shortcut = Shortcut(key, exclusive: true) { [weak self] in self?.perform(action) }
       guard shortcut.registered else {
@@ -804,6 +757,7 @@ import SwiftUI
     sessionKeys = keys
     idleStatus = readPrompt
     suspended = false
+    hidden = false
     followNow()
     inputCount = inputs() &+ pads.count
     var ai: Message = [
@@ -812,14 +766,8 @@ import SwiftUI
     ai.merge(extras.json) { _, v in v }
     googleUsage = ""
     if translation.provider == "google" { ai["googleLimit"] = googleLimit }
-    ai["layout"] = effectiveReader.json
-    ai["deep"] = deepActive
-    ai["screens"] = useScreens
-    ai["imageConsent"] = imageConsent
     lastOutcome = ""
     nextRead = Date.distantPast
-    picture = nil
-    layoutState = ""
     let payload: Message = [
       "profile": profile, "offline": offline, "target": target,
       "options": options, "model": managed.isEmpty ? "hy-mt3" : managed, "ai": ai,
@@ -888,13 +836,12 @@ import SwiftUI
   private static let preparing = "Preparing accurate OCR…"
 
   private func reset() {
-    picture = nil
     timer?.invalidate()
     timer = nil
     sessionKeys = []
     suspended = false
+    hidden = false
     looks = 0
-    layoutScreen = ""
     generation += 1
     pending = false
     active = false
@@ -933,14 +880,12 @@ import SwiftUI
         guard self.profileVersion == version, self.generation == run else { return }
         self.syncingTerms = false
         self.readCache(saved)
-        self.layoutCount = saved["layouts"] as? Int ?? 0
         if !updated && !self.applyTerms(saved, afterStop: true) {
           self.glossaryAccess = .stale
           self.status = "Cannot read the glossary. Select the profile again."
         }
       }
     }
-    layoutState = ""
   }
 
   private func current() -> (GameWindow, Bool)? {
@@ -1071,26 +1016,17 @@ import SwiftUI
       pause()
       return
     }
+    if reply["hidden"] as? Bool == true {
+      working = false
+      status = hiddenStatus
+      return
+    }
+    update(\.hidden, false)
     if fed {
       changedSinceInput = true
       if manual { told = "" }
     }
     if fed && onInput && looked < Self.mostLooks { looks = max(looks, 2) }
-    if let layout = reply["layout"] as? Message {
-      let before = (layoutState, layoutScreen)
-      update(\.layoutState, layout["state"] as? String ?? "")
-      update(\.layoutCount, layout["count"] as? Int ?? 0)
-      update(\.layoutScreen, layout["screen"] as? String ?? "")
-      if before != (layoutState, layoutScreen) {
-        switch layoutState {
-        case "learning": activity.add("Learning this screen…")
-        case "failed": activity.add("Could not learn this screen", problem: true)
-        case "ready" where !layoutScreen.isEmpty: activity.add("Screen · " + layoutScreen)
-        default: break
-        }
-      }
-    }
-    if reply["picture"] as? Bool == true { teach() }
     if let picks = reply["suggestions"] as? [String: String] { update(\.suggestions, picks) }
     let wasReady = ready
     ready = reply["loading"] as? Bool != true
@@ -1141,19 +1077,6 @@ import SwiftUI
   private var lastMessage = ""
   private static let waitingForInput = "Reading after each key, click or controller button."
 
-  /// Sends the page being translated, once, so the engine can learn its layout meanwhile.
-  private func teach() {
-    guard let image = picture else { return }
-    picture = nil
-    let version = generation
-    Task {
-      let png = await Task.detached(priority: .userInitiated) { WindowOCR.png(image) }.value
-      guard generation == version, active, !paused, let png, png.utf8.count <= 5 * 1024 * 1024
-      else { return }
-      engine.send("picture", ["image": png])
-    }
-  }
-
   private func request(_ command: String, _ data: Message = [:]) {
     let version = generation
     pending = true
@@ -1200,6 +1123,10 @@ import SwiftUI
     }
     guard manual else {
       activity.add("\(readLabel) received")
+      if hidden {
+        hidden = false
+        engine.send("show")
+      }
       followNow()
       return
     }
@@ -1221,6 +1148,33 @@ import SwiftUI
     changedSinceInput = false
   }
 
+  /// Takes the translations off the screen. In Manual the next press reads again. In the other modes
+  /// the same page stays hidden, and new text is translated and shown.
+  func hideTranslations() {
+    guard active else { return }
+    if suspended {
+      say(suspendedStatus)
+      return
+    }
+    seen = current().map { ($0.0, $0.1) }
+    guard pageOverlay.visible || requested || !paused else {
+      say("No translation to hide.")
+      return
+    }
+    requested = false
+    hidden = !manual
+    pause(manual ? "pause" : "hide")
+    looks = 0
+    idleStatus = manual ? readPrompt : hiddenStatus
+    status = idleStatus
+    say("Translations hidden.")
+  }
+  private var hiddenStatus: String {
+    let key = label(.translate)
+    return "Translations hidden until new text appears."
+      + (key.isEmpty ? "" : " Press \(key) to show them.")
+  }
+
   /// Turns the reading and the translations off without closing the session, or on again.
   func toggleOverlay() {
     guard active else { return }
@@ -1228,7 +1182,9 @@ import SwiftUI
     requested = false
     seen = current().map { ($0.0, $0.1) }
     if suspended {
-      pause("suspend")
+      if hidden { engine.send("show") }
+      hidden = false
+      pause()
       status = suspendedStatus
       say(suspendedStatus)
       return
@@ -1375,8 +1331,6 @@ import SwiftUI
     let version = generation
     let region = band
     let crop = area
-    // A single reading cannot wait for the engine to ask for the picture of a new layout.
-    let withPicture = deepActive
     scanVersion = version
     let scan = self.scan
     let accurate = accurateOCR
@@ -1392,7 +1346,7 @@ import SwiftUI
     }
     Task {
       let result = await Task.detached(priority: .userInitiated) {
-        scan(window, region, withPicture, timing[1], crop, accurate, vocabulary)
+        scan(window, region, timing[1], crop, accurate, vocabulary)
       }.value
       watchdog.cancel()
       scanVersion = nil
@@ -1430,7 +1384,6 @@ import SwiftUI
         return
       }
       var payload: Message = ["blocks": result.lines, "area": crop.fractions]
-      picture = result.picture
       if snapshot { payload["snapshot"] = true }
       if again { payload["again"] = true }
       if onInput { payload["exact"] = true }

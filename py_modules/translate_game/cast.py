@@ -64,7 +64,7 @@ def _capital(word: str) -> bool:
     return word[:1].isupper()
 
 
-def _is_prose(text: str, *names: Span) -> bool:
+def is_prose(text: str, *names: Span) -> bool:
     """Tell a sentence from a title, where a capital letter says nothing."""
     for name in reversed(names):
         text = text[: name.start] + text[name.end :]
@@ -130,7 +130,7 @@ class Cast:
         if not forms:
             return
         if text[0] not in QUOTES:
-            if not SENTENCE_END.search(text) or not _is_prose(text):
+            if not SENTENCE_END.search(text) or not is_prose(text):
                 return
             if name not in self._heard and len(self._heard) >= MAX_NAMES:
                 self._heard.clear()
@@ -175,7 +175,7 @@ class Cast:
             ):
                 continue
             spans.append(Span(match.start(), match.end(), match[0]))
-        return spans if spans and _is_prose(text, *spans) else []
+        return spans if spans and is_prose(text, *spans) else []
 
     @staticmethod
     def _calls(text: str, span: Span) -> bool:
@@ -209,7 +209,7 @@ class Cast:
             return {}
         spans = self._compounds(text)
         people = [s for s in _find(text, self._people, re.IGNORECASE) if self._calls(text, s)]
-        if people and _is_prose(text, *people):
+        if people and is_prose(text, *people):
             spans += people
         if not spans:
             return {}

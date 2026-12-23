@@ -20,22 +20,21 @@ extension Check {
         id: CGWindowID(panel.windowNumber), pid: getpid(),
         owner: "Fixture", title: "Test", frame: panel.frame, bundle: "Test")
       return await Task.detached {
-        WindowOCR.scan(source, band: "whole", picture: false, timeout: 30, accurate: true)?.text.lowercased() ?? ""
+        WindowOCR.scan(source, band: "whole", timeout: 30, accurate: true)?.text.lowercased() ?? ""
       }.value
     }
     let simple = try await labels()
     precondition(
       simple.contains("modes") && !simple.contains("analysis and timing"), "mode navigation")
-    precondition(!simple.contains("what to keep track of"))
-    precondition(simple.contains("context analysis") && simple.contains("deep analysis"), simple)
+    precondition(!simple.contains("follow the story"))
+    precondition(simple.contains("context") && !simple.contains("deep analysis"), simple)
     state.translation.model = "gemma4-e2b"
     state.linked = true
     state.manual = true
-    state.deep = true
     let linked = try await labels()
     precondition(
-      linked.contains("what to keep track of") && linked.contains("deep analysis"),
-      "the single model still has its narrative options and learns layouts")
+      linked.contains("follow the story") && linked.contains("suggest names"),
+      "the single model still has the options of the context")
   }
 
   @MainActor static func checkModeLanguage() async throws {
@@ -84,7 +83,7 @@ extension Check {
     precondition(state.timingRows.map(\.key) == always + ["analysis"])
     state.extras.story = []
     precondition(state.timingRows.map(\.key) == always)
-    state.extras.story = ["characters"]
+    state.extras.story = ["context"]
     state.extras.timing["analysis"] = [5000, 60]
     precondition(state.activePreset == nil)
     state.analysis.provider = "off"

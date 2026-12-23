@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from support import settled
 from translate_game import live
 from translate_game.assets import Paths
 from translate_game.roles import Roles
@@ -136,7 +137,7 @@ class BlocksSchedulingAndReuseTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(blocks.close)
         reading = [{"text": t, "box": [0.1, i / 10, 0.8, 0.08]} for i, t in enumerate(texts)]
         blocks.feed(reading, snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
 
         # Longest paragraph MUST be dispatched first (t=0), not stuck behind 4 shorter lines.
         self.assertEqual(started_order[0], longest)
@@ -160,7 +161,7 @@ class BlocksSchedulingAndReuseTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(LocalRuntime, "start"):
             await roles.start(PATHS)
         runtime = roles.runtimes["hy-mt3"]
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
 
         short = [f"Label number {i:02d}" for i in range(20)]
@@ -207,8 +208,8 @@ class BlocksSchedulingAndReuseTest(unittest.IsolatedAsyncioTestCase):
             patch.object(runtime, "_request", side_effect=fake_request),
         ):
             scene.blocks._workers = 4
-            scene.page(inputs, [0, 0, 1, 1], lambda: b"", snapshot=True)
-            await scene.blocks.wait_for_labels()
+            scene.page(inputs, [0, 0, 1, 1], snapshot=True)
+            await settled(scene.blocks)
 
         # Total server concurrency across long singles + page chunks NEVER exceeded HY_SLOTS.
         self.assertLessEqual(peak, 4)
@@ -233,7 +234,7 @@ class BlocksSchedulingAndReuseTest(unittest.IsolatedAsyncioTestCase):
         # Seed a reusable numeric template, an ambiguous one, and check "1" exclusion.
         for text in ("Gold 25", "Kill 2 of 2", "Kill 5 of 9"):
             blocks.feed([{"text": text, "box": [0, 0, 0.5, 0.1]}], snapshot=True)
-            await blocks.wait_for_labels()
+            await settled(blocks)
 
         # O(1) template hits without invoking translate().
         before = len(calls)
@@ -249,7 +250,7 @@ class BlocksSchedulingAndReuseTest(unittest.IsolatedAsyncioTestCase):
 
         # Singular "1" must still call translate().
         blocks.feed([{"text": "Gold 1", "box": [0, 0, 0.5, 0.1]}], snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(calls[-1], "Gold 1")
 
         # Evicting "Gold 25" from LRU cache clears its numeric template cleanly.
@@ -257,7 +258,7 @@ class BlocksSchedulingAndReuseTest(unittest.IsolatedAsyncioTestCase):
             blocks._remember(blocks._cache, f"Filler {i}", f"[Filler {i}]")
         self.assertNotIn("Gold 25", blocks._cache)
         blocks.feed([{"text": "Gold 42", "box": [0, 0, 0.5, 0.1]}], snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(calls[-1], "Gold 42")
 
         blocks._remember(blocks._cache, "Gold 42", "Gold forty-two")

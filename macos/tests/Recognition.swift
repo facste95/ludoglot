@@ -72,7 +72,7 @@ extension Check {
               .font: NSFont(name: "Helvetica", size: points)!, .foregroundColor: NSColor.white,
             ])), context)
     }
-    let result = WindowOCR.read(context.makeImage()!, picture: false, timeout: accurate ? 90 : 10, accurate: accurate)
+    let result = WindowOCR.read(context.makeImage()!, timeout: accurate ? 90 : 10, accurate: accurate)
     let found = (result?.lines ?? []).filter { $0["text"] as? String == phrase }
     print("Small print", points, accurate ? "accurate" : "fast", found.count, "of", rows)
     precondition(found.count >= rows * 3 / 4, "small text on a frame without Retina pixels")
@@ -119,7 +119,7 @@ extension Check {
       let crop = CGRect(x: 0.025, y: 0.2, width: 0.29, height: 0.44)
       let start = Date()
       let result = await Task.detached(priority: .userInitiated) {
-        WindowOCR.scan(game, band: band, picture: false, timeout: 3, area: crop)
+        WindowOCR.scan(game, band: band, timeout: 3, area: crop)
       }.value
       guard let result, !result.timedOut else { preconditionFailure("Dense menu timed out") }
       print("Dense", band, result.lines.count, Date().timeIntervalSince(start))
@@ -133,14 +133,14 @@ extension Check {
         let box = line["box"] as? [Double]
       else { preconditionFailure("Missing position") }
       let top = band == "whole" ? box[1] : crop.minY + box[1] * crop.height
-      precondition(abs(top - 220 / size.height) < 0.04 && result.picture == nil)
+      precondition(abs(top - 220 / size.height) < 0.04)
       precondition((line["background"] as? String)?.count == 7, "flat background without an image")
     }
     // The same pixels are not read twice, and one changed word is.
     func again() async -> (WindowOCR.Result?, TimeInterval) {
       let start = Date()
       let result = await Task.detached(priority: .userInitiated) {
-        WindowOCR.scan(game, band: "whole", picture: false, timeout: 3)
+        WindowOCR.scan(game, band: "whole", timeout: 3)
       }.value
       return (result, Date().timeIntervalSince(start))
     }

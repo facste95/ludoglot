@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from support import settled
 from translate_game.assets import Paths
 from translate_game.roles import Roles
 from translate_game.scene import Scene
@@ -102,14 +103,14 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         ai = {
             "translation": {"provider": "codex", "model": "sample"},
             "analysis": {"provider": "joint", "model": ""},
-            "story": ["characters", "setting", "context"],
+            "story": ["context"],
             "consent": True,
             "display": "replace",
         }
         roles = Roles(ai, "", "Italian", {})
         await roles.start(Paths(None, None, Path(), Path()))
         self.addAsyncCleanup(roles.close)
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         lines = [
             {
@@ -127,8 +128,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         )
         area = [0.2, 0.3, 0.5, 0.5]
         with patch("translate_game.cli.Cli.generate", return_value=answer) as run:
-            scene.page(lines, area, lambda: self.fail(), snapshot=True)
-            await scene.blocks.wait_for_labels()
+            scene.page(lines, area, snapshot=True)
+            await settled(scene.blocks)
             result = scene.info()["blocks"]
             self.assertEqual(len(result), 49)
             for i, block in enumerate(result):
@@ -140,11 +141,11 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
                     self.assertAlmostEqual(value, expected)
             self.assertEqual(roles.story.summary, "Mira is at the gate.")
             scene.pause()
-            scene.page(lines, area, lambda: self.fail(), snapshot=True)
+            scene.page(lines, area, snapshot=True)
             self.assertEqual(scene.info()["blocks"], result)
             run.assert_awaited_once()
             request = run.await_args_list[0].args[1]
-            self.assertIn("Link aliases", request)
+            self.assertIn("who is present", request)
             self.assertNotIn("#293044", request)
             self.assertNotIn("suggestions", request)
 
@@ -159,7 +160,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         roles = Roles(ai, "", "Italian", rules)
         await roles.start(Paths(None, None, Path(), Path()))
         self.addAsyncCleanup(roles.close)
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         answer = json.dumps({"translations": {str(i): str(i) for i in range(4)}})
         with patch("translate_game.cli.Cli.generate", return_value=answer) as run:
@@ -167,10 +168,9 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
                 scene.page(
                     [{"text": t, "box": [0, i / 8, 0.5, 0.1]} for i, t in enumerate(labels)],
                     [0, 0, 1, 1],
-                    lambda: self.fail(),
                     snapshot=True,
                 )
-                await scene.blocks.wait_for_labels()
+                await settled(scene.blocks)
                 self.assertEqual(len(scene.info()["blocks"]), 4)
                 scene.pause()
             run.assert_awaited_once()
@@ -185,7 +185,7 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         roles = Roles(ai, "", "Italian", {"Guild": "Gilda"})
         await roles.start(Paths(None, None, Path(), Path()))
         self.addAsyncCleanup(roles.close)
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         lines = [
             {"text": text, "box": [0, i / 8, 0.8, 0.1]}
@@ -193,8 +193,8 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
         ]
         answers = ['{"translations":{"1":"wrong"}}', "Gioca", "Salva", "Esci"]
         with patch("translate_game.cli.Cli.generate", side_effect=answers) as run:
-            scene.page(lines, [0, 0, 1, 1], lambda: self.fail(), snapshot=True)
-            await scene.blocks.wait_for_labels()
+            scene.page(lines, [0, 0, 1, 1], snapshot=True)
+            await settled(scene.blocks)
             self.assertEqual(
                 [row["text"] for row in scene.info()["blocks"]],
                 ["Gilda", "Gioca", "Salva", "Esci"],

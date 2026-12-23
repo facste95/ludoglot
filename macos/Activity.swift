@@ -191,7 +191,8 @@ private struct Ring: ProgressViewStyle {
 }
 
 extension NSPanel {
-  /// Above the game, invisible to clicks and to the capture of the screen.
+  /// Above the game and invisible to clicks. The reading captures only the window of the game, so it
+  /// never sees its own translations, while a screenshot of the user shows them.
   func passThrough() {
     level = .floating
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -199,6 +200,5 @@ extension NSPanel {
     isOpaque = false
     backgroundColor = .clear
     hasShadow = false
-    sharingType = .none
   }
 }

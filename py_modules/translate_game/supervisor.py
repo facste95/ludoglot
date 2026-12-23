@@ -13,7 +13,7 @@ from .cli import CliError
 from .devices import Devices, shortcut
 from .grouping import SENTENCE_END
 from .live import ReadingTimeout, recognize
-from .region import lines, picture
+from .region import lines
 from .roles import Roles
 from .scene import Scene
 from .session import Session
@@ -183,7 +183,7 @@ class Running:
                 await self.capture.pause()
                 return
             # Do not translate fragments just to compare readings: only the final one
-            # goes to Scene.page, which can also start learning and story analysis.
+            # goes to Scene.page, which can also start story analysis.
             texts = [row["text"] for row in detected]
             complete = texts and SENTENCE_END.search(texts[-1])
             if not complete and texts != self.previous and self.rechecks < MAX_RECHECKS:
@@ -202,7 +202,6 @@ class Running:
         found = self.scene.page(
             detected,
             self.area,
-            lambda: picture(self.capture.rgb, *size),
             snapshot=self.snapshot,
         )
         self.scanned = found
@@ -356,7 +355,7 @@ class Running:
         self.warning = ""
         if on:
             self.message = "Translation hidden"
-            self.scene.suspend()
+            self.scene.pause()
             self.awaiting_clear = self.full
             await self._interrupt()
         else:

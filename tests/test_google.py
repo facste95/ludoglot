@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from support import settled
 from translate_game.assets import Paths
 from translate_game.catalog import TARGETS
 from translate_game.preferences import recall, remember
@@ -74,7 +75,7 @@ class TranslateTest(unittest.IsolatedAsyncioTestCase):
         roles = Roles(CONFIG | {"googleLimit": 1000}, "", "Italian", {})
         self.addAsyncCleanup(roles.close)
         await roles.start(PATHS)
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         self.send.return_value = reply("Apri")
         await roles.translate_page(["Open [A]", "Open [B]"])
@@ -115,7 +116,7 @@ class TranslateTest(unittest.IsolatedAsyncioTestCase):
         send.side_effect = [reply(*["ok"] * 128), reply("last")]
         self.assertEqual(await client.models(), ["nmt"])
         with self.assertRaises(ValueError):
-            await client.generate("nmt", "Analyze", b"png")
+            await client.generate("nmt", "Analyze")
         values = await client.translate_texts([str(i) for i in range(129)], "it")
         self.assertEqual(values, ["ok"] * 128 + ["last"])
         self.assertEqual([len(c.args[2]["q"]) for c in send.await_args_list], [128, 1])
@@ -138,7 +139,7 @@ class TranslateTest(unittest.IsolatedAsyncioTestCase):
         roles = Roles(CONFIG, "", "Italian", {})
         self.addAsyncCleanup(roles.close)
         await roles.start(PATHS)
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         send = self.send
         send.side_effect = RuntimeError("private")
@@ -148,10 +149,9 @@ class TranslateTest(unittest.IsolatedAsyncioTestCase):
                 {"text": "Close", "box": [0, 0.5, 0.2, 0.04]},
             ],
             [0, 0, 1, 1],
-            lambda: b"",
             snapshot=True,
         )
-        await scene.blocks.wait_for_labels()
+        await settled(scene.blocks)
         send.assert_awaited_once()
         self.assertIn("Google Translate", scene.blocks.problem)
 
@@ -166,7 +166,6 @@ class TranslateTest(unittest.IsolatedAsyncioTestCase):
             {"translation": {**GOOGLE, "model": "other"}},
             {"analysis": GOOGLE},
             {"analysis": {"provider": "joint", "model": ""}},
-            {"deep": True, "imageConsent": True, "layout": GOOGLE},
         ]
         for changed in invalid:
             with self.subTest(changed=changed), self.assertRaises(ValueError):

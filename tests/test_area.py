@@ -10,9 +10,6 @@ class AreaTest(unittest.TestCase):
         self.assertEqual(full.size, (1280, 800))
         crop = Capture("custom", area=[0.25, 0.1, 0.5, 0.4])
         self.assertEqual(crop.size, (640, 320))
-        png = region.picture(bytes(640 * 320 * 3), *crop.size)
-        self.assertEqual(int.from_bytes(png[16:20]), 640)
-        self.assertEqual(int.from_bytes(png[20:24]), 320)
         for area in ([0, 0, 0, 1], [0.5, 0, 0.6, 1], [-0.1, 0, 0.5, 0.1]):
             with self.assertRaises(ValueError):
                 Capture("custom", area=area)

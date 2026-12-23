@@ -166,6 +166,8 @@ def _continues(
     is_long = len(words) >= SENTENCE_WORDS
     if _starts_lower(following):
         return is_long or not _starts_lower(text)  # Some menus have no capital letters.
+    # Where the next line ends a sentence and begins another, this one can be their beginning.
+    is_prose = is_prose or (is_long and bool(INNER_END.search(following)))
     if is_long and SENTENCE_END.search(following):
         return True
     # Names have a capital letter even in the middle of a sentence.
@@ -185,6 +187,18 @@ def _is_open(above: str, below: str) -> bool:
         return False
     ending = above.split()[-1].casefold()
     return bool(OPEN_END.search(above)) or ending in OPEN_WORDS or _starts_lower(below)
+
+
+def _is_centered(group: list[Line], line: Line) -> bool:
+    """Tell whether line is under the middle of a paragraph whose lines have uneven edges."""
+    if len(group) < 2 or SENTENCE_END.search(group[-1]["text"]) or marker(line["text"]):
+        return False
+    rows = [*group, line]
+    boxes = [row["box"] for row in rows]
+    character = max(box[2] / len(row["text"]) for box, row in zip(boxes, rows, strict=True))
+    middles = [box[0] + box[2] / 2 for box in boxes]
+    lefts = [box[0] for box in boxes[-2:]]
+    return bool(max(middles) - min(middles) <= character and max(lefts) - min(lefts) > character)
 
 
 def _columns(lines: list[Line]) -> list[tuple[list[Line], float]]:
@@ -288,7 +302,11 @@ def paragraphs(lines: list[Line]) -> list[Line]:
             shared = edge if edge is not None and edges.get(id(last)) == edge else None
             # Only an open sentence leaves its column. A title next to it is another text.
             crossing = edges.get(id(last)) != edge
-            if crossing and not _is_open(last["text"], line["text"]):
+            if (
+                crossing
+                and not _is_open(last["text"], line["text"])
+                and not _is_centered(group, line)
+            ):
                 continue
             if size <= MAX_BLOCK and joins(group, line, prose=shared is not None, edge=shared):
                 group.append(line)

@@ -82,7 +82,7 @@ export function useProfile(controller: Controller, id: number | null, enabled: b
 export function useConnections(controller: Controller, profile?: Profile) {
   const [, redraw] = useState(0);
   const saved = profile?.settings.options;
-  const role = (key: "translation" | "analysis" | "layout", fallback: string) => {
+  const role = (key: "translation" | "analysis", fallback: string) => {
     const v = saved?.[key];
     return v ? { ...choice(v.provider, v.model), effort: v.effort } : choice(fallback);
   };
@@ -92,13 +92,12 @@ export function useConnections(controller: Controller, profile?: Profile) {
       : {
           translation: role("translation", "local"),
           analysis: role("analysis", "off"),
-          layout: role("layout", "off"),
         };
-  function update(key: "translation" | "analysis" | "layout", value: Choice) {
+  function update(key: "translation" | "analysis", value: Choice) {
     if (!profile) return;
     controller.connections = { ...roles, [key]: value };
     controller.gameKey = profile.id;
     redraw((n) => n + 1);
   }
-  return { ...roles, layout: roles.layout ?? choice("off"), update };
+  return { ...roles, update };
 }

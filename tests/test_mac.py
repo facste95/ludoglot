@@ -320,51 +320,19 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual((reply, process.returncode), (b"", 0))
 
-    async def test_a_learned_page_and_a_repeated_command(self) -> None:
+    async def test_a_repeated_command_recognizes_the_same_page(self) -> None:
         line = {"text": KEYS, "box": [0.7, 0.4, 0.2, 0.02]}
         page = {"blocks": [line], "area": [0, 0, 1, 1], "snapshot": True}
-        answer = '{"zones":[{"role":"dialogue","unit":"line","align":"left","groups":[[0]]}]}'
-        images: list[bytes] = []
-
-        async def generate(model: str, prompt: str, image: bytes | None = None) -> str:
-            if image:
-                images.append(image)
-                return answer
-            return await self.provider.generate(model, prompt)
-
-        config = {**ai(), "display": "replace", "deep": True, "imageConsent": True}
-        config["layout"] = config["translation"]
-        with mock.patch("translate_game.providers.Remote.generate", side_effect=generate):
-            await self.ok(
-                "start", offline=True, profile=GAME, target="it", model="hy-mt3", ai=config
-            )
-            reply = await self.ok("feed", **page)
-            self.assertIs(reply["picture"], True)
-            await self.ok("picture", image="aW1hZ2U=")
-            while (reply := await self.ok("status"))["layout"]["state"] != "ready":
-                await asyncio.sleep(0)
-            self.assertEqual(images, [b"image"])
-            self.assertIs(reply["picture"], False)
-            again = await self.ok("feed", **page, again=True)
-            self.assertIs(again["unchanged"], True)
-            await self.ok("learn")
-            self.assertIs((await self.ok("feed", **page, again=True))["picture"], True)
-            await self.ok("stop")
-        saved = await self.ok("profile", profile=GAME, target="it")
-        self.assertEqual((saved["layouts"], saved["options"]["deep"]), (1, True))
-        # With the screens off, the saved one is neither used nor lost, and no picture is asked for.
-        await self.ok(
-            "start",
-            offline=True,
-            profile=GAME,
-            target="it",
-            model="hy-mt3",
-            ai={**config, "screens": False},
-        )
-        reply = await self.ok("feed", **page)
-        self.assertNotIn("layout", reply)
-        self.assertIsNot(reply.get("picture"), True)
+        # Settings and files of the versions that learned the screens are ignored and kept.
+        old = {**ai(), "display": "replace", "deep": True, "layout": {"provider": "off"}}
+        await self.ok("start", offline=True, profile=GAME, target="it", model="hy-mt3", ai=old)
+        self.assertNotIn("unchanged", await self.ok("feed", **page))
+        self.assertIs((await self.ok("feed", **page, again=True))["unchanged"], True)
+        self.assertIs((await self.ok("hide"))["hidden"], True)
+        self.assertIs((await self.ok("feed", **page))["hidden"], True)
+        self.assertNotIn("hidden", await self.ok("show"))
+        self.assertIn("blocks", await self.ok("feed", **page))
         await self.ok("stop")
         saved = await self.ok("profile", profile=GAME, target="it")
-        self.assertEqual((saved["layouts"], saved["options"]["screens"]), (1, False))
+        self.assertFalse({"deep", "layout"} & saved["options"].keys())
         self.assertNotIn(TOKEN, str(saved))

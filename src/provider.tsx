@@ -12,7 +12,6 @@ import { rpc } from "./rpc";
 
 type Props = {
   analysis?: boolean;
-  layout?: boolean;
   allowJoint?: boolean;
   value: Choice;
   change: (value: Choice) => void;
@@ -20,16 +19,16 @@ type Props = {
   local: string;
 };
 
-export function Provider({ analysis, layout, allowJoint, value, change, catalog, local }: Props) {
+export function Provider({ analysis, allowJoint, value, change, catalog, local }: Props) {
   const options = Object.entries(providers).filter(
     ([id]) =>
-      (id !== "google" || (!analysis && !layout)) &&
-      (id !== "off" || analysis || layout) &&
+      (id !== "google" || !analysis) &&
+      (id !== "off" || analysis) &&
       (id !== "joint" || (analysis && allowJoint)),
   );
   const select = (provider: string) => {
     if (provider === "google") return change(choice(provider, "nmt"));
-    const model = layout ? "gemma4-e2b" : analysis && local === "hy-mt3" ? "qwen3" : local;
+    const model = analysis && local === "hy-mt3" ? "qwen3" : local;
     change(
       choice(
         provider,
@@ -45,7 +44,7 @@ export function Provider({ analysis, layout, allowJoint, value, change, catalog,
   };
   const localOptions = Object.keys(catalog.models).filter((id) => !analysis || id !== "hy-mt3");
   return (
-    <PanelSection title={layout ? "Layout model" : analysis ? "Context analysis" : "Translation"}>
+    <PanelSection title={analysis ? "Context analysis" : "Translation"}>
       <Row>
         <DropdownItem
           label="Provider"
@@ -57,9 +56,9 @@ export function Provider({ analysis, layout, allowJoint, value, change, catalog,
       {value.provider === "local" && (
         <Row>
           <DropdownItem
-            label={layout ? "Vision model" : analysis ? "Context model" : "Local model"}
+            label={analysis ? "Context model" : "Local model"}
             selectedOption={value.model}
-            rgOptions={(layout ? ["gemma4-e2b"] : localOptions).map((data) => ({
+            rgOptions={localOptions.map((data) => ({
               data,
               label: names[data],
             }))}
@@ -74,7 +73,7 @@ export function Provider({ analysis, layout, allowJoint, value, change, catalog,
             bIsPassword
             bShowCopyAction={false}
             bShowClearAction
-            description="Key held in memory only. Google charges by character. Text only. Deep analysis needs a separate model."
+            description="Key held in memory only. Google charges by character. Text only."
             value={value.token}
             onChange={(e) => change({ ...value, token: e.target.value.trim() })}
           />

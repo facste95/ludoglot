@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from support import settled
 from translate_game.live import MAX_BLOCKS, Blocks
 from translate_game.runtime import LocalRuntime
 from translate_game.translation_cache import TranslationCache, configure
@@ -69,7 +70,7 @@ class CacheTest(unittest.IsolatedAsyncioTestCase):
             )
             assert bridge.scene is not None
             if not reply["blocks"]:
-                await bridge.scene.blocks.wait_for_labels()
+                await settled(bridge.scene.blocks)
                 reply = await bridge.handle({"cmd": "status"})
             self.assertEqual(reply["blocks"][0]["box"][1], y)
             await bridge.handle({"cmd": "pause"})

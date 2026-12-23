@@ -29,7 +29,7 @@ struct BaseStyle: Equatable {
 
 struct Extras {
   var baseStyle = BaseStyle()
-  var story = ["characters", "setting", "context"]
+  var story = ["context"]
   static func pace(_ name: String, remote: Bool) -> [String: [Int]] {
     let fast = name == "fast"
     let eco = name == "eco"
@@ -93,52 +93,52 @@ extension MacState {
   }
 }
 
-/// What the context model keeps track of.
+/// What the context model does beside translating.
 @MainActor struct ContextOptions: View {
   @ObservedObject var state: MacState
-  private let narrative = [
-    ("characters", "Character names and aliases"), ("setting", "Places and setting"),
-    ("context", "Current scene"),
-  ]
-  private let terminology = [
-    ("glossary", "Analyze glossary usage"), ("suggest", "Suggest new terms"),
-    ("autoAdd", "Add suggestions automatically"), ("consistency", "Consistent terminology"),
-    ("tone", "Tone and register"), ("review", "Check numbers and negations"),
+  private let choices = [
+    (
+      "context", "Follow the story",
+      "Short notes on the scene and on who is speaking, for this session only."
+    ),
+    (
+      "suggest", "Suggest names and terms",
+      "Lists the names of the game in Glossary, for you to choose."
+    ),
+    (
+      "autoAdd", "Add them automatically",
+      "Added terms only advise the model. Your own rules are always followed."
+    ),
   ]
 
   var body: some View {
-    DisclosureGroup("What to keep track of") {
-      switches(narrative, $state.extras.story)
-      Text("Scene notes last only for this session.")
+    ForEach(choices, id: \.0) { key, title, detail in
+      Toggle(isOn: flag(key)) {
+        Text(title)
+        Text(detail)
+      }.disabled(key == "autoAdd" && !state.extras.story.contains("suggest"))
+    }
+    if state.translation.provider == "local" && state.translation.model == "hy-mt3" {
+      Text("Hy-MT3 translates each text on its own and does not use the notes on the story.")
         .font(.callout).foregroundStyle(.secondary)
-      DisclosureGroup("Glossary and translation checks") {
-        switches(terminology, $state.extras.story)
-        Text("Your glossary rules always take priority.")
-          .font(.callout).foregroundStyle(.secondary)
-      }
     }
     if state.effectiveAnalysis.provider == "joint" && !state.linked {
       Text("Uses the translation model and its timing.").foregroundStyle(.secondary)
     }
   }
 
-  private func switches(_ labels: [(String, String)], _ flags: Binding<[String]>) -> some View {
-    ForEach(labels, id: \.0) { key, label in
-      Toggle(
-        label,
-        isOn: Binding(
-          get: { flags.wrappedValue.contains(key) },
-          set: { on in
-            var next = flags.wrappedValue.filter { $0 != key }
-            if on {
-              next.append(key)
-            } else if key == "suggest" {
-              next.removeAll { $0 == "autoAdd" }
-            }
-            flags.wrappedValue = next
-          })
-      ).disabled(key == "autoAdd" && !state.extras.story.contains("suggest"))
-    }
+  private func flag(_ key: String) -> Binding<Bool> {
+    Binding(
+      get: { state.extras.story.contains(key) },
+      set: { on in
+        var next = state.extras.story.filter { $0 != key }
+        if on {
+          next.append(key)
+        } else if key == "suggest" {
+          next.removeAll { $0 == "autoAdd" }
+        }
+        state.extras.story = next
+      })
   }
 }
 
@@ -146,7 +146,6 @@ extension MacState {
   @ObservedObject var state: MacState
 
   var body: some View {
-    DeepAnalysisModel(state: state)
     Section {
       DisclosureGroup("Base style") {
         BaseStyleFields(style: $state.extras.baseStyle, temporary: state.profile.isEmpty)
@@ -200,54 +199,6 @@ extension MacState {
       value: value, format: .number.grouping(.never)
     )
     .labelsHidden().frame(width: 92).textFieldStyle(.roundedBorder)
-  }
-}
-
-/// Both switches of the learned screens, in Modes and in Screens.
-@MainActor struct ScreenSwitches: View {
-  @ObservedObject var state: MacState
-
-  var body: some View {
-    Toggle(isOn: $state.useScreens) {
-      Text("Use learned screens")
-      Text(
-        "Recognizes the pages saved for this game and keeps dialogue, choices and menus apart. Turn it off if texts end up joined or in the wrong place: each page is then read on its own.")
-    }
-    Toggle(isOn: $state.deep) {
-      Text("Deep analysis · Learn new screens")
-      Text(
-        "A model looks at a picture of each new page, once, and saves where its parts are."
-          + (state.manual || state.onInput
-            ? "" : " In automatic modes, press Learn this screen in the bar below."))
-    }
-    .disabled(!state.useScreens)
-  }
-}
-
-/// The model that learns how each screen is organized.
-@MainActor private struct DeepAnalysisModel: View {
-  @ObservedObject var state: MacState
-
-  var body: some View {
-    Section {
-      ScreenSwitches(state: state)
-      if state.deepActive && state.linked {
-        Text("Uses the translation model.").foregroundStyle(.secondary)
-      } else if state.deepActive {
-        RoleFields(
-          choice: $state.reader,
-          providers: [
-            "off", "local", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
-          ], local: state.models.filter { $0.id == "gemma4-e2b" }, busy: state.busy
-        ) { state.loadModels(.layout) }
-      }
-    } header: {
-      purpose(
-        "Screens and Deep analysis",
-        "Optional. Changes how text is grouped, where it goes and its colors, never the words. "
-          + (state.layoutCount == 1
-            ? "1 screen learned." : "\(state.layoutCount) screens learned."))
-    }.disabled(state.active)
   }
 }
 
@@ -316,5 +267,21 @@ private struct StyleSample: NSViewRepresentable {
     // Sizes refer to a surface 800 points high.
     sample["size"] = Double(style["size"] as? Int ?? 24) * 800 / sampleHeight
     view.blocks = [["text": "Sample text", "box": [0.0, 0.0, 1.0, 1.0], "style": sample]]
+  }
+}
+
+private extension Color {
+  init(hex: String) {
+    let n = UInt32(hex.dropFirst(), radix: 16) ?? 0
+    self.init(
+      .sRGB, red: Double(n >> 16) / 255, green: Double((n >> 8) & 255) / 255,
+      blue: Double(n & 255) / 255)
+  }
+  var hex: String? {
+    guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return nil }
+    let bytes = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
+      Int((max(0, min(1, $0)) * 255).rounded())
+    }
+    return String(format: "#%02x%02x%02x", bytes[0], bytes[1], bytes[2])
   }
 }

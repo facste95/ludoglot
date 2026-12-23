@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from translate_game.glossary import Glossary, render
+from translate_game.glossary import Glossary, fixed, honored, match_case, render, used
 
 RULES = {"Guild": "Guild", "Guild Master": "Capogilda"}
 
@@ -66,3 +66,39 @@ class RenderTest(unittest.IsolatedAsyncioTestCase):
 
         result = await render("Tell Guild Master about Guild.", RULES, translate)
         self.assertEqual(result, "Di' al Capogilda della Guild.")
+
+    async def test_a_single_request_never_shows_a_list_of_terms(self) -> None:
+        async def translate(text: str, hints: dict[str, str]) -> str:
+            return "Gli attrezzi dipendono dal contesto: equipaggiali."
+
+        rules = {"tools": "attrezzo", "equip": "equipaggiare"}
+        result = await render("Your tools need context. Equip them.", rules, translate, single=True)
+        self.assertEqual(result, "Gli attrezzi dipendono dal contesto: equipaggiali.")
+
+
+class CapitalsTest(unittest.TestCase):
+    def test_a_text_in_capitals_keeps_them_apart_from_buttons(self) -> None:
+        for text, result, expected in (
+            ("TOOLS", "strumenti", "STRUMENTI"),
+            ("Tools", "strumenti", "strumenti"),
+            ("HOLD [Esc] TO SKIP {name}", "Tieni [Esc] per saltare {name}", None),
+            ("X", "x", "x"),
+        ):
+            with self.subTest(text):
+                expected = expected or "TIENI [Esc] PER SALTARE {name}"
+                self.assertEqual(match_case(text, result, {}), expected)
+        self.assertEqual(match_case("ACTIVITY", "etkinlik", {}, "Turkish"), "ETKİNLİK")
+        # A rule for a term in capitals says exactly how to write it.
+        self.assertEqual(match_case("MAX HP", "Max Pv", {"HP": "Pv"}), "MAX Pv")
+
+    def test_a_term_is_accepted_and_written_in_capitals(self) -> None:
+        rules = {"Tools": "Attrezzi"}
+        self.assertTrue(honored("EQUIP TOOLS", "EQUIPAGGIA ATTREZZI", rules))
+        self.assertFalse(honored("Equip Tools", "Equipaggia attrezzi", rules))
+        self.assertEqual(fixed("TOOLS", rules), "ATTREZZI")
+
+    def test_a_name_is_not_the_same_word_without_a_capital(self) -> None:
+        terms = {"Reality": "Realtà"}
+        self.assertEqual(used("Load Reality now", terms), terms)
+        self.assertEqual(used("LOAD REALITY", terms), terms)
+        self.assertEqual(used("In reality it is late", terms), {})

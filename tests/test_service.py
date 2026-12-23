@@ -300,7 +300,6 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                 "ocr": [60000, 4],
                 "translation": [0, 60],
                 "analysis": [3000, 60],
-                "layout": [0, 90],
             },
         }
         await plugin.start(GAME, True, {**PAGE, "manual": True, "ai": ai})
@@ -618,9 +617,9 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         await plugin.start(GAME, True, choices)
         await plugin._unload()
         plugin = await self.plugin()
-        remembered = {"settings": {**choices, "band": "whole"}, "rules": rules, "layouts": 0}
+        remembered = {"settings": {**choices, "band": "whole"}, "rules": rules}
         self.assertEqual(await plugin.profile(GAME, ""), remembered)
-        unknown = {"settings": DEFAULTS, "rules": {}, "layouts": 0}
+        unknown = {"settings": DEFAULTS, "rules": {}}
         self.assertEqual(await plugin.profile(OTHER_GAME, ""), unknown)
 
     async def test_rules_are_kept_only_for_their_game_and_language(self) -> None:
@@ -724,7 +723,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         (self.settings / f"{GAME}.json").write_text("")
         self.assertEqual(
             await plugin.profile(GAME, ""),
-            {"settings": DEFAULTS, "rules": {"Sword": "Spada"}, "layouts": 0},
+            {"settings": DEFAULTS, "rules": {"Sword": "Spada"}},
         )
 
     async def test_unavailable_service_can_be_unloaded(self) -> None:
@@ -909,25 +908,6 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
             self.assertEqual(len(self.deck.runtimes), 1)
             await plugin.stop()
-
-    async def test_screens_are_validated_and_locked_during_play(self) -> None:
-        plugin = await self.plugin()
-        zone = {
-            "name": "Dialogue",
-            "box": [0, 0, 1, 1],
-            "unit": "paragraph",
-            "role": "other",
-            "align": "left",
-            "gap": 1,
-        }
-        screens = [{"name": "Story", "skip": True, "zones": [zone]}]
-        self.assertFalse(await plugin.save_screens(GAME, [{"zones": [{}]}]))
-        self.assertTrue(await plugin.save_screens(GAME, screens))
-        await plugin.start(GAME, True, PAGE)
-        self.assertFalse(await plugin.save_screens(GAME, []))
-        await plugin.stop()
-        self.assertTrue((await plugin.screens(GAME))[0]["skip"])
-        self.assertEqual(await plugin.screens(OTHER_GAME), [])
 
     async def test_suspending_cancels_ocr_and_ignores_its_late_result(self) -> None:
         plugin = await self.plugin()

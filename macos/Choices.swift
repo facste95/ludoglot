@@ -19,6 +19,12 @@ struct MacChoice {
   var base = ""
   var models: [String] = []
   var remote: Bool { !["off", "local", "joint"].contains(provider) }
+  /// What the service still needs from the Accounts tab.
+  var missing: String? {
+    guard Accounts.services.contains(provider) else { return nil }
+    if provider == "compatible" { return base.isEmpty ? "server address" : nil }
+    return token.isEmpty ? "\(providerNames[provider] ?? provider) key" : nil
+  }
   /// The service and the model, as in the activity.
   var label: String {
     (providerNames[provider] ?? provider) + (model.isEmpty ? "" : " · " + model)
@@ -29,26 +35,23 @@ struct MacChoice {
   }
   var valid: Bool {
     if ["off", "joint"].contains(provider) { return true }
-    return !model.isEmpty
-      && (!remote || ["codex", "claude-code"].contains(provider)
-        || (provider == "compatible" ? !base.isEmpty : !token.isEmpty))
+    return !model.isEmpty && missing == nil
   }
   var json: [String: String] {
     ["provider": provider, "model": model, "token": token, "base": base, "effort": effort]
   }
-  mutating func changed(from old: Self, local: String) {
+  /// A service starts with the model it had the last time, if there was one.
+  mutating func changed(from old: Self, local: String, last: Self? = nil) {
     if provider != old.provider {
+      if let last {
+        self = last
+        return
+      }
       self = MacChoice(provider: provider, model: provider == "local" ? local : "")
       if provider == "google" { model = "nmt" }
       if provider == "codex" { models = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] }
       if provider == "claude-code" { models = ["sonnet", "opus", "haiku", "claude-fable-5-2"] }
       if !models.isEmpty { model = models[0] }
-    } else if base != old.base {
-      token = ""
-      model = ""
-      models = []
-    } else if token != old.token {
-      models = []
     }
     if !extraEfforts && ["none", "max"].contains(effort) { effort = "" }
   }

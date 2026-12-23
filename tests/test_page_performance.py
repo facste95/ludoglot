@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from support import settled
 from translate_game.assets import Paths
 from translate_game.preferences import recall, remember
 from translate_game.providers import Remote
@@ -28,7 +29,7 @@ class PagePerformanceTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(roles.close)
         with patch.object(LocalRuntime, "start"):
             await roles.start(Paths(Path("unused"), Path("unused"), Path(), Path()))
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         calls = []
         all_started = asyncio.Event()
@@ -47,18 +48,18 @@ class PagePerformanceTest(unittest.IsolatedAsyncioTestCase):
             patch("translate_game.runtime.HY_SLOTS", 4),
             patch.object(roles.runtimes["hy-mt3"], "generate", side_effect=generate),
         ):
-            scene.page(inputs, [0, 0, 1, 1], lambda: b"", snapshot=True)
+            scene.page(inputs, [0, 0, 1, 1], snapshot=True)
             await asyncio.wait_for(all_started.wait(), 2)
-            scene.page(inputs, [0, 0, 1, 1], lambda: b"", snapshot=True)
+            scene.page(inputs, [0, 0, 1, 1], snapshot=True)
             self.assertEqual(scene.info()["blocks"], [])
             resume.set()
-            await scene.blocks.wait_for_labels()
+            await settled(scene.blocks)
             self.assertEqual(len(calls), 4)
             self.assertEqual(
                 [x["text"] for x in scene.info()["blocks"]], [f"Porta {i}" for i in range(49)]
             )
             scene.pause()
-            scene.page(inputs, [0, 0, 1, 1], lambda: b"", snapshot=True)
+            scene.page(inputs, [0, 0, 1, 1], snapshot=True)
             self.assertEqual(len(scene.info()["blocks"]), 49)
             self.assertEqual(len(calls), 4)
 
@@ -129,13 +130,12 @@ class PagePerformanceTest(unittest.IsolatedAsyncioTestCase):
             roles = Roles(ai, "", "Italian", {})
             await roles.start(Paths(None, None, Path(), Path()))
             self.addAsyncCleanup(roles.close)
-            scene = Scene(roles, None, None)
+            scene = Scene(roles, None)
             self.addAsyncCleanup(scene.close)
             scene.blocks.memory = TranslationCache(path, "it", ai, {})
             scene.page(
                 [{"text": "Save", "box": [0, 0, 1, 1], "background": "#333333"}],
                 [0, 0, 1, 1],
-                lambda: self.fail(),
                 snapshot=True,
             )
             self.assertEqual(
@@ -164,7 +164,7 @@ class PagePerformanceTest(unittest.IsolatedAsyncioTestCase):
         for provider, model in [("openai", "gpt-6-luna"), ("claude", "claude-haiku-5-5")]:
             for effort in ["", "none", "low", "medium", "high", "xhigh", "max"]:
                 client = Remote(provider, "fake", effort=effort)
-                _, body = client._generation(model, "test", None)
+                _, body = client._generation(model, "test")
                 self.assertNotIn("fake", json.dumps(body))
                 if provider == "openai":
                     self.assertEqual(body.get("reasoning_effort"), effort or None)
@@ -178,4 +178,4 @@ class PagePerformanceTest(unittest.IsolatedAsyncioTestCase):
                         body.get("thinking"), {"type": "disabled"} if effort == "none" else None
                     )
         with self.assertRaises(ValueError):
-            Remote("claude", "fake", effort="none")._generation("unverified", "test", None)
+            Remote("claude", "fake", effort="none")._generation("unverified", "test")

@@ -87,8 +87,6 @@ enum WindowOCR {
     var text = ""
     var box: [Double] = []
     var lines: [Message] = []
-    /// A small copy of the area that was read. It is encoded only if the engine asks for it.
-    var picture: CGImage?
     var timedOut = false
   }
   typealias Candidate = (text: String, confidence: Float, box: CGRect)
@@ -115,11 +113,6 @@ enum WindowOCR {
     } catch {
       return ProcessInfo.processInfo.systemUptime >= end - 0.02 ? Result(timedOut: true) : nil
     }
-  }
-
-  static func png(_ image: CGImage) -> String? {
-    NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
-      .base64EncodedString()
   }
 
   /// Loads the accurate recognizer, which can take many seconds the first time on a Mac.
@@ -308,7 +301,7 @@ enum WindowOCR {
   }
 
   static func scan(
-    _ window: GameWindow, band: String, picture: Bool, timeout: Int, area: CGRect = Selection.unit,
+    _ window: GameWindow, band: String, timeout: Int, area: CGRect = Selection.unit,
     accurate: Bool = false, vocabulary: [String] = []
   ) -> Result? {
     autoreleasepool {
@@ -329,17 +322,14 @@ enum WindowOCR {
       }
       guard let area = image.cropping(to: bounds) else { return nil }
       // A menu or a still dialogue gives the same pixels again. Vision would only repeat itself.
-      let seen = picture
-        ? nil
-        : fingerprint(image, bounds).map {
-          Seen(
-            window: window.id, bounds: bounds, accurate: accurate, vocabulary: vocabulary, pixels: $0)
-        }
+      let seen = fingerprint(image, bounds).map {
+        Seen(
+          window: window.id, bounds: bounds, accurate: accurate, vocabulary: vocabulary, pixels: $0)
+      }
       if let seen, let known = lock.withLock({ last?.seen == seen ? last?.result : nil }) {
         return known
       }
-      let result = read(
-        area, picture: picture, timeout: timeout, accurate: accurate, vocabulary: vocabulary)
+      let result = read(area, timeout: timeout, accurate: accurate, vocabulary: vocabulary)
       if let seen, let result, !result.timedOut { lock.withLock { last = (seen, result) } }
       return result
     }
@@ -359,9 +349,9 @@ enum WindowOCR {
     return ctx.makeImage() ?? image
   }
 
-  /// Reads the text of an image, with its colours and an optional small copy of it.
+  /// Reads the text of an image, with its colours.
   static func read(
-    _ area: CGImage, picture: Bool, timeout: Int, accurate: Bool, vocabulary: [String] = []
+    _ area: CGImage, timeout: Int, accurate: Bool, vocabulary: [String] = []
   ) -> Result? {
       guard
         var result = recognize(
@@ -381,18 +371,6 @@ enum WindowOCR {
         return text.count > 2 && box[3] * Double(area.height) > 1.5 * box[2] * Double(area.width)
       }
       colors(area, lines: &result.lines)
-      if picture {
-        let scale = min(1, 900.0 / Double(max(area.width, area.height)))
-        let w = max(1, Int(Double(area.width) * scale))
-        let h = max(1, Int(Double(area.height) * scale))
-        if let ctx = CGContext(
-          data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        {
-          ctx.draw(area, in: CGRect(x: 0, y: 0, width: w, height: h))
-          result.picture = ctx.makeImage()
-        }
-      }
       return result
   }
 }

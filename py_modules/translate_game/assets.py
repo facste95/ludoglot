@@ -22,27 +22,23 @@ class Paths(NamedTuple):
     ocr: Path
     data: Path
     extra: dict[str, Path] | None = None
-    projector: Path | None = None
 
 
 def _info(item: Artifact) -> dict[str, str | int]:
     return {"name": item.name, "url": item.url, "size": item.size}
 
 
-def _weights(model: str) -> tuple[Artifact, ...]:
-    """The text model always comes first."""
-    if model == catalog.VISION_MODEL:
-        return catalog.VISION
+def _weights(model: str) -> Artifact:
     if not isinstance(model, str) or model not in catalog.MODELS:
         raise ValueError("Unknown model")
-    return (catalog.MODELS[model],)
+    return catalog.MODELS[model]
 
 
 def _items(model: str, extra: tuple[str, ...] = ()) -> tuple[Artifact, ...]:
     models = extra if model == catalog.OCR_ONLY else (model, *extra)
-    weights = [item for name in models for item in _weights(name)]
+    weights = [_weights(name) for name in models]
     common = catalog.COMMON if weights else (catalog.OCR, catalog.ENGLISH)
-    return tuple(dict.fromkeys((*common, *weights)))  # Models can share a file.
+    return tuple(dict.fromkeys((*common, *weights)))
 
 
 class Assets:
@@ -103,12 +99,6 @@ class Assets:
                 key: {**_info(item), "present": self._removable(item), **self._status(key)}
                 for key, item in catalog.MODELS.items()
             },
-            "vision": {
-                **_info(catalog.PROJECTOR),
-                "present": self._removable(catalog.PROJECTOR),
-                "size": sum(i.size for i in catalog.VISION),
-                **self._status(catalog.VISION_MODEL),
-            },
             "free": shutil.disk_usage(self.root).free,
             "busy": self._busy,
             "message": self._message,
@@ -119,8 +109,7 @@ class Assets:
     def uninstall(self, model: str) -> None:
         if self._busy or self._preparing:
             raise RuntimeError("An operation is already in progress")
-        # Removing vision frees just the projector. The text weights have their own entry.
-        item = _weights(model)[-1]
+        item = _weights(model)
         path = self.root / item.name
         if path.is_symlink() or not path.is_file():
             raise ValueError("File unavailable")
@@ -145,8 +134,13 @@ class Assets:
                 shutil.rmtree(folder)
 
     def _clean_partial(self) -> None:
-        for item in (*catalog.COMMON, *catalog.MODELS.values(), catalog.PROJECTOR):
+        for item in (*catalog.COMMON, *catalog.MODELS.values()):
             (self.root / f".{item.name}.part").unlink(missing_ok=True)
+        for name in catalog.OBSOLETE:
+            # Nothing uses these downloads any more, and no screen lists them.
+            for path in (self.root / name, self.root / f".{name}.part"):
+                if path.is_file() and not path.is_symlink():
+                    path.unlink()
 
     def _install(self, items: tuple[Artifact, ...]) -> None:
         self._clear_runtime()
@@ -213,7 +207,7 @@ class Assets:
             self._preparing = False
 
     def _text_model(self, model: str) -> Path:
-        return self.root / _weights(model)[0].name
+        return self.root / _weights(model).name
 
     def _prepare(
         self, model: str, extra: tuple[str, ...], items: tuple[Artifact, ...], cancel: Event
@@ -226,9 +220,8 @@ class Assets:
         self._clear_runtime()
         first = None if model == catalog.OCR_ONLY else self._text_model(model)
         others = {name: self._text_model(name) for name in extra} or None
-        projector = self.root / catalog.PROJECTOR.name if catalog.PROJECTOR in items else None
         if self._bundled_server:
-            return Paths(self._bundled_server, first, Path(), Path(), others, projector)
+            return Paths(self._bundled_server, first, Path(), Path(), others)
         ocr = self.root / catalog.OCR.name
         ocr.chmod(0o700)
         data = self.root / catalog.ENGLISH.name
@@ -238,4 +231,4 @@ class Assets:
         unpack_runtime(self.root / catalog.ENGINE.name, folder)
         if cancel.is_set():
             raise InterruptedError
-        return Paths(folder / SERVER, first, ocr, data, others, projector)
+        return Paths(folder / SERVER, first, ocr, data, others)

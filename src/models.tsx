@@ -6,7 +6,6 @@ import { rpc } from "./rpc";
 type Artifact = { present?: boolean; name: string; url: string; size: number };
 export type Catalog = {
   profiles?: number[];
-  vision?: Artifact & { installed: boolean; needed: number };
   sources: Record<string, string>;
   targets: Record<string, string>;
   models: Record<string, Artifact & { installed: boolean; needed: number }>;
@@ -20,7 +19,6 @@ export type Catalog = {
 
 export const names: Record<string, string> = {
   "ocr-only": "English OCR",
-  "gemma-vision": "Gemma 4 E2B + vision",
   ...localNames,
 };
 const size = (n: number) => `${Math.ceil(n / 1e6)} MB`;
@@ -67,7 +65,7 @@ export function Models({ catalog, model, refresh }: Props) {
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState("");
   const ocrOnly = model === "ocr-only";
-  const artifact = model === "gemma-vision" ? catalog.vision : catalog.models[model];
+  const artifact = catalog.models[model];
   const item = ocrOnly ? catalog.ocr : artifact;
   const busy = catalog.busy;
   useEffect(() => {
@@ -131,11 +129,7 @@ export function Models({ catalog, model, refresh }: Props) {
             disabled={!!pending}
             onClick={() => (confirm === model ? void action(true) : setConfirm(model))}
           >
-            {confirm === model
-              ? `Confirm removal · ${names[model]}`
-              : model === "gemma-vision"
-                ? "Remove vision component only"
-                : "Remove model"}
+            {confirm === model ? `Confirm removal · ${names[model]}` : "Remove model"}
           </ButtonItem>
         </Row>
       )}

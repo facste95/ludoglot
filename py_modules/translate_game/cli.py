@@ -11,13 +11,12 @@ import re
 import signal
 import sys
 from asyncio.subprocess import PIPE, Process
-from base64 import b64encode
 from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .capture import finish_cleanup
-from .providers import MAX_IMAGE, MAX_REPLY, MODEL_NAME, PNG_SIGNATURE
+from .providers import MAX_REPLY, MODEL_NAME
 from .runtime import DIE_WITH_PARENT
 
 PROGRAMS = {"codex": "codex", "claude-code": "claude"}
@@ -131,13 +130,10 @@ def _env(folder: Path) -> dict[str, str]:
     }
 
 
-def _codex_command(model: str, effort: str, picture: Path | None) -> list[str]:
+def _codex_command(model: str, effort: str) -> list[str]:
     command = ["exec", *CODEX_FLAGS]
     if effort:
         command += ["-c", f'model_reasoning_effort="{effort}"']
-    if picture:
-        # It accepts several files, so another option must follow it.
-        command += ["-i", str(picture)]
     return [*command, "-m", model, "-"]
 
 
@@ -146,12 +142,8 @@ def _claude_command(model: str, effort: str) -> list[str]:
     return [*command, "--effort", effort] if effort else command
 
 
-def _claude_input(prompt: str, image: bytes | None) -> bytes:
-    content: list[dict[str, object]] = [{"type": "text", "text": prompt}]
-    if image is not None:
-        data = b64encode(image).decode()
-        source = {"type": "base64", "media_type": "image/png", "data": data}
-        content.insert(0, {"type": "image", "source": source})
+def _claude_input(prompt: str) -> bytes:
+    content = [{"type": "text", "text": prompt}]
     message = {"type": "user", "message": {"role": "user", "content": content}}
     return json.dumps(message).encode() + b"\n"
 
@@ -262,23 +254,17 @@ class Cli:
     def accepts(self, model: object) -> bool:
         return isinstance(model, str) and MODEL_NAME.fullmatch(model) is not None
 
-    async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
+    async def generate(self, model: str, prompt: str) -> str:
         if not self.accepts(model):
             raise ValueError("Invalid model")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Missing text")
         if len(prompt) > MAX_PROMPT:
             raise ValueError("The text is too long")
-        if image is not None and (
-            not isinstance(image, bytes)
-            or not image.startswith(PNG_SIGNATURE)
-            or len(image) > MAX_IMAGE
-        ):
-            raise ValueError("Invalid image")
         try:
             # Only this user can enter the folder. A leftover file must not hide the answer.
             with TemporaryDirectory(ignore_cleanup_errors=True) as name:
-                text = await self._ask(model, prompt, image, Path(name))
+                text = await self._ask(model, prompt, Path(name))
         except TimeoutError:
             raise CliError("Request timed out. Increase the timeout.") from None
         except OSError:
@@ -288,15 +274,11 @@ class Cli:
             raise CliError("Empty assistant response")
         return text.strip()
 
-    async def _ask(self, model: str, prompt: str, image: bytes | None, folder: Path) -> str:
+    async def _ask(self, model: str, prompt: str, folder: Path) -> str:
         program = str(_program(PROGRAMS[self._provider]))
         if self._provider == "claude-code":
             command = [program, *_claude_command(model, self._effort)]
-            return _claude_answer(await _run(command, _claude_input(prompt, image), folder))
-        picture = None
-        if image is not None:
-            picture = folder / "screen.png"
-            picture.write_bytes(image)
-        command = [program, *_codex_command(model, self._effort, picture)]
+            return _claude_answer(await _run(command, _claude_input(prompt), folder))
+        command = [program, *_codex_command(model, self._effort)]
         reply = await _run(command, prompt.encode(errors="replace"), folder)
         return reply.decode(errors="replace")

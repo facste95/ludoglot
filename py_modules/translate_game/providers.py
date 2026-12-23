@@ -5,7 +5,6 @@ import json
 import re
 import socket
 import ssl
-from base64 import b64encode
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from functools import partial
@@ -40,8 +39,6 @@ CONNECT_TIMEOUT = 10
 REPLY_TIMEOUT = 60  # A server on the local network may have to load the model first.
 MAX_TIMEOUT = 180
 MAX_REPLY = 4 * 1024 * 1024
-MAX_IMAGE = 4 * 1024 * 1024
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 VISIBLE_ASCII = re.compile(r"[!-~]+")
 # Every segment starts with a letter, a digit or @, which rules out dot segments.
@@ -202,14 +199,6 @@ def _headers(provider: str, token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def _encoded(image: bytes) -> str:
-    if not isinstance(image, bytes) or not image.startswith(PNG_SIGNATURE):
-        raise ValueError("Invalid image")
-    if len(image) > MAX_IMAGE:
-        raise ValueError("The image is too large")
-    return b64encode(image).decode()
-
-
 def _answer(provider: str, reply: dict[str, Any]) -> tuple[Any, Any]:
     """Return the visible text and the reason why the generation ended."""
     if provider == "gemini":
@@ -224,7 +213,7 @@ def _answer(provider: str, reply: dict[str, Any]) -> tuple[Any, Any]:
 
 
 class Remote:
-    """Errors never carry the key, the prompt, the image or the provider's own message."""
+    """Errors never carry the key, the prompt or the provider's own message."""
 
     def __init__(
         self,
@@ -270,15 +259,14 @@ class Remote:
             raise RuntimeError("Unreadable model list") from None
         return [name for name in names if self.accepts(name)]
 
-    async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
+    async def generate(self, model: str, prompt: str) -> str:
         if self._provider == "google":
             raise ValueError("Google Translate only accepts plain text")
         if not self.accepts(model):
             raise ValueError("Invalid model")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Missing text")
-        encoded = None if image is None else _encoded(image)
-        reply = await self._send(*self._generation(model, prompt, encoded))
+        reply = await self._send(*self._generation(model, prompt))
         try:
             text, reason = _answer(self._provider, reply)
         except (LookupError, TypeError, AttributeError):
@@ -326,15 +314,11 @@ class Remote:
                 ) from None
         return translated
 
-    def _generation(self, model: str, prompt: str, image: str | None) -> tuple[str, dict[str, Any]]:
+    def _generation(self, model: str, prompt: str) -> tuple[str, dict[str, Any]]:
         if self._provider == "gemini":
-            parts: list[dict[str, Any]] = [{"text": prompt}]
-            if image is not None:
-                parts.insert(0, {"inlineData": {"mimeType": "image/png", "data": image}})
-            contents = [{"role": "user", "parts": parts}]
+            contents = [{"role": "user", "parts": [{"text": prompt}]}]
             return f"/models/{quote(model, safe='')}:generateContent", {"contents": contents}
-        content = prompt if image is None else self._content(prompt, image)
-        body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": content}]}
+        body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": prompt}]}
         if self._effort:
             if self._effort in ("none", "max") and (self._provider, model) not in {
                 ("openai", "gpt-6-luna"),
@@ -352,15 +336,6 @@ class Remote:
         if self._provider == "claude":
             return "/messages", {**body, "max_tokens": CLAUDE_MAX_TOKENS}
         return "/chat/completions", body
-
-    def _content(self, prompt: str, image: str) -> list[dict[str, Any]]:
-        block: dict[str, Any]
-        if self._provider == "claude":
-            source = {"type": "base64", "media_type": "image/png", "data": image}
-            block = {"type": "image", "source": source}
-        else:
-            block = {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image}"}}
-        return [block, {"type": "text", "text": prompt}]
 
     async def _send(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:

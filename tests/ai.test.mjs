@@ -36,6 +36,7 @@ test("local roles need the one managed model they use", () => {
     [CLOUD[0], local("gemma4-e2b"), "gemma4-e2b"],
     [local("qwen3"), local("qwen3"), "qwen3"],
     [local("gemma4-e2b"), local("gemma4-e2b"), "gemma4-e2b"],
+    [local("hy-mt3"), local("qwen3"), "hy-mt3"],
   ];
   for (const [translation, analysis, expected] of cases) {
     const ai = session(translation, analysis, true);
@@ -50,10 +51,8 @@ test("only the OCR is installed when no role is local", () => {
   }
 });
 
-test("two local models or an analysis with Hy-MT3 are refused", () => {
+test("an analysis with Hy-MT3 is refused", () => {
   const conflicts = [
-    [local("qwen3"), local("gemma4-e2b")],
-    [local("hy-mt3"), local("qwen3")],
     [local("hy-mt3"), local("hy-mt3")],
     [CLOUD[0], local("hy-mt3")],
   ];
@@ -154,25 +153,6 @@ test("a compatible server needs a safe explicit address", () => {
     for (const ai of inEachRole({ ...COMPATIBLE, base, token }, true)) assertCanSend(ai, expected);
   }
 });
-test("deep analysis needs a model and its own permission for images", () => {
-  const ai = {
-    translation: LOCAL,
-    analysis: choice("joint"),
-    layout: choice("codex", "gpt-6.3-astra"),
-    deep: true,
-    consent: false,
-  };
-  assertCanSend(ai, false);
-  assertCanSend({ ...ai, consent: true }, false);
-  assertCanSend({ ...ai, imageConsent: true }, true);
-  assertCanSend({ ...ai, deep: false }, true);
-  for (const layout of [undefined, OFF, choice("codex"), local("qwen3")])
-    assertCanSend({ ...ai, layout, imageConsent: true }, false);
-  assertCanSend({ ...ai, layout: local("gemma4-e2b"), translation: LOCAL }, true);
-  const cloud = { ...ai, imageConsent: true, translation: choice("claude-code", "sonnet") };
-  assertCanSend(cloud, false);
-  assertCanSend({ ...cloud, consent: true }, true);
-});
 
 import { changeProvider, PRESETS, pace } from "../src/ai.ts";
 
@@ -196,6 +176,4 @@ test("Google Translate is text-only and requires a key and consent", () => {
   assertCanSend(session({ ...google, token: "" }, OFF, true), false);
   assertCanSend(session(google, choice("joint"), true), false);
   assertCanSend(session(LOCAL, google, true), false);
-  assertCanSend({ ...ai, deep: true, imageConsent: true, layout: google }, false);
-  assertCanSend({ ...ai, deep: true, imageConsent: true, layout: CLOUD[0] }, true);
 });

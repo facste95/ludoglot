@@ -4,7 +4,7 @@ import Carbon
 extension Check {
   /// Keys, combinations and buttons, without any device.
   @MainActor static func checkCombinations() {
-    for key in [HotKey.t, .h, HotKey(kVK_F13, 0), HotKey(kVK_Space, UInt32(cmdKey | shiftKey))] {
+    for key in [HotKey.t, .h, .x, HotKey(kVK_F13, 0), HotKey(kVK_Space, UInt32(cmdKey | shiftKey))] {
       precondition(HotKey(saved: key.saved) == key, key.saved)
     }
     precondition(HotKey(saved: "r") == nil && HotKey(saved: "1:999") == nil)
@@ -28,6 +28,11 @@ extension Check {
     precondition(state.setPad(["Right Shoulder"], for: .overlay) == nil)
     precondition(Shortcuts(saved: state.shortcuts.saved) == state.shortcuts, "saved")
     precondition(Shortcuts(saved: ["translate": ["key": "", "pad": [String]()]])[.translate].isEmpty)
+    // Choices saved before an action existed.
+    let earlier = Shortcuts(saved: ["translate": ["key": HotKey.r.saved, "pad": [String]()]])
+    precondition(earlier == .standard && earlier[.hide].key == .x)
+    let taken = Shortcuts(saved: ["overlay": ["key": HotKey.x.saved, "pad": [String]()]])
+    precondition(taken[.overlay].key == .x && taken[.hide].isEmpty, "the choice of the user stays")
 
     let pads = Controllers()
     var presses: [Set<String>] = []
@@ -47,7 +52,7 @@ extension Check {
     precondition(state.onInput && !state.manual && state.reading == "input" && !state.offline)
     state.offline = true
     engine.loading = false
-    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.start()
     try await expect("the first page needs no input", within: 3) { overlay() != nil }
     engine.reading = ["unchanged": true]
@@ -94,13 +99,13 @@ extension Check {
       state.offline = true
       state.inputs = { 0 }
       engine.loading = false
-      state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+      state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
       state.start()
       try await pause(0.3)
       if reading == "manual" { fire(.g) }
       try await expect("\(reading) translation", within: 3) { overlay() != nil }
       fire(.h)
-      precondition(state.suspended && overlay() == nil && engine.count("suspend") == 1, reading)
+      precondition(state.suspended && overlay() == nil && engine.count("pause") == 1, reading)
       let before = engine.feeds.count
       fire(.g)
       try await pause(1)
@@ -116,6 +121,49 @@ extension Check {
       try await expect("\(reading) resumed", within: 3) { overlay() != nil }
       state.stop()
       precondition(!state.suspended && engine.count("start") == 1)
+    }
+  }
+
+  /// Takes the translation away, with the session on.
+  @MainActor static func checkHiding(_ window: NSWindow) async throws {
+    for reading in ["manual", "input", "fast"] {
+      let (state, engine) = manualState(window) { true }
+      let page = engine.reading
+      state.reading = reading
+      state.offline = true
+      var inputs: UInt64 = 0
+      state.inputs = { inputs }
+      engine.loading = false
+      state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+      state.start()
+      try await pause(0.3)
+      if reading == "manual" { fire(.g) }
+      try await expect("\(reading) translation", within: 3) { overlay() != nil }
+      engine.reading = ["hidden": true]
+      fire(.x)
+      precondition(overlay() == nil && state.active && !state.suspended, reading)
+      precondition(engine.count(reading == "manual" ? "pause" : "hide") == 1, reading)
+      let before = engine.feeds.count
+      inputs += 1
+      try await pause(1)
+      precondition(overlay() == nil, "\(reading) stays hidden")
+      precondition((engine.feeds.count == before) == (reading == "manual"), "it goes on reading")
+      precondition(state.hidden == (reading != "manual") && !state.statusBadge.busy, reading)
+      engine.reading = page
+      if reading == "manual" { fire(.g) }
+      inputs += 1
+      try await expect("\(reading) new text", within: 3) { overlay() != nil && !state.hidden }
+
+      if reading != "manual" {
+        engine.reading = ["hidden": true]
+        fire(.x)
+        try await pause(0.3)
+        fire(.g)
+        precondition(engine.count("show") == 1 && !state.hidden, "shown at the request of the user")
+      }
+      state.stop()
+      state.hideTranslations()
+      precondition(engine.count("start") == 1 && !state.hidden, "nothing to hide after a stop")
     }
   }
 
@@ -183,33 +231,5 @@ extension Check {
     let dark = NSColor(srgbRed: 0.075, green: 0.07, blue: 0.067, alpha: 1)
     let red = NSColor(srgbRed: 0.79, green: 0.25, blue: 0.1, alpha: 1)
     precondition(TranslationCanvas.contrast(red, dark) > 2.9, "the choices of a dialogue stay red")
-  }
-
-  /// Screens keep the values that the editor does not show.
-  @MainActor static func checkScreens() async throws {
-    let engine = ScriptedEngine()
-    engine.loading = false
-    engine.reading = [:]
-    let state = MacState(engine: engine)
-    state.mode = "manual"
-    state.profileName = "Fixture"
-    try await pause(0.2)
-    var screen = LearnedScreen(data: [
-      "name": "Pause menu", "skip": false,
-      "zones": [
-        ["name": "Help", "unit": "paragraph", "role": "description", "box": [0.7, 0.1, 0.2, 0.8],
-          "gap": 1.5, "background": NSNull(), "color": NSNull()] as Message
-      ],
-    ])
-    screen.zones[0].fixed = true
-    screen.zones[0].unit = "ignore"
-    screen.name = "Pause"
-    state.screens = [screen]
-    state.saveScreens()
-    let saved = (engine.sent.last?.data["screens"] as? [Message])?.first
-    let zone = (saved?["zones"] as? [Message])?.first
-    precondition(engine.sent.last?.command == "saveScreens" && saved?["name"] as? String == "Pause")
-    precondition(zone?["gap"] as? Double == 1.5 && zone?["unit"] as? String == "ignore")
-    precondition(zone?["fixed"] as? Bool == true && zone?["color"] as? String == "#ffffff")
   }
 }

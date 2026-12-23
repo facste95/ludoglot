@@ -1,7 +1,6 @@
 """Private JSON-lines channel between the native window and the shared engine."""
 
 import asyncio
-import base64
 import hashlib
 import json
 import signal
@@ -19,7 +18,6 @@ from translate_game.assets import Assets, Paths
 from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
 from translate_game.cli import Cli, CliError
 from translate_game.glossary import Entries, Glossary
-from translate_game.layout import checked_screens, read_screens, save_screens
 from translate_game.live import Live
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
@@ -43,7 +41,6 @@ class Bridge:
         state = self.assets.catalog()
         return {
             "models": [{"id": key, **item} for key, item in state["models"].items()],
-            "vision": state.get("vision"),
             "targets": list(TARGETS),
             "busy": bool(state["busy"]),
             "progress": state["progress"],
@@ -84,12 +81,18 @@ class Bridge:
         if "ai" in msg and not isinstance(msg["ai"], dict):
             raise ValueError
         entries = self._profile(msg)
-        roles = Roles(msg.get("ai"), msg["model"], TARGETS[msg["target"]], entries["rules"])
+        roles = Roles(
+            msg.get("ai"),
+            msg["model"],
+            TARGETS[msg["target"]],
+            entries["rules"],
+            entries.get("automatic", ()),
+        )
         if isinstance(roles.translation.remote, Cli):
             roles.translation.remote.check_installed()
         folder = self._folder(msg)
         ai = msg.get("ai", {})
-        if "layout" in ai and folder:
+        if ai and folder:
             options = msg.get("options", ai)
             if not isinstance(options, dict):
                 raise ValueError
@@ -98,9 +101,7 @@ class Bridge:
 
         self.scene = Scene(
             roles,
-            folder / "layout.json" if folder else None,
             partial(Glossary(folder).learn, 1, target) if folder else None,
-            entries.get("automatic"),
             # The capture never includes the overlay, so every translation can show at once.
             together=False,
         )
@@ -149,19 +150,11 @@ class Bridge:
                 else "Operation failed. Check the profile, model and connection.",
             }
 
-    @staticmethod
-    def _picture(msg: Message) -> bytes:
-        return base64.b64decode(msg.get("image", ""), validate=True)
-
     async def _command(self, msg: Message) -> Message:
         op = msg["cmd"]
         if op == "catalog":
             return self._catalog()
-        if (
-            op == "install"
-            and not self.roles
-            and (msg["model"] in MODELS or msg["model"] == "gemma-vision")
-        ):
+        if op == "install" and not self.roles and msg["model"] in MODELS:
             self.assets.install(msg["model"])
             return self._catalog()
         if op == "uninstall" and not self.roles:
@@ -194,35 +187,23 @@ class Bridge:
                 **cache,
                 **entries,
                 "options": recall(folder / "options.json" if folder else None),
-                "layouts": len(read_screens(folder / "layout.json" if folder else None)),
             }
-        if op in ("screens", "saveScreens") and not self.roles:
-            folder = self._folder(msg)
-            if not folder:
-                raise ValueError
-            if op == "saveScreens":
-                save_screens(folder / "layout.json", checked_screens(msg["screens"]))
-            return {"screens": read_screens(folder / "layout.json")}
         if op == "stop":
             changes: Message = {}
             if self.scene and self.roles and self.roles.story.added:
                 self.scene.sync(refresh=True)
-                changes = {
-                    "rules": self.roles.rules,
-                    "automatic": sorted(self.scene.automatic),
-                }
+                changes = {"automatic": [], **self.scene.glossary}
             await self._stop()
             return changes
-        if op == "learn" and self.scene and self.roles and self.roles.deep:
-            self.scene.layouts.request()
-            return {}
         if op == "start":
             await self._start(msg)
-        elif op in ("pause", "suspend") and self.roles and self.live:
-            if self.scene and op == "suspend":
-                self.scene.suspend()
-            elif self.scene:
+        elif op == "pause" and self.roles and self.live:
+            if self.scene:
                 self.scene.pause()
+        elif op == "hide" and self.scene:
+            self.scene.hide()
+        elif op == "show" and self.scene:
+            self.scene.hidden = []
         elif op == "feed" and self.scene and isinstance(msg.get("blocks"), list):
             if not self.load or self.load.done():
                 exact = msg.get("exact") is True
@@ -233,11 +214,8 @@ class Bridge:
                 self.scene.page(
                     msg["blocks"],
                     msg["area"],
-                    lambda: self._picture(msg),
                     snapshot=msg.get("snapshot") is True,
                 )
-        elif op == "picture" and self.scene:
-            self.scene.learn(self._picture(msg))
         elif op == "feed" and self.live and isinstance(msg.get("text"), str):
             if not self.load or self.load.done():
                 try:

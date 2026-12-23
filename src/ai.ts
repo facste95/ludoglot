@@ -10,9 +10,6 @@ export type AI = {
   googleLimit?: number;
   translation: Choice;
   analysis: Choice;
-  layout?: Choice;
-  deep?: boolean;
-  imageConsent?: boolean;
   story?: string[];
   baseStyle?: {
     color?: string;
@@ -43,8 +40,7 @@ export function choice(provider: string, model = ""): Choice {
 export function localModel(ai: AI) {
   const local = ai.translation.provider === "local" ? ai.translation.model : "";
   if (ai.analysis.provider !== "local") return local || "ocr-only";
-  if (ai.analysis.model === "hy-mt3" || (!ai.layout && local && local !== ai.analysis.model))
-    throw Error("Choose the same Qwen3 or Gemma model for both local roles.");
+  if (ai.analysis.model === "hy-mt3") throw Error("Hy-MT3 only translates.");
   return local || ai.analysis.model;
 }
 
@@ -93,10 +89,6 @@ function valid(c: Choice) {
     (c.provider === "local" ? Object.keys(localNames).includes(c.model) : connectionOk(c))
   );
 }
-function canLearn({ layout, imageConsent }: AI) {
-  if (!layout || layout.provider === "google" || !valid(layout)) return false;
-  return layout.provider === "local" ? layout.model === "gemma4-e2b" : imageConsent === true;
-}
 export function canSend(ai: AI) {
   try {
     localModel(ai);
@@ -110,7 +102,6 @@ export function canSend(ai: AI) {
     (ai.analysis.provider === "joint"
       ? ai.translation.provider !== "local" || ai.translation.model !== "hy-mt3"
       : ai.analysis.provider === "off" || valid(ai.analysis)) &&
-    (!ai.deep || canLearn(ai)) &&
     (!needsConsent(ai) || ai.consent === true)
   );
 }

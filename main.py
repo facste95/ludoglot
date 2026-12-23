@@ -12,8 +12,7 @@ from translate_game.assets import Assets
 from translate_game.catalog import TARGETS
 from translate_game.cli import Cli, CliError
 from translate_game.devices import Devices
-from translate_game.glossary import Glossary
-from translate_game.layout import checked_screens, read_screens, save_screens
+from translate_game.glossary import Entries, Glossary
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
 from translate_game.scene import Scene
@@ -110,26 +109,9 @@ class Plugin:
             if options:
                 config["options"] = options
             entries = self.glossary.profile(identity, language) if identity else {"rules": {}}
-            layouts = len(read_screens(folder / "layout.json" if folder else None))
-            return {"settings": config, **entries, "layouts": layouts}
+            return {"settings": config, **entries}
         except (OSError, ValueError, TypeError, KeyError):
             return {}
-
-    async def screens(self, app: int) -> list[Status]:
-        if not self.ready or self._occupied() or not valid_game(app):
-            return []
-        return read_screens(self.root / "profiles" / str(app) / "layout.json")
-
-    async def save_screens(self, app: int, screens: list[Status]) -> bool:
-        if not self.ready or self._occupied() or not valid_game(app):
-            return False
-        try:
-            save_screens(
-                self.root / "profiles" / str(app) / "layout.json", checked_screens(screens)
-            )
-            return True
-        except (ValueError, TypeError, OSError):
-            return False
 
     async def input_devices(self) -> list[str]:
         if not self.ready or self._occupied():
@@ -220,10 +202,18 @@ class Plugin:
             identity = config.get("glossary", app)
             if type(identity) is not int or (identity and not valid_game(identity)):
                 raise ValueError("Invalid profile")
-            rules = self.glossary.read(identity, values["target"]) if identity else {}
+            entries: Entries = {"rules": {}}
+            if identity:
+                entries = self.glossary.profile(identity, values["target"])
             if "ai" in config and not isinstance(config["ai"], dict):
                 raise ValueError
-            roles = Roles(config.get("ai"), values["model"], TARGETS[values["target"]], rules)
+            roles = Roles(
+                config.get("ai"),
+                values["model"],
+                TARGETS[values["target"]],
+                entries["rules"],
+                entries.get("automatic", ()),
+            )
             if isinstance(roles.translation.remote, Cli):
                 roles.translation.remote.check_installed()
             # No await between profile validation, glossary snapshot and starting.
@@ -231,7 +221,7 @@ class Plugin:
             folder = self.root / "profiles" / str(app) if identity else None
             if folder:
                 save_private(path, json.dumps(values))
-                if "layout" in config.get("ai", {}):
+                if config.get("ai"):
                     preferences = config["ai"]
                     if preferences.get("linked") and isinstance(config.get("options"), dict):
                         preferences = {**config["options"], "linked": True}
@@ -239,7 +229,6 @@ class Plugin:
 
             scene = Scene(
                 roles,
-                folder / "layout.json" if folder else None,
                 partial(self.glossary.learn, identity, values["target"]) if identity else None,
                 together=not (values.get("manual") or values.get("onInput")),
             )
@@ -263,14 +252,6 @@ class Plugin:
         except (RuntimeError, OSError):
             run.finish("Capture interrupted")
             return False
-
-    async def learn_layout(self) -> bool:
-        """Learn the next screen again, even if a saved layout already fits it."""
-        run = self.running
-        if run and run.session.active and run.roles.deep and not run.suspended:
-            run.scene.layouts.request()
-            return True
-        return False
 
     async def heartbeat(
         self,

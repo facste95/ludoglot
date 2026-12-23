@@ -1,41 +1,14 @@
-"""Picture and text lines of one captured frame. Pixels stay in memory."""
+"""Text lines of one captured frame. Pixels stay in memory."""
 
-import struct
-import zlib
 from typing import Any
 
-from .capture import BAND_HEIGHT, RGB_CHANNELS, WIDTH
-from .providers import PNG_SIGNATURE
-
-NO_FILTER = b"\0"
+from .capture import RGB_CHANNELS
 
 TSV_COLUMNS = 12
 WORD_LEVEL = "5"  # Rows of other levels describe pages, blocks, paragraphs and lines.
 
 MIN_CONFIDENCE = 30
 ENHANCED_CONFIDENCE = 50  # Local contrast also makes scenery more likely to resemble text.
-
-
-def _chunk(kind: bytes, body: bytes) -> bytes:
-    checksum = zlib.crc32(kind + body)
-    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", checksum)
-
-
-def picture(pixels: bytes, width: int = WIDTH, height: int = BAND_HEIGHT) -> bytes:
-    """Encode the RGB pixels of one frame as PNG."""
-    stride = width * RGB_CHANNELS
-    if len(pixels) != stride * height:
-        raise ValueError("Invalid image")
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)  # 8 bit RGB.
-    rows = b"".join(
-        NO_FILTER + pixels[start : start + stride] for start in range(0, len(pixels), stride)
-    )
-    return (
-        PNG_SIGNATURE
-        + _chunk(b"IHDR", header)
-        + _chunk(b"IDAT", zlib.compress(rows))
-        + _chunk(b"IEND", b"")
-    )
 
 
 def _median(samples: list[bytes]) -> bytes:

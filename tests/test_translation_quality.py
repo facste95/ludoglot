@@ -16,7 +16,7 @@ from translate_game.glossary import (
     numbers_preserved,
     render_batch,
 )
-from translate_game.narrative import Narrative, decode_json_object
+from translate_game.narrative import Narrative, decode_json_object, is_name
 from translate_game.roles import Roles
 from translate_game.runtime import (
     HY_REPEAT_PENALTY,
@@ -333,5 +333,20 @@ class RolesAndNarrativeQualityTest(unittest.IsolatedAsyncioTestCase):
             story.apply(reply, "Press [A] to enter Ironkeep about 100%.", joint=True),
             "Premi [A] per +15% HP.",
         )
-        self.assertEqual(story.rules, {"Ironkeep": "Roccaforte"})
-        self.assertEqual(story.suggestions, {"about": "circa", "Ironkeep": "Roccaforte"})
+        self.assertEqual((story.rules, story.terms), ({}, {"Ironkeep": "Roccaforte"}))
+        self.assertEqual(story.suggestions, {"Ironkeep": "Roccaforte"})
+
+    def test_only_a_name_written_as_one_in_a_sentence_is_a_term(self) -> None:
+        for term, text, expected in (
+            ("Klaasje", "Ask Klaasje about the balcony.", True),
+            ("Thought Cabinet", "Open the Thought Cabinet to forget it.", True),
+            ("Whirling-in-Rags", "Meet me at the Whirling-in-Rags.", True),
+            ("Tools", "Tools depend on the context, so equip them.", False),
+            ("tools", "Your tools depend on the context.", False),
+            ("Equip Tools", "Equip Tools", False),
+            ("TOOLS", "TOOLS ARE CONTEXT SENSITIVE", False),
+            ("Reality", "Load Reality", False),
+            ("The", "Ask The Smoker about it.", False),
+        ):
+            with self.subTest(term, text=text):
+                self.assertEqual(is_name(term, text), expected)

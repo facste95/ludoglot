@@ -1,6 +1,7 @@
 """Drive the two AI roles with models that answer from memory, never a network or a process."""
 
 import asyncio
+import json
 import unittest
 from collections.abc import Callable
 from functools import partial
@@ -61,6 +62,10 @@ class Model:
             self.running -= 1
 
 
+def notes(summary: str) -> str:
+    return json.dumps({"summary": summary})
+
+
 class FakeRemote(Remote):
     """Keeps the real validation of provider, key and address."""
 
@@ -69,7 +74,7 @@ class FakeRemote(Remote):
         self._models = models
         self._access = (provider, token)
 
-    async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
+    async def generate(self, model: str, prompt: str) -> str:
         provider, token = self._access
         self._models[provider].access.add((model, token))
         return await self._models[provider].reply(prompt)
@@ -100,7 +105,7 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.local = Model("locale")
         self.claude = Model("da Claude")
-        self.gemini = Model(SUMMARY)
+        self.gemini = Model(notes(SUMMARY))
         self.runtimes: list[FakeRuntime] = []
         remote = partial(FakeRemote, {"claude": self.claude, "gemini": self.gemini})
         for patch in (
@@ -247,8 +252,8 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((runtime.loaded[2], runtime.starts), ("qwen3", 1))
 
     async def test_glossary_prevails_over_the_summary(self) -> None:
-        self.gemini.answer = f"{SUMMARY} Guild means Corporazione."
-        self.claude.answer = "Corporazione"
+        self.gemini.answer = notes(f"{SUMMARY} Guild means Corporazione.")
+        self.claude.answer = "La gilda dorme."
         roles = await self.started(ai(CLAUDE, GEMINI), {"Guild": "Gilda"})
         await self.summary_used(roles)
         self.assertIn("Gilda", await roles.translate("The Guild is asleep."))
@@ -273,7 +278,7 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.gemini.requests, [])
 
     async def test_limit_summary_before_sharing_with_translator(self) -> None:
-        self.gemini.answer = "x" * 410
+        self.gemini.answer = notes("x" * 410)
         roles = await self.started(ai(CLAUDE, GEMINI))
         await roles.translate(KEYS)
         await asyncio.sleep(0)

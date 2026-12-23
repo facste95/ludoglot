@@ -41,7 +41,6 @@ TIMING: dict[str, list[Any]] = {
     "ocr": [250, 4],
     "translation": [0, 60],
     "analysis": [3000, 60],
-    "layout": [0, 90],
 }
 
 
@@ -49,9 +48,7 @@ def ai(translation: Choice, analysis: Choice = OFF, **options: object) -> dict[s
     return {
         "translation": translation,
         "analysis": analysis,
-        "layout": OFF,
         "consent": True,
-        "imageConsent": False,
         "story": ["context"],
         "display": "classic",
         "timing": TIMING,
@@ -111,7 +108,7 @@ class FakeRemote(Remote):
         self._reply = models[provider].reply
         self._limit = options.get("timeout", REPLY_TIMEOUT)
 
-    async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
+    async def generate(self, model: str, prompt: str) -> str:
         try:
             async with asyncio.timeout(self._limit):
                 return await self._reply(prompt)
@@ -149,9 +146,7 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         self.assistants = {"sonnet": Model(), "gpt-6.3-astra": Model(summary=SUMMARY)}
         self.assistants["sonnet"].answer = TRANSLATED
 
-        async def assistant(
-            client: Cli, model: str, prompt: str, image: bytes | None = None
-        ) -> str:
+        async def assistant(client: Cli, model: str, prompt: str) -> str:
             return await self.assistants[model].reply(prompt)
 
         remote = partial(FakeRemote, {"claude": self.claude, "gemini": self.gemini})
@@ -214,20 +209,6 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(given["provider"]):
                 self.assertEqual(self.roles(ai(given)).managed, "ocr-only")
 
-    def test_images_and_text_need_separate_consents(self) -> None:
-        deep = partial(ai, layout=CLAUDE, deep=True)
-        self.roles(deep(HY, consent=False, imageConsent=True))
-        self.refused(
-            text_consent_only=deep(CLAUDE),
-            assistant_with_text_consent_only=ai(CLAUDE, layout=CODEX, deep=True),
-            truthy_image_consent=deep(CLAUDE, imageConsent=1),
-            image_consent_only=deep(CLAUDE, consent=False, imageConsent=True),
-            deep_analysis_without_a_model=ai(HY, deep=True),
-            translation_only_model=ai(HY, layout=HY, deep=True),
-        )
-        # An idle layout model needs no consent, because it receives nothing.
-        self.assertFalse(self.roles(ai(HY, layout=CLAUDE, consent=False)).layout.model)
-
     # AC20: analysis in the same reply as the translation, or on its own.
 
     async def test_joint_analysis_takes_one_request_per_line(self) -> None:
@@ -262,22 +243,19 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(asked, self.claude.requests[-1])
                 self.assertNotIn(omitted, self.claude.requests[-1])
 
-    async def test_each_story_option_changes_the_request(self) -> None:
-        flags = [
-            "characters",
-            "setting",
-            "context",
-            "glossary",
-            "suggest",
-            "consistency",
-            "tone",
-            "review",
-        ]
-        for flag in flags:
-            roles = await self.started(ai(CLAUDE, JOINT, story=[flag]), {"Guild": "Gilda"})
-            await roles.translate(GUILD)
-        self.assertEqual(len(self.claude.requests), len(flags))
-        self.assertEqual(len(set(self.claude.requests)), len(flags))
+    def test_options_of_an_older_version_are_still_read(self) -> None:
+        old = ["characters", "glossary", "setting", "tone", "suggest", "review", "consistency"]
+        roles = self.roles(ai(CLAUDE, JOINT, story=old))
+        self.assertEqual(roles.story.options, ["context", "suggest"])
+        self.refused(unknown=ai(CLAUDE, JOINT, story=["other"]))
+
+    async def test_labels_do_not_change_the_notes_of_the_story(self) -> None:
+        roles = await self.started(ai(CLAUDE, JOINT))
+        roles.story.summary = "Mira is at the gate."
+        await roles.translate("Load Game")
+        self.assertNotIn("summary", self.claude.requests[-1])
+        self.assertIn("Mira is at the gate.", self.claude.requests[-1])
+        self.assertEqual(roles.story.summary, "Mira is at the gate.")
 
     async def test_glossary_prevails_in_the_joint_reply_without_another_request(self) -> None:
         self.claude.answer = json.dumps({"translation": "La Corporazione dorme."})
@@ -299,7 +277,7 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         self.gemini.answer = json.dumps({"summary": SUMMARY, "suggestions": {"Vale": "Valle"}})
         self.claude.answer = TRANSLATED
         roles = await self.started(ai(CLAUDE, GEMINI, story=["context", "suggest"]))
-        self.assertEqual(await roles.translate(KEYS), TRANSLATED)
+        self.assertEqual(await roles.translate("Go to the Vale."), TRANSLATED)
         await settle()
         await roles.translate(DOOR)
         self.assertIn(SUMMARY, self.claude.requests[-1])
@@ -314,8 +292,7 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         roles = await self.started(ai(CLAUDE, JOINT, story=["context", "autoAdd"]))
         await roles.translate(KEYS)
         await settle()
-        self.assertEqual(suggested(roles), {})
-        self.assertEqual(roles.rules, {})
+        self.assertEqual((suggested(roles), roles.rules, roles.terms), ({}, {}, {}))
 
     async def test_added_suggestions_reach_later_lines_but_never_replace_a_rule(self) -> None:
         found = {"Guild": "Corporazione", "GUILD": "Corporazione", "Vale": "Valle"}
@@ -324,9 +301,25 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         roles = await self.started(config, {"Guild": "Gilda"})
         await roles.translate("Go to the Vale.")
         await settle()
-        self.assertEqual(roles.rules, {"Guild": "Gilda", "Vale": "Valle"})
+        self.assertEqual((roles.rules, roles.terms), ({"Guild": "Gilda"}, {"Vale": "Valle"}))
         await roles.translate("The Vale is quiet.")
         self.assertIn("Valle", self.claude.requests[-1])
+
+    async def test_terms_of_a_model_advise_and_never_change_a_translation(self) -> None:
+        rules = {"unlock": "sbloccare", "Vale": "Valle", "TOOLS": "strumenti", "Guild": "Gilda"}
+        automatic = ["unlock", "Vale", "TOOLS"]
+        self.claude.answer = json.dumps({"translation": "La Conca apre alla Gilda."})
+        roles = Roles(ai(CLAUDE, JOINT), "", "Italian", rules, automatic)
+        self.addAsyncCleanup(roles.close)
+        await roles.start(PATHS)
+        # Common words added by older versions are left out, and kept on disk.
+        self.assertEqual((roles.rules, roles.terms), ({"Guild": "Gilda"}, {"Vale": "Valle"}))
+        answer = await roles.translate("The Vale can unlock the Guild.")
+        self.assertEqual(answer, "La Conca apre alla Gilda.")
+        (request,) = self.claude.requests
+        self.assertIn('"known_terms":{"Vale":"Valle"}', request)
+        self.assertIn('"mandatory_terms":{"Guild":"Gilda"}', request)
+        self.assertNotIn("sbloccare", request)
 
     async def test_invalid_suggestions_never_become_rules(self) -> None:
         for term, value in (("Door", 3), ("", "Porta"), ("Door", " "), ("Door", "x" * 161)):
@@ -337,7 +330,7 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
                 roles = await self.started(ai(CLAUDE, JOINT, story=["suggest", "autoAdd"]))
                 self.assertEqual(await roles.translate(KEYS), TRANSLATED)
                 await settle()
-                self.assertEqual(roles.rules, {})
+                self.assertEqual((roles.rules, roles.terms), ({}, {}))
 
     # AC22: pacing, timeouts and obsolete results.
 
@@ -397,7 +390,7 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         roles.pause()
         self.claude.release.set()
         await asyncio.gather(work, return_exceptions=True)
-        self.assertEqual((suggested(roles), roles.rules), ({}, {}))
+        self.assertEqual((suggested(roles), roles.rules, roles.terms), ({}, {}, {}))
         await roles.translate(DOOR)
         self.assertNotIn(SUMMARY, self.claude.requests[-1])
 
@@ -405,4 +398,4 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         self.claude.answer = 'Ecco: {"translation":"Entra.","suggestions":{"Dragon":"Drago","the":"il","Party":"Gruppo"}}'
         roles = await self.started(ai(CLAUDE, JOINT, story=["suggest", "autoAdd"]), {"Art": "Arte"})
         await roles.translate("Enter the Party.")
-        self.assertEqual(roles.rules, {"Art": "Arte", "Party": "Gruppo"})
+        self.assertEqual((roles.rules, roles.terms), ({"Art": "Arte"}, {"Party": "Gruppo"}))

@@ -5,23 +5,12 @@ import type { Rules } from "./preferences";
 import { report, type Settings, timed } from "./session";
 
 const MODEL_LIST_TIMEOUT_MS = 20000;
-export type SavedScreen = {
-  name: string;
-  skip: boolean;
-  zones: { name: string; unit: "paragraph" | "line" | "ignore" }[];
-};
 type Methods = {
-  screens: [[number], SavedScreen[]];
-  save_screens: [[number, SavedScreen[]], boolean];
   input_devices: [[], string[]];
   record_shortcut: [["begin" | "poll" | "end"], number[] | null];
   list_models: [[Choice], string[]];
   catalog: [[], Catalog];
-  learn_layout: [[], boolean];
-  profile: [
-    [number, string, number?],
-    { settings: Settings; rules: Rules; automatic?: string[]; layouts?: number },
-  ];
+  profile: [[number, string, number?], { settings: Settings; rules: Rules; automatic?: string[] }];
   install: [[string], boolean];
   uninstall: [[string], boolean];
   cancel_install: [[], boolean];

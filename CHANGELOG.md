@@ -2,6 +2,23 @@
 
 Newest versions come first. Each section becomes the release notes on GitHub.
 
+## 0.8.0
+
+On Mac and Steam Deck:
+
+- **Better translations with context.** Terms the model added by itself were applied as fixed rules, so common words such as `TOOLS` or `EQUIP` could break a sentence into pieces. Now only names are added, and they only advise the model. Your own rules are still always followed, and they are written in capitals when the text is.
+- **Clearer requests.** The model receives whole sentences and simpler instructions. Labels of a menu no longer overwrite the notes on the story.
+- **Simpler context.** Three options replace the previous nine: **Follow the story**, **Suggest names and terms** and **Add them automatically**.
+- **Screens and Deep analysis are gone.** Text is grouped by its position and size, and images of the game are never sent to any service. Files of learned screens stay on disk and are not used. The optional vision component of Gemma is removed at the first start.
+- Centered paragraphs with a short last line stay whole. Cached translations from earlier versions are recalculated on first use.
+
+On Mac:
+
+- **Saved API keys.** The new **Accounts** tab keeps the keys in the macOS Keychain, for every profile and mode. Changing service no longer loses the key or the chosen model. After an update, macOS may ask for permission to read them.
+- **Hide translations.** `⌃⌥X` removes the translations while the session goes on. In the automatic modes they return with new text, or when you press `⌃⌥R`.
+- **Remove all** in **Glossary** clears the terms added by the model.
+- Translations now appear in your own screenshots and recordings.
+
 ## 0.7.0
 
 On Mac:

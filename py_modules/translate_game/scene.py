@@ -3,7 +3,6 @@
 import re
 from collections.abc import Callable
 from difflib import SequenceMatcher
-from pathlib import Path
 from threading import Event
 from typing import Any
 
@@ -13,7 +12,6 @@ from .colors import is_color, legible
 from .glossary import CONTROL, Entries
 from .grouping import MAX_BLOCK, Line, paragraphs
 from .labels import menu_labels, speaker_label
-from .layout import Layouts
 from .live import MAX_BLOCKS, Blocks, Live, Reading
 from .panels import Panel, gather, inks, spread
 from .providers import Remote
@@ -184,9 +182,7 @@ class Scene:
     def __init__(
         self,
         roles: Roles,
-        path: Path | None,
         save: Callable[[dict[str, str]], Entries] | None,
-        automatic: list[str] | None = None,
         *,
         together: bool = True,
     ) -> None:
@@ -196,11 +192,6 @@ class Scene:
         """
         self.roles = roles
         self.save = save
-        self.layouts = Layouts(
-            roles.image if roles.deep else None,
-            path if roles.screens else None,
-            roles.timing.get("layout", [0, 90])[1],
-        )
         pause = roles.timing.get("translation", [0])[0] / 1000
         self.live = Live(
             roles.translate,
@@ -226,9 +217,7 @@ class Scene:
             page_text=LABEL if local_lists else None,
             # A term can contain digits, so with a glossary a number may change the wording.
             # Polish has other forms of a word for 2, 5 and 22.
-            allow_numbers=not roles.rules
-            and "autoAdd" not in roles.story.options
-            and roles.language != "Polish",
+            allow_numbers=not roles.rules and roles.language != "Polish",
         )
         roles.preview = self.blocks.preview
         roles.known = self.blocks.known
@@ -239,13 +228,14 @@ class Scene:
         self.lines: list[Line] = []  # Text of the page on screen, until it is hidden.
         self.texts: list[str] = []
         self._shown: list[tuple[str, list[float]]] = []  # The same texts with their places.
+        self.hidden: list[tuple[str, list[float]]] = []  # The page the user chose not to see.
         self.panels: list[Panel] = []
         self._read: dict[str, str] = {}  # The first reading of each text, for this session.
         self.snapshot = False
         self.paused_reading: Reading | None = None
         self.seen = 0
         self.last_saved = 0
-        self.automatic = set(automatic or [])
+        self.saved: Entries | None = None  # The glossary on disk, after a term was added to it.
         self.warning = ""
 
     async def prepare(self, assets: Assets, cancel: Event) -> Paths:
@@ -254,32 +244,38 @@ class Scene:
         return await assets.prepare(self.roles.managed, cancel)
 
     def sync(self, *, refresh: bool = False) -> None:
+        """Save the terms added by the model, and take what the user changed meanwhile."""
         added = self.roles.story.added
         if len(added) == self.seen and not refresh:
             return
-        self.live.clear_cache()
-        self.blocks.clear_cache()
-        self.automatic.update(list(added)[self.seen :])
         self.seen = len(added)
-        if self.save:
-            try:
-                # An empty batch reloads the current profile without rewriting it.
-                saved = self.save(dict(list(added.items())[self.last_saved :]))
-                self.last_saved = self.seen
-                # A user edit made during inference also wins in the running session.
-                self.roles.rules.clear()
-                self.roles.rules.update(saved["rules"])
-                self.automatic = set(saved.get("automatic", []))
-                self.warning = ""
-            except (OSError, ValueError):
-                self.warning = "Glossary updated only in memory."
+        if not self.save:
+            return
+        try:
+            # An empty batch reloads the current profile without rewriting it.
+            self.saved = self.save(dict(list(added.items())[self.last_saved :]))
+        except (OSError, ValueError):
+            self.warning = "Glossary updated only in memory."
+            return
+        self.last_saved = self.seen
+        self.warning = ""
+        # A user edit made during inference also wins in the running session.
+        if self.roles.adopt(self.saved["rules"], self.saved.get("automatic", [])):
+            self.live.clear_cache()
+            self.blocks.clear_cache()
+            if self.blocks.memory:
+                self.blocks.memory.glossary(self.roles.rules)
 
-        if self.blocks.memory:
-            self.blocks.memory.glossary(self.roles.rules)
+    @property
+    def glossary(self) -> Entries:
+        """All the terms in use, with the origin of the ones that the user did not write."""
+        if self.saved:
+            return self.saved
+        terms = self.roles.terms
+        return {"rules": self.roles.rules | terms, "automatic": list(terms)}
 
     def _units(self, lines: list[Line]) -> list[Line]:
-        known = self.layouts.units(lines)
-        units = (paragraphs(lines) if known is None else known)[:MAX_BLOCKS]
+        units = paragraphs(lines)[:MAX_BLOCKS]
         if len(self._read) > MAX_READ:
             self._read.clear()
         for unit in units:
@@ -289,7 +285,7 @@ class Scene:
                 unit["text"] = self._steady(unit)
         # OCR can alternate the opening quote of the same single-letter key.
         # Do not rewrite ordinary dialogue, numbers or glossary-controlled text.
-        if not self.roles.rules and "autoAdd" not in self.roles.story.options:
+        if not self.roles.rules:
             for unit in units:
                 text = unit["text"]
                 if text.isupper() and KEY_ACTION.search(text):
@@ -301,13 +297,14 @@ class Scene:
 
         Otherwise a still page would lose and regain its translations at every reading.
         """
-        text = self._nearest(unit)
+        text = self._nearest(unit, self._shown)
         return text if text and _misread(text, unit["text"]) else str(unit["text"])
 
-    def _nearest(self, unit: Line) -> str:
-        """The text on screen in the place of a new one, at most one line away."""
+    @staticmethod
+    def _nearest(unit: Line, page: list[tuple[str, list[float]]]) -> str:
+        """The text of a page in the place of a new one, at most one line away."""
         x, y, _, height = unit["box"]
-        away = [(max(abs(box[0] - x), abs(box[1] - y)), text) for text, box in self._shown]
+        away = [(max(abs(box[0] - x), abs(box[1] - y)), text) for text, box in page]
         distance, text = min(away, default=(height + 1, ""))
         return text if distance <= height else ""
 
@@ -318,8 +315,8 @@ class Scene:
 
     @property
     def unfinished(self) -> bool:
-        """Tell whether the same page is worth reading again: it failed, or must be relearned."""
-        return bool(self.blocks.problem) or self.layouts.requested
+        """Tell whether the same page is worth reading again."""
+        return bool(self.blocks.problem)
 
     def unchanged(
         self, lines: list[dict[str, Any]], area: list[float], *, exact: bool = False
@@ -329,40 +326,43 @@ class Scene:
         With exact, text that left the screen is a change too.
         """
 
-        def known(unit: Line) -> bool:
-            # A page that scrolls or swaps two choices needs its translations elsewhere.
-            text, old = unit["text"], self._nearest(unit)
-            if not old or old == text:
-                return bool(old)
-            if _details(text) != _details(old) or not _same_words(old, text, debris=not exact):
-                return False
-            # In a short text one letter can be another word, as in "here" and "there".
-            if exact and _is_short(_key(old), _key(text)):
-                return _key(old) == _key(text)
-            match = SequenceMatcher(None, old, text, autojunk=False)
-            return match.quick_ratio() >= SAME_TEXT and match.ratio() >= SAME_TEXT
-
         if self.unfinished:
             return False
         units = self._units(self._located(lines, area))
         if exact and len(units) != len(self.texts):
             return False
-        return all(known(unit) for unit in units)
+        return all(self._known(unit, self._shown, exact) for unit in units)
+
+    def _known(self, unit: Line, page: list[tuple[str, list[float]]], exact: bool) -> bool:
+        # A page that scrolls or swaps two choices needs its translations elsewhere.
+        text, old = unit["text"], self._nearest(unit, page)
+        if not old or old == text:
+            return bool(old)
+        if _details(text) != _details(old) or not _same_words(old, text, debris=not exact):
+            return False
+        # In a short text one letter can be another word, as in "here" and "there".
+        if exact and _is_short(_key(old), _key(text)):
+            return _key(old) == _key(text)
+        match = SequenceMatcher(None, old, text, autojunk=False)
+        return match.quick_ratio() >= SAME_TEXT and match.ratio() >= SAME_TEXT
 
     def page(
         self,
         lines: list[dict[str, Any]],
         area: list[float],
-        picture: Callable[[], bytes],
         *,
         snapshot: bool = False,
     ) -> bool:
         """Follow all the writings of an area of the window.
 
-        Boxes of lines and the picture are relative to the area, the area to the window.
+        Boxes of lines are relative to the area, the area to the window.
         """
         self.sync()
         found = self._located(lines, area)
+        if self.hidden:
+            if all(self._known(unit, self.hidden, snapshot) for unit in self._units(found)):
+                return False
+            self.hidden = []
         # Only continuous capture has a next frame to retire a missing line.
         if not snapshot and found and self.area == area:
             found += _missed(self.lines, found)
@@ -370,16 +370,9 @@ class Scene:
         self.area = area
         self.raw = len(lines)
         self.snapshot = snapshot
-        shown = self._show()
-        if shown and self.needs_picture:
-            self.learn(picture())
-        return shown
-
-    def _show(self, *, regroup: bool = False) -> bool:
         units = self._units(self.lines)
-        zones = self.layouts.current["zones"] if self.layouts.current else []
-        self.panels = gather(units, zones, self.lines)
-        inks(units, zones)
+        self.panels = gather(units, self.lines)
+        inks(units)
         spread(units, self.panels, self.lines, self.area)
         self.kept = len(units)
         self.texts = [unit["text"] for unit in units]
@@ -394,34 +387,10 @@ class Scene:
             for unit in units:
                 if not unit.get("lead") and unit["text"] in labels:
                     unit["preset"] = labels[unit["text"]]
-        self.blocks.feed(units, snapshot=self.snapshot, regroup=regroup)
+        self.blocks.feed(units, snapshot=self.snapshot)
         # The requests start after this call, so they already find the new page here.
         self.roles.follow(self.blocks.confirmed)
         return bool(units)
-
-    @property
-    def needs_picture(self) -> bool:
-        """Tell whether the page on screen waits for a picture to learn its layout.
-
-        A continuous reading follows a game in motion, so it learns only when it is asked to.
-        """
-        asked = self.snapshot or self.layouts.requested
-        return bool(self.lines) and self.layouts.wanted and asked
-
-    def learn(self, image: bytes) -> None:
-        """Learn the layout of the page on screen while its text is already being translated."""
-        if not image or not self.lines:
-            return
-        lines = self.lines
-
-        def regroup() -> None:
-            # The player may have opened another page meanwhile, which is not the learned one.
-            if self.lines:
-                self._show(regroup=True)
-
-        # Even separate local models compete for the same GPU.
-        local = not self.roles.layout.remote and not self.roles.translation.remote
-        self.layouts.learn(lines, image, regroup, self.blocks.wait_for_labels if local else None)
 
     def message(self, base: str) -> str:
         partial = "Partial translation." if self.blocks.partial else ""
@@ -430,7 +399,7 @@ class Scene:
             if self.blocks.memory and self.blocks.memory.failed
             else ""
         )
-        notes = [base, self.blocks.problem or partial, self.warning, self.layouts.warning, cache]
+        notes = [base, self.blocks.problem or partial, self.warning, cache]
         return " · ".join(filter(None, notes))
 
     def _placed(self, block: dict[str, Any]) -> dict[str, Any]:
@@ -469,9 +438,13 @@ class Scene:
             }
         if self.roles.suggestions:
             out["suggestions"] = {
-                k: v for k, v in self.roles.suggestions.items() if k not in self.roles.rules
+                k: v
+                for k, v in self.roles.suggestions.items()
+                if k not in self.roles.rules and k not in self.roles.terms
             }
-        if self.area:
+        if self.hidden:
+            out["hidden"] = True
+        elif self.area:
             out["blocks"] = [self._placed(block) for block in self.blocks.items]
             out["panels"] = [
                 {
@@ -485,14 +458,6 @@ class Scene:
             out["diag"] = self.blocks.outcome(self.raw, self.kept)
         elif self.paused_reading:
             out["diag"] = self.paused_reading.copy()
-        if self.roles.deep or self.layouts.count:
-            out["layout"] = {
-                "state": self.layouts.state,
-                "count": self.layouts.count,
-                "screen": self.layouts.name,
-                "skip": bool(self.layouts.current and self.layouts.current["skip"]),
-            }
-            out["picture"] = self.needs_picture
         return out
 
     def pause(self) -> None:
@@ -507,14 +472,14 @@ class Scene:
         self._shown = []
         self.panels = []
 
-    def suspend(self) -> None:
-        """Stop everything that reads or shows the screen, also the learning of a layout."""
+    def hide(self) -> None:
+        """Take the translations away until a new text appears."""
+        page = self._shown or self.hidden
         self.pause()
-        self.layouts.cancel()
+        self.hidden = page
 
     async def close(self) -> None:
         self.pause()
         self.sync()
-        await self.layouts.close()
         await self.live.close()
         await self.blocks.close()

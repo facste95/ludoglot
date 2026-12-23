@@ -2,6 +2,7 @@ import unittest
 from typing import Any
 from unittest.mock import patch
 
+from support import settled
 from translate_game.roles import Roles
 from translate_game.scene import Scene, _key
 
@@ -10,7 +11,7 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
     async def test_shortcut_ocr_quote_noise_is_cached_but_a_different_key_is_not(self) -> None:
         roles = Roles(None, "hy-mt3", "Italian", {})
         with patch.object(roles, "translate", side_effect=["Premi L", "Premi K"]) as run:
-            scene = Scene(roles, None, None)
+            scene = Scene(roles, None)
             self.addAsyncCleanup(scene.close)
             for source, expected in [
                 ("""TAP'L" TO SWITCH""", "Premi L"),
@@ -20,10 +21,9 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
                 scene.page(
                     [{"text": source, "box": [0, 0, 1, 1]}],
                     [0, 0, 1, 1],
-                    lambda: b"",
                     snapshot=True,
                 )
-                await scene.blocks.wait_for_labels()
+                await settled(scene.blocks)
                 self.assertEqual(scene.info()["blocks"][0]["text"], expected)
                 scene.pause()
             self.assertEqual(run.await_count, 2)
@@ -35,7 +35,7 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             return answers.get(text, f"it:{text}")
 
         roles.translate = translate  # type: ignore[method-assign]
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         return scene
 
@@ -56,10 +56,10 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         ]:
             scene = await self.scene()
             row = {"text": first, "box": [0.1, 0.1, 0.8, 0.04]}
-            scene.page([row], area, lambda: b"", snapshot=True)
+            scene.page([row], area, snapshot=True)
             updated = [{**row, "text": second}]
             self.assertFalse(scene.unchanged(updated, area, exact=True), second)
-            scene.page(updated, area, lambda: b"", snapshot=True)
+            scene.page(updated, area, snapshot=True)
             self.assertEqual(scene.texts, [second])
 
     async def test_context_labels_stay_on_the_matching_menu(self) -> None:
@@ -69,8 +69,8 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             lines = [
                 {"text": t, "box": [0.1, 0.1 + 0.12 * i, 0.2, 0.04]} for i, t in enumerate(labels)
             ]
-            scene.page(lines, [0, 0, 1, 1], lambda: b"", snapshot=True)
-            await scene.blocks.wait_for_labels()
+            scene.page(lines, [0, 0, 1, 1], snapshot=True)
+            await settled(scene.blocks)
             return [b["text"] for b in scene.info()["blocks"]]
 
         menu = ("DIAMONDS", "250 DIAMONDS", "EXPANSION", "CELL GRID")
@@ -97,8 +97,8 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         scene = await self.scene()
         rows = [("OFF", 0.5, 0.05), ("SHADOWS", 0.3, 0.12), ("QUALITY", 0.8, 0.1)]
         lines = [{"text": text, "box": [x, 0.2, width, 0.04]} for text, x, width in rows]
-        scene.page(lines, [0, 0, 1, 1], lambda: b"", snapshot=True)
-        await scene.blocks.wait_for_labels()
+        scene.page(lines, [0, 0, 1, 1], snapshot=True)
+        await settled(scene.blocks)
         sides = {block["text"]: block["sides"] for block in scene.info()["blocks"]}
         left, right = sides["it:OFF"]
         self.assertGreater(left, 0.42)  # Not over the label on the left.
@@ -112,10 +112,33 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             for i, text in enumerate(["Open the gate", "Walk away"])
         ]
         area = [0.0, 0.0, 1.0, 1.0]
-        scene.page(lines, area, lambda: b"", snapshot=True)
+        scene.page(lines, area, snapshot=True)
         self.assertTrue(scene.unchanged(lines, area, exact=True))
         self.assertTrue(scene.unchanged(lines[:1], area))
         self.assertFalse(scene.unchanged(lines[:1], area, exact=True))
+
+    async def test_a_hidden_page_returns_only_with_new_text(self) -> None:
+        for snapshot in (True, False):
+            with self.subTest(snapshot=snapshot):
+                scene = await self.scene()
+                lines = [
+                    {"text": text, "box": [0.1, 0.1 + i * 0.3, 0.3, 0.04]}
+                    for i, text in enumerate(["Open the gate", "Walk away"])
+                ]
+                area = [0.0, 0.0, 1.0, 1.0]
+                scene.page(lines, area, snapshot=snapshot)
+                scene.hide()
+                for reading in (lines, lines[:1], lines):
+                    scene.page(reading, area, snapshot=snapshot)
+                    # Losing the focus of the game does not bring the translations back.
+                    scene.pause()
+                    self.assertEqual(scene.info(), {"hidden": True})
+                scene.hide()
+                self.assertTrue(scene.info()["hidden"], "a second press changes nothing")
+                scene.page([*lines[:1], {**lines[1], "text": "Pay the guard"}], area, snapshot=True)
+                await settled(scene.blocks)
+                self.assertEqual(len(scene.info()["blocks"]), 2)
+                self.assertNotIn("hidden", scene.info())
 
     async def test_text_in_another_place_is_a_change(self) -> None:
         scene = await self.scene()
@@ -127,7 +150,7 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             ]
 
         area = [0.0, 0.0, 1.0, 1.0]
-        scene.page(page("Save", "Load"), area, lambda: b"", snapshot=True)
+        scene.page(page("Save", "Load"), area, snapshot=True)
         self.assertTrue(scene.unchanged(page("Save", "Load", top=0.11), area, exact=True))
         self.assertFalse(scene.unchanged(page("Load", "Save"), area, exact=True))
         self.assertFalse(scene.unchanged(page("Save", "Load", top=0.2), area, exact=True))
@@ -136,7 +159,7 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             [{"text": t, "box": [0.1, 0.1 + i * 0.04, 0.3, 0.04]} for i, t in enumerate(texts)]
             for texts in (("Save", "Load"), ("Load", "Save"))
         ]
-        scene.page(rows[0], area, lambda: b"", snapshot=True)
+        scene.page(rows[0], area, snapshot=True)
         self.assertTrue(scene.unchanged(rows[0], area, exact=True))
         self.assertFalse(scene.unchanged(rows[1], area, exact=True))
 
@@ -152,7 +175,7 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             ]
             for end in ("", " l")
         )
-        scene.page(first, area, lambda: b"", snapshot=True)
+        scene.page(first, area, snapshot=True)
         self.assertTrue(scene.unchanged(noisy, area))
         # A sentence being written also grows by one letter.
         self.assertFalse(scene.unchanged(noisy, area, exact=True))
@@ -161,7 +184,7 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         scene = await self.scene()
         for text in ("They are now here", "They are nowhere"):
             row = {"text": text, "box": [0.1, 0.1, 0.8, 0.04]}
-            scene.page([row], [0, 0, 1, 1], lambda: b"", snapshot=True)
+            scene.page([row], [0, 0, 1, 1], snapshot=True)
             self.assertEqual(scene.texts, [text])
             scene.pause()
         self.assertEqual(_key("what you * do* know?"), _key("what you *do* know?"))
@@ -172,22 +195,22 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(
                 roles, "translate", side_effect=["Zostały 2 dni", "Zostało 5 dni"]
             ) as run:
-                scene = Scene(roles, None, None)
+                scene = Scene(roles, None)
                 self.addAsyncCleanup(scene.close)
                 for text in ("2 days left", "5 days left"):
                     row = {"text": text, "box": [0.1, 0.1, 0.8, 0.04]}
-                    scene.page([row], [0, 0, 1, 1], lambda: b"", snapshot=True)
-                    await scene.blocks.wait_for_labels()
+                    scene.page([row], [0, 0, 1, 1], snapshot=True)
+                    await settled(scene.blocks)
                 self.assertEqual(run.await_count, calls)
 
-    async def test_a_suspended_scene_shows_nothing_and_starts_again(self) -> None:
+    async def test_a_paused_scene_shows_nothing_and_starts_again(self) -> None:
         scene = await self.scene()
         lines = [{"text": "Open the gate", "box": [0.1, 0.1, 0.3, 0.04]}]
-        scene.page(lines, [0, 0, 1, 1], lambda: b"", snapshot=True)
-        await scene.blocks.wait_for_labels()
-        scene.suspend()
+        scene.page(lines, [0, 0, 1, 1], snapshot=True)
+        await settled(scene.blocks)
+        scene.pause()
         self.assertNotIn("blocks", scene.info())
-        scene.page(lines, [0, 0, 1, 1], lambda: b"", snapshot=True)
+        scene.page(lines, [0, 0, 1, 1], snapshot=True)
         self.assertEqual([b["text"] for b in scene.info()["blocks"]], ["it:Open the gate"])
 
     async def test_a_still_page_keeps_its_text_when_the_ocr_reads_it_differently(self) -> None:
@@ -195,7 +218,7 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
 
         def read(text: str) -> str:
             line = {"text": text, "box": [0.1, 0.1, 0.8, 0.04]}
-            scene.page([line], [0, 0, 1, 1], lambda: b"")
+            scene.page([line], [0, 0, 1, 1])
             return scene.texts[0]
 
         first = read("The people of the town wait for 14 boats")
@@ -214,14 +237,14 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             {"text": text, "box": [0.1, 0.1 + i * 0.2, 0.4, 0.04]} for i, text in enumerate(rows)
         ]
         area = [0.0, 0.0, 1.0, 1.0]
-        scene.page(lines, area, lambda: b"")
+        scene.page(lines, area)
         for _ in range(3):
-            scene.page(lines[:3], area, lambda: b"")
+            scene.page(lines[:3], area)
             self.assertEqual(scene.texts, rows)
-        scene.page(lines[:3], area, lambda: b"")
+        scene.page(lines[:3], area)
         self.assertEqual(scene.texts, rows[:3])
         # Another page replaces everything at once.
-        scene.page([{"text": "The boat", "box": [0.5, 0.5, 0.2, 0.04]}], area, lambda: b"")
+        scene.page([{"text": "The boat", "box": [0.5, 0.5, 0.2, 0.04]}], area)
         self.assertEqual(scene.texts, ["The boat"])
 
     async def test_one_shot_reading_does_not_restore_a_removed_choice(self) -> None:
@@ -231,8 +254,8 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             for i, text in enumerate(("Save", "Load", "Quit"))
         ]
         area = [0.0, 0.0, 1.0, 1.0]
-        scene.page(rows, area, lambda: b"", snapshot=True)
-        await scene.blocks.wait_for_labels()
+        scene.page(rows, area, snapshot=True)
+        await settled(scene.blocks)
         self.assertFalse(scene.unchanged(rows[:2], area, exact=True))
-        scene.page(rows[:2], area, lambda: b"", snapshot=True)
+        scene.page(rows[:2], area, snapshot=True)
         self.assertEqual(scene.texts, ["Save", "Load"])

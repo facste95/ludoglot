@@ -228,6 +228,14 @@ class MacOriginTest(Shared.OriginTest):
         await self.sample("Crypt")
         await self.assert_profile({"Crypt": "Crypt"}, ["Crypt"])
 
+    async def test_a_new_term_does_not_repeat_the_translations_on_screen(self) -> None:
+        await self.send("start", offline=True, model="hy-mt3", ai=AI)
+        await self.sample("Vale")
+        await self.sample("Crypt")
+        requests = self.generate.call_count
+        await self.sample("Vale")
+        self.assertEqual(self.generate.call_count, requests)
+
     async def test_damaged_glossary_does_not_end_the_session(self) -> None:
         await self.save({})
         await self.send("start", offline=True, model="hy-mt3", ai=AI)

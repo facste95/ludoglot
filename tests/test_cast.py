@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from support import settled
 from translate_game.assets import Paths
 from translate_game.cast import Cast, speaker
 from translate_game.labels import speaker_label
@@ -116,7 +117,7 @@ class CastTest(unittest.TestCase):
     def test_only_the_player_label_is_translated(self) -> None:
         self.assertEqual(speaker_label("YOU", "Italian", {}), "TU")
         self.assertEqual(speaker_label("YOU", "Klingon", {}), "YOU")
-        self.assertEqual(speaker_label("YOU", "Italian", {"You": "Harry"}), "Harry")
+        self.assertEqual(speaker_label("YOU", "Italian", {"You": "Harry"}), "HARRY")
         self.assertEqual(speaker_label("KIM KITSURAGI", "Italian", {}), "KIM KITSURAGI")
         self.assertEqual(speaker_label("1.", "Italian", {}), "1.")
 
@@ -197,14 +198,14 @@ class LocalNamesTest(unittest.IsolatedAsyncioTestCase):
         roles = await self.local(
             by_source={'"Yes?"': "«Sì?»", '"They told me to ask Hope."': "«Chiedi a Hope.»"}
         )
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         lines = [
             {"text": 'HOPE - "Yes?"', "box": [0.1, 0.1, 0.3, 0.03]},
             {"text": 'YOU - "They told me to ask Hope."', "box": [0.1, 0.3, 0.6, 0.03]},
         ]
-        scene.page(lines, AREA, lambda: b"", snapshot=True)
-        await scene.blocks.wait_for_labels()
+        scene.page(lines, AREA, snapshot=True)
+        await settled(scene.blocks)
         shown = [block["text"] for block in scene.info()["blocks"]]
         self.assertEqual(shown, ["HOPE - «Sì?»", "TU - «Chiedi a Hope.»"])
         self.assertCountEqual(

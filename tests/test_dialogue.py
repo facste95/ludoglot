@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+from support import settled
 from translate_game.assets import Paths
 from translate_game.cli import CliError
 from translate_game.live import Blocks
@@ -40,14 +41,14 @@ class DialogueTest(unittest.IsolatedAsyncioTestCase):
         patcher = patch.object(roles.runtimes["hy-mt3"], "translate", side_effect=translate)
         patcher.start()
         self.addCleanup(patcher.stop)
-        scene = Scene(roles, None, None)
+        scene = Scene(roles, None)
         self.addAsyncCleanup(scene.close)
         return scene
 
     async def read(self, scene: Scene, *texts: str, snapshot: bool = True) -> None:
         for _ in range(1 if snapshot else 2):
-            scene.page(rows(*texts), AREA, lambda: b"", snapshot=snapshot)
-        await scene.blocks.wait_for_labels()
+            scene.page(rows(*texts), AREA, snapshot=snapshot)
+        await settled(scene.blocks)
 
     async def test_a_line_follows_the_one_that_left_the_screen_in_every_mode(self) -> None:
         for snapshot in (True, False):
@@ -93,11 +94,11 @@ class DialogueTest(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(run, "translate", side_effect=slow):
             page = rows(question, "1. Yes, that sounds good.", "2. No, not at all.")
-            scene.page(page, AREA, lambda: b"", snapshot=True)
+            scene.page(page, AREA, snapshot=True)
             await asyncio.sleep(0.01)
             self.assertEqual(self.asked, {})
             gate.set()
-            await scene.blocks.wait_for_labels()
+            await settled(scene.blocks)
         said = [(question, f"it:{question}")]
         self.assertEqual(self.asked["Yes, that sounds good."], said)
         self.assertEqual(self.asked["No, not at all."], said)

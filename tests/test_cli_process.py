@@ -1,7 +1,6 @@
 """Runs fake assistants from a temporary folder. The real ones are never started."""
 
 import asyncio
-import base64
 import itertools
 import json
 import os
@@ -14,23 +13,20 @@ from unittest import mock
 
 from translate_game import cli
 from translate_game.cli import Cli
-from translate_game.providers import MAX_IMAGE, MAX_REPLY
+from translate_game.providers import MAX_REPLY
 
 PROGRAMS = {"codex": "codex", "claude-code": "claude"}
 MODEL = "custom-model.1"
 PROMPT = "Traduci: $(touch owned) @/etc/passwd; `id` è"
-PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
 RECORD = """
 folder = os.getcwd()
 args = sys.argv[1:]
-picture = args[args.index("-i") + 1] if "-i" in args else None
 seen = {
     "args": args,
     "stdin": sys.stdin.read(),
     "env": dict(os.environ),
     "folder": folder,
     "files": os.listdir(folder),
-    "picture": picture and open(picture, "rb").read().hex(),
 }
 save("seen", json.dumps(seen))
 """
@@ -93,9 +89,9 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
         return json.loads((self.root / name).read_text())
 
-    async def ask(self, provider: str, effort: str = "", image: bytes | None = None) -> Any:
+    async def ask(self, provider: str, effort: str = "") -> Any:
         self.install(provider, RECORD + ANSWER[provider])
-        self.assertEqual(await Cli(provider, effort).generate(MODEL, PROMPT, image), "Ciao")
+        self.assertEqual(await Cli(provider, effort).generate(MODEL, PROMPT), "Ciao")
         return await self.saved("seen")
 
     async def test_codex_receives_only_fixed_flags_and_the_prompt_on_stdin(self) -> None:
@@ -145,36 +141,17 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
                 self.subTest(provider),
                 mock.patch.dict(os.environ, {"OPENAI_API_KEY": "k", "LD_LIBRARY_PATH": "/x"}),
             ):
-                seen = await self.ask(provider, image=PNG)
+                seen = await self.ask(provider)
                 self.assertEqual(seen["files"], [])
                 self.assertFalse(Path(seen["folder"]).exists())
                 self.assertFalse({"OPENAI_API_KEY", "LD_LIBRARY_PATH"} & set(seen["env"]))
 
-    async def test_codex_reads_the_image_from_a_file_removed_afterwards(self) -> None:
-        seen = await self.ask("codex", image=PNG)
-        picture = seen["args"][seen["args"].index("-i") + 1]
-        self.assertEqual(bytes.fromhex(seen["picture"]), PNG)
-        self.assertFalse(Path(picture).exists())
-        # -i takes several files, so it must not be followed by the stdin marker.
-        self.assertEqual(seen["args"][-3:], ["-m", MODEL, "-"])
-
-    async def test_claude_receives_the_image_inline(self) -> None:
-        message = json.loads((await self.ask("claude-code", image=PNG))["stdin"])["message"]
-        source = message["content"][0]["source"]
-        self.assertEqual((source["type"], source["media_type"]), ("base64", "image/png"))
-        self.assertEqual(base64.b64decode(source["data"]), PNG)
-
     async def test_invalid_input_starts_nothing(self) -> None:
         self.install("codex", RECORD + ANSWER["codex"])
         client = Cli("codex")
-        huge = PNG + bytes(MAX_IMAGE)
-        for prompt, image in (
-            ("x" * (cli.MAX_PROMPT + 1), None),
-            ("Test", b"GIF89a"),
-            ("Test", huge),
-        ):
+        for prompt in ("x" * (cli.MAX_PROMPT + 1), " "):
             with self.assertRaises(ValueError):
-                await client.generate(MODEL, prompt, image)
+                await client.generate(MODEL, prompt)
         self.assertFalse((self.root / "seen").exists())
 
     async def test_codex_turns_off_the_image_tool_without_the_rejected_setting(self) -> None:
@@ -217,7 +194,7 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
             with self.subTest(provider=provider, body=body[:60]):
                 self.install(provider, body)
                 with self.assertRaises(RuntimeError) as caught:
-                    await Cli(provider).generate(MODEL, PROMPT, PNG)
+                    await Cli(provider).generate(MODEL, PROMPT)
                 self.assertNotIn(secret, str(caught.exception))
                 self.assertNotIn("Traduci", str(caught.exception))
                 self.assertTrue(
@@ -261,7 +238,7 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancellation_ends_the_process_and_its_children(self) -> None:
         self.install("codex", HANG)
-        task = asyncio.create_task(Cli("codex").generate(MODEL, PROMPT, PNG))
+        task = asyncio.create_task(Cli("codex").generate(MODEL, PROMPT))
         await self.saved("pids")
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):

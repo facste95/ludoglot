@@ -3,18 +3,19 @@ import { useState } from "react";
 import { type AI, PRESETS, pace } from "./ai";
 import { labelLook } from "./display";
 
-const story = {
-  characters: "Character names and aliases",
-  setting: "Places and setting",
-  context: "Current scene",
-};
-const terminology = {
-  glossary: "Analyze glossary",
-  suggest: "Suggest terms",
-  autoAdd: "Add suggestions automatically",
-  consistency: "Consistent terminology",
-  tone: "Tone",
-  review: "Check numbers and negations",
+const story: Record<string, { label: string; description: string }> = {
+  context: {
+    label: "Follow the story",
+    description: "Notes on who is present and what happens help with later dialogue.",
+  },
+  suggest: {
+    label: "Suggest names and terms",
+    description: "Finds the names of characters, places and special objects.",
+  },
+  autoAdd: {
+    label: "Add them automatically",
+    description: "They advise the model. Only your own rules are always obeyed.",
+  },
 };
 const fonts = { sans: "Sans serif", serif: "Serif", mono: "Monospace" };
 const sizes = [14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48];
@@ -45,7 +46,7 @@ function timingRows(ai: AI, manual: boolean) {
   return [
     { key: "ocr", title: "OCR", fields: manual ? [1] : [0, 1] },
     { key: "translation", title: "Translation", fields: [0, 1] },
-    ...(separateAnalysis ? [{ key: "analysis", title: "Narrative", fields: [0, 1] }] : []),
+    ...(separateAnalysis ? [{ key: "analysis", title: "Context", fields: [0, 1] }] : []),
   ];
 }
 
@@ -71,58 +72,34 @@ export function Options({
   anonymous: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [narrative, setNarrative] = useState(false);
   const [baseOpen, setBaseOpen] = useState(false);
   const base = ai.baseStyle ?? {};
-  const [details, setDetails] = useState(false);
   const rows = timingRows(ai, manual);
-  const checks = (labels: Record<string, string>) => {
-    const selected = ai.story ?? [];
-    return Object.entries(labels).map(([id, label]) => (
-      <Row key={id}>
-        <ToggleField
-          label={label}
-          checked={selected.includes(id)}
-          disabled={id === "autoAdd" && !selected.includes("suggest")}
-          onChange={(on) =>
-            change({
-              story: on
-                ? [...selected, id]
-                : selected.filter((v) => v !== id && (id !== "suggest" || v !== "autoAdd")),
-            })
-          }
-        />
-      </Row>
-    ));
-  };
+  const selected = ai.story ?? [];
+  const checks = Object.entries(story).map(([id, { label, description }]) => (
+    <Row key={id}>
+      <ToggleField
+        label={label}
+        description={description}
+        checked={selected.includes(id)}
+        disabled={id === "autoAdd" && !selected.includes("suggest")}
+        onChange={(on) =>
+          change({
+            story: on
+              ? [...selected, id]
+              : selected.filter((v) => v !== id && (id !== "suggest" || v !== "autoAdd")),
+          })
+        }
+      />
+    </Row>
+  ));
   return (
     <>
       {ai.analysis.provider !== "off" && (
-        <PanelSection title="Narrative analysis">
-          <Row>
-            <ToggleField
-              label="Narrative options"
-              checked={narrative}
-              description={
-                ai.analysis.provider === "joint"
-                  ? "Uses the translation model and its timing."
-                  : undefined
-              }
-              onChange={setNarrative}
-            />
-          </Row>
-          {narrative && (
-            <>
-              {checks(story)}
-              <Row>
-                <ToggleField
-                  label="Glossary and translation checks"
-                  checked={details}
-                  onChange={setDetails}
-                />
-              </Row>
-              {details && checks(terminology)}
-            </>
+        <PanelSection title="Context">
+          {checks}
+          {ai.translation.model === "hy-mt3" && (
+            <Row>Hy-MT3 reads the last lines by itself, and does not use the notes.</Row>
           )}
         </PanelSection>
       )}

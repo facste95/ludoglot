@@ -1,15 +1,13 @@
 import asyncio
-import struct
 import sys
 import unittest
-import zlib
 from asyncio.subprocess import Process
 from typing import Any
 from unittest import mock
 
-from translate_game.capture import BAND_HEIGHT, FRAME_BYTES, HEADER, WIDTH, Capture
+from translate_game.capture import FRAME_BYTES, HEADER, Capture
 from translate_game.panels import spread
-from translate_game.region import lines, picture
+from translate_game.region import lines
 from translate_game.scene import _lines
 
 TIMEOUT = 3
@@ -68,30 +66,6 @@ class ColorCaptureTest(unittest.IsolatedAsyncioTestCase):
         frame = await asyncio.wait_for(capture.read(), TIMEOUT)
         self.assertEqual(frame, HEADER + GRAY_PIXEL * FRAME_BYTES)
         self.assertEqual(capture.rgb, b"")
-
-
-class PictureTest(unittest.TestCase):
-    def test_png_decodes_to_the_same_pixels(self) -> None:
-        pixels = b"".join(
-            bytes((x % 256, y, (x + y) % 256)) for y in range(BAND_HEIGHT) for x in range(WIDTH)
-        )
-        data = picture(pixels)[8:]
-        chunks = {}
-        while data:
-            (size,), kind = struct.unpack(">I", data[:4]), data[4:8]
-            body, (checksum,) = data[8 : 8 + size], struct.unpack(">I", data[8 + size : 12 + size])
-            self.assertEqual(checksum, zlib.crc32(kind + body))
-            chunks[kind] = body
-            data = data[12 + size :]
-        self.assertEqual(list(chunks), [b"IHDR", b"IDAT", b"IEND"])
-        self.assertEqual(
-            struct.unpack(">IIBBBBB", chunks[b"IHDR"]), (WIDTH, BAND_HEIGHT, 8, 2, 0, 0, 0)
-        )
-        stride = WIDTH * 3
-        rows = b"".join(
-            b"\0" + pixels[start : start + stride] for start in range(0, len(pixels), stride)
-        )
-        self.assertEqual(zlib.decompress(chunks[b"IDAT"]), rows)
 
 
 class LinesTest(unittest.TestCase):

@@ -1,7 +1,6 @@
-"""Several local models and the separate projector, with tiny files and a loopback server."""
+"""Several local models, with tiny files and a loopback server."""
 
 import asyncio
-import base64
 import json
 import tarfile
 import tempfile
@@ -18,12 +17,11 @@ from urllib.error import URLError
 from translate_game import catalog
 from translate_game.assets import Assets, Paths
 from translate_game.catalog import Artifact
-from translate_game.install import EXTRACT_SPACE, unpack_runtime
+from translate_game.install import unpack_runtime
 from translate_game.runtime import LocalRuntime
 
 TIMEOUT = 5
-VISION = "gemma-vision"
-PNG = b"\x89PNG\r\n\x1a\nprivate pixels"
+GEMMA_ID = "gemma4-e2b"
 
 
 def release() -> bytes:
@@ -41,7 +39,6 @@ CONTENT = {
     "eng.traineddata": b"english data",
     "hy.gguf": b"hy model",
     "gemma.gguf": b"gemma text model",
-    "mmproj.gguf": b"gemma projector",
 }
 
 
@@ -50,7 +47,7 @@ def artifact(name: str) -> Artifact:
     return Artifact(name, f"https://example.invalid/{name}", len(data), sha256(data).hexdigest())
 
 
-ENGINE, OCR, ENGLISH, HY, GEMMA, PROJECTOR = map(artifact, CONTENT)
+ENGINE, OCR, ENGLISH, HY, GEMMA = map(artifact, CONTENT)
 COMMON = (ENGINE, OCR, ENGLISH)
 
 
@@ -68,8 +65,6 @@ class MultiAssetsTest(unittest.IsolatedAsyncioTestCase):
             mock.patch.multiple(
                 catalog,
                 MODELS={"hy-mt3": HY, "gemma4-e2b": GEMMA},
-                VISION=(GEMMA, PROJECTOR),
-                PROJECTOR=PROJECTOR,
                 COMMON=COMMON,
                 ENGINE=ENGINE,
                 OCR=OCR,
@@ -105,93 +100,59 @@ class MultiAssetsTest(unittest.IsolatedAsyncioTestCase):
         self.requests.clear()
         return assets
 
-    async def test_projector_is_pinned_and_downloaded_only_on_request(self) -> None:
-        assets = self.assets()
-        await self.install(assets, "gemma4-e2b")
-        self.assertNotIn(PROJECTOR.url, self.requests)
-        vision = assets.catalog()["vision"]
-        self.assertFalse(vision["installed"])
-        self.assertEqual(vision["size"], GEMMA.size + PROJECTOR.size)
-        self.assertEqual(vision["needed"], PROJECTOR.size + EXTRACT_SPACE)
-        self.requests.clear()
-        await self.install(assets, VISION)
-        self.assertEqual(self.requests, [PROJECTOR.url])
-        self.assertTrue(assets.catalog()["vision"]["installed"])
-
-    async def test_vision_install_covers_the_text_model(self) -> None:
-        assets = await self.installed(VISION)
-        info = assets.catalog()
-        self.assertTrue(info["vision"]["installed"])
-        self.assertTrue(info["models"]["gemma4-e2b"]["installed"])
-        self.assertFalse(info["models"]["hy-mt3"]["installed"])
-
-    async def test_vision_as_first_model_returns_the_text_file(self) -> None:
-        paths = await (await self.installed(VISION)).prepare(VISION, Event())
-        self.assertEqual(paths.model, self.root / GEMMA.name)
-        self.assertEqual(paths.projector, self.root / PROJECTOR.name)
-        self.assertIsNone(paths.extra)
-        self.assertEqual(self.requests, [])
-
     async def test_extra_models_share_one_extracted_server(self) -> None:
-        assets = await self.installed("hy-mt3", VISION)
+        assets = await self.installed("hy-mt3", GEMMA_ID)
         with mock.patch("translate_game.assets.unpack_runtime", wraps=unpack_runtime) as unpack:
-            paths = await assets.prepare("hy-mt3", Event(), ("gemma4-e2b", VISION))
+            paths = await assets.prepare("hy-mt3", Event(), (GEMMA_ID,))
         unpack.assert_called_once()
         assert paths.server is not None
         self.assertEqual(paths.server.read_bytes(), b"server")
         self.assertEqual(paths.model, self.root / HY.name)
         gemma = self.root / GEMMA.name
-        self.assertEqual(paths.extra, {"gemma4-e2b": gemma, VISION: gemma})
-        self.assertEqual(paths.projector, self.root / PROJECTOR.name)
-
-    async def test_text_models_never_select_an_installed_projector(self) -> None:
-        assets = await self.installed("hy-mt3", VISION)
-        paths = await assets.prepare("hy-mt3", Event(), ("gemma4-e2b",))
-        self.assertIsNone(paths.projector)
+        self.assertEqual(paths.extra, {GEMMA_ID: gemma})
 
     async def test_ocr_only_with_an_extra_model_still_gets_the_server(self) -> None:
-        assets = await self.installed(VISION)
-        paths = await assets.prepare("ocr-only", Event(), (VISION,))
+        assets = await self.installed(GEMMA_ID)
+        paths = await assets.prepare("ocr-only", Event(), (GEMMA_ID,))
         assert paths.server is not None
         self.assertTrue(paths.server.exists())
         self.assertIsNone(paths.model)
-        self.assertEqual(paths.extra, {VISION: self.root / GEMMA.name})
+        self.assertEqual(paths.extra, {GEMMA_ID: self.root / GEMMA.name})
         self.assertEqual(paths.ocr, self.root / OCR.name)
 
     async def test_bundled_server_prepares_only_the_weights(self) -> None:
         engine = Path("/engine")
-        assets = await self.installed("hy-mt3", VISION, server=engine)
+        assets = await self.installed("hy-mt3", GEMMA_ID, server=engine)
         self.assertFalse((self.root / ENGINE.name).exists())
-        paths = await assets.prepare("hy-mt3", Event(), (VISION,))
+        paths = await assets.prepare("hy-mt3", Event(), (GEMMA_ID,))
         expected = Paths(
             engine,
             self.root / HY.name,
             Path(),
             Path(),
-            {VISION: self.root / GEMMA.name},
-            self.root / PROJECTOR.name,
+            {GEMMA_ID: self.root / GEMMA.name},
         )
         self.assertEqual(paths, expected)
 
     async def test_every_selected_file_is_verified_before_extraction(self) -> None:
-        assets = await self.installed("hy-mt3", VISION)
-        for item in (HY, GEMMA, PROJECTOR):
+        assets = await self.installed("hy-mt3", GEMMA_ID)
+        for item in (HY, GEMMA):
             with self.subTest(file=item.name):
                 path = self.root / item.name
                 path.write_bytes(b"x" * item.size)
                 with self.assertRaises(ValueError):
-                    await assets.prepare("hy-mt3", Event(), (VISION,))
+                    await assets.prepare("hy-mt3", Event(), (GEMMA_ID,))
                 self.assertEqual(list(self.root.glob("engine-session-*")), [])
                 path.write_bytes(CONTENT[item.name])
         self.assertEqual(self.requests, [])
-        self.assertIsNotNone((await assets.prepare("hy-mt3", Event(), (VISION,))).projector)
+        self.assertIsNotNone((await assets.prepare("hy-mt3", Event(), (GEMMA_ID,))).extra)
 
     async def test_cancelled_preparation_extracts_nothing(self) -> None:
-        assets = await self.installed("hy-mt3", VISION)
+        assets = await self.installed("hy-mt3", GEMMA_ID)
         cancel = Event()
         cancel.set()
         with self.assertRaises(InterruptedError):
-            await assets.prepare("hy-mt3", cancel, (VISION,))
+            await assets.prepare("hy-mt3", cancel, (GEMMA_ID,))
         self.assertEqual(list(self.root.glob("engine-session-*")), [])
 
     async def test_unknown_extra_is_refused(self) -> None:
@@ -200,27 +161,12 @@ class MultiAssetsTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 await assets.prepare("hy-mt3", Event(), (extra,))
 
-    def test_restart_removes_a_partial_projector(self) -> None:
-        partial_file = self.root / f".{PROJECTOR.name}.part"
-        partial_file.write_bytes(b"partial")
+    def test_the_old_picture_model_is_removed(self) -> None:
+        name = catalog.OBSOLETE[0]
+        for path in (self.root / name, self.root / f".{name}.part", self.root / GEMMA.name):
+            path.write_bytes(b"x")
         Assets(self.root)
-        self.assertFalse(partial_file.exists())
-
-
-class PinnedProjectorTest(unittest.TestCase):
-    def test_official_file(self) -> None:
-        self.assertEqual(
-            catalog.PROJECTOR,
-            Artifact(
-                "gemma-4-E2B-it-mmproj.gguf",
-                "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/"
-                "675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B-it-mmproj.gguf",
-                986833664,
-                "021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14",
-            ),
-        )
-        # Vision is an extra download, never a translation model of its own.
-        self.assertNotIn(VISION, catalog.MODELS)
+        self.assertEqual([path.name for path in self.root.iterdir()], [GEMMA.name])
 
 
 # Replies to every request and records its arguments and the last body next to the model.
@@ -254,7 +200,7 @@ socketserver.UnixStreamServer(sys.argv[sys.argv.index("--host") + 1], Handler).s
 """
 
 
-class VisionRuntimeTest(unittest.IsolatedAsyncioTestCase):
+class ServerTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -263,8 +209,8 @@ class VisionRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.server.write_text(SERVER)
         self.server.chmod(0o700)
 
-    async def started(self, model_id: str, projector: Path | None = None) -> LocalRuntime:
-        runtime = LocalRuntime(self.server, self.root / "model.gguf", model_id, projector)
+    async def started(self, model_id: str) -> LocalRuntime:
+        runtime = LocalRuntime(self.server, self.root / "model.gguf", model_id)
         self.addAsyncCleanup(runtime.close)
         await asyncio.wait_for(runtime.start(), TIMEOUT)
         return runtime
@@ -276,39 +222,10 @@ class VisionRuntimeTest(unittest.IsolatedAsyncioTestCase):
         args: list[str] = self.recorded("args")
         return args[args.index(name) + 1]
 
-    async def test_image_is_sent_inline_to_a_model_with_a_projector(self) -> None:
-        projector = self.root / "mmproj.gguf"
-        runtime = await self.started(VISION, projector)
-        self.assertEqual(self.option("--mmproj"), str(projector))
-        self.assertGreaterEqual(int(self.option("-c")), 4096)
-        self.assertEqual(self.option("--reasoning"), "off")
-        self.assertEqual(await runtime.generate("Describe", PNG), "ok")
-        url = f"data:image/png;base64,{base64.b64encode(PNG).decode()}"
-        content = [
-            {"type": "image_url", "image_url": {"url": url}},
-            {"type": "text", "text": "Describe"},
-        ]
-        self.assertEqual(
-            self.recorded("body"), {"messages": [{"role": "user", "content": content}]}
-        )
-
-    async def test_text_only_defaults_are_unchanged(self) -> None:
+    async def test_a_general_model_reads_one_text_at_a_time(self) -> None:
         runtime = await self.started("gemma4-e2b")
-        self.assertNotIn("--mmproj", self.recorded("args"))
         self.assertEqual(self.option("-c"), "2048")
         await runtime.generate("Describe")
         self.assertEqual(
             self.recorded("body"), {"messages": [{"role": "user", "content": "Describe"}]}
         )
-
-    async def test_unusable_images_are_refused_before_sending(self) -> None:
-        text_only = await self.started("gemma4-e2b")
-        with self.assertRaises(ValueError):
-            await text_only.generate("Describe", PNG)
-        await text_only.close()
-        vision = await self.started(VISION, self.root / "mmproj.gguf")
-        for image in (b"", b"\xff\xd8\xff\xe0 private pixels", PNG.ljust(4 * 1024 * 1024 + 1)):
-            with self.subTest(size=len(image)), self.assertRaises(ValueError) as error:
-                await vision.generate("Describe", image)
-            self.assertNotIn("private", str(error.exception))
-        self.assertFalse((self.root / "model.body").exists())

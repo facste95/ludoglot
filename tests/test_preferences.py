@@ -21,21 +21,24 @@ class PreferencesTest(unittest.TestCase):
                 },
                 "consent": True,
                 "imageConsent": True,
-                "story": ["suggest", "autoAdd"],
+                "deep": True,
+                "screens": False,
+                "story": ["review", "characters", "suggest", "setting", "autoAdd"],
                 "visual": ["save"],
                 "display": "replace",
                 "graphics": {"provider": "claude-code", "model": "sonnet", "token": "fake"},
-                "timing": {"graphics": [30000, 90], "ocr": [350, 8]},
+                "timing": {"graphics": [30000, 90], "layout": [0, 90], "ocr": [350, 8]},
             }
             remember(path, ai)
             result = recall(path)
             self.assertEqual(
                 result["translation"], {"provider": "codex", "model": "test", "effort": "high"}
             )
-            # Choices of 0.2.0 stay valid without its graphics analysis.
+            # Choices of older versions stay valid without the analyses of the screen.
             self.assertEqual(result["timing"], {"ocr": [350, 8]})
-            self.assertEqual(result["layout"]["provider"], "claude-code")
-            self.assertNotIn("visual", result)
+            self.assertEqual(result["story"], ["context", "suggest", "autoAdd"])
+            for gone in ("visual", "graphics", "layout", "deep", "screens"):
+                self.assertNotIn(gone, result)
             self.assertNotIn("fake", path.read_text())
             self.assertNotIn("consent", json.dumps(result).lower())
             self.assertEqual(recall(None), {})

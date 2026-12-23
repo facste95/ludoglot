@@ -5,6 +5,7 @@ import unittest
 from collections.abc import Callable
 from typing import Any
 
+from support import settled
 from translate_game import live
 from translate_game.cli import CliError
 
@@ -112,7 +113,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(blocks.items, [])
         self.assertEqual(blocks.outcome(3, 3)["phase"], "translating")
         door.set()
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(self.calls, [KEYS, DOOR])
         self.assertEqual(
             blocks.items,
@@ -135,7 +136,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(started.wait(), TIMEOUT)
         self.confirm(blocks, block(DOOR, TOP), block("Quit", RIGHT))
         release.set()
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(self.calls, ["Quit"])
         self.assertEqual(blocks.items, [translated(DOOR, TOP), translated("Quit", RIGHT)])
 
@@ -152,7 +153,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
                 [block("Continue", TOP), block("Load", LEFT), block(a, RIGHT), block(b, BOTTOM)],
                 snapshot=True,
             )
-            await blocks.wait_for_labels()
+            await settled(blocks)
             self.assertEqual(len(blocks.items), 4)
             blocks.pause()
         self.assertEqual(requests, [["Continue", "Load", "Hint", "More"], ["New hint", "Next"]])
@@ -168,7 +169,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         blocks = self.session(together=True, translate_page=batch, allow_numbers=False)
         lines = [block(f"Item {i}", TOP) for i in range(40)]
         blocks.feed(lines, snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(sizes, [40, 24, 16])
         self.assertEqual(len(blocks.items), 40)
         self.assertFalse(self.calls)
@@ -183,7 +184,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         blocks = self.session(together=True, translate_page=batch, allow_numbers=False)
         lines = [block(str(i).zfill(400), TOP) for i in range(16)]
         blocks.feed(lines, snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(sizes, [3200, 3200])
         self.assertEqual(len(blocks.items), 16)
         self.assertFalse(self.calls)
@@ -391,7 +392,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
                 self.addAsyncCleanup(blocks.close)
                 page = [block(KEYS, TOP)]
                 blocks.feed(page, snapshot=True)
-                await blocks.wait_for_labels()
+                await settled(blocks)
                 self.assertEqual(blocks.items, [])
                 self.assertEqual(blocks.outcome(1, 1)["phase"], "failed")
                 self.assertTrue(blocks.problem)
@@ -399,7 +400,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
                 blocks.pause()
                 del replies[:-1]
                 blocks.feed(page, snapshot=True)
-                await blocks.wait_for_labels()
+                await settled(blocks)
                 self.assertEqual(blocks.items, [block("[ok]", TOP)])
                 self.assertFalse(blocks.problem)
 
@@ -423,7 +424,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(started.wait(), TIMEOUT)
         blocks.pause()
         blocks.feed([block(KEYS, TOP)], snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertFalse(blocks.problem)
         self.assertEqual(blocks.items, [block("new", TOP)])
 
@@ -440,10 +441,10 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         blocks = live.Blocks(translate)
         self.addAsyncCleanup(blocks.close)
         blocks.feed([block(KEYS, TOP)], snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertTrue(blocks.problem)
         blocks.feed([block(KEYS, TOP)], snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(blocks.items, [block("OK", TOP)])
         self.assertFalse(blocks.problem)
 
@@ -459,7 +460,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
 
         blocks = self.session(translate_page=batch, page_from=2)
         blocks.feed([block(KEYS, TOP), block(DOOR, LEFT)], snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertEqual(attempts, 1)
         self.assertEqual(blocks.items, [translated(KEYS, TOP), translated(DOOR, LEFT)])
 
@@ -483,6 +484,6 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(started.wait(), TIMEOUT)
         blocks.pause()
         blocks.feed(page, snapshot=True)
-        await blocks.wait_for_labels()
+        await settled(blocks)
         self.assertFalse(blocks.problem)
         self.assertEqual(blocks.items, [block("new", TOP), block("new", LEFT)])

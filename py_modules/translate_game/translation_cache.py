@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 # Change it when prompts or grouping change, so that old translations are not reused.
-VERSION = 5
+VERSION = 6
 LIMITS = (0, 500, 5000, 20000)
 
 
