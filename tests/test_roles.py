@@ -87,7 +87,7 @@ class FakeRuntime:
 
     async def translate(self, *details: object, **options: object) -> str:
         if not self.starts or self.closed:
-            raise RuntimeError("Modello non avviato")
+            raise RuntimeError("Model not started")
         return await self._reply.reply(f"{details} {options}")
 
     generate = translate
@@ -223,7 +223,7 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.gemini.running)
 
     async def test_failed_analysis_leaves_the_translation_working(self) -> None:
-        self.gemini.error = RuntimeError("Provider non raggiungibile")
+        self.gemini.error = RuntimeError("Provider unreachable")
         roles = await self.started(ai(CLAUDE, GEMINI))
         await self.play(roles, lambda: bool(self.gemini.requests), "request for the analysis")
         for _ in range(SETTLE_STEPS):
@@ -231,7 +231,7 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await roles.translate(DOOR), "da Claude")
 
     async def test_failed_translation_is_not_sent_to_the_other_model(self) -> None:
-        self.claude.error = RuntimeError("Provider non raggiungibile")
+        self.claude.error = RuntimeError("Provider unreachable")
         roles = await self.started(ai(CLAUDE, QWEN))
         with self.assertRaises(RuntimeError):
             await roles.translate(KEYS)
@@ -312,7 +312,7 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
         roles = await self.started(ai(CLAUDE, GEMINI))
         await roles.translate(KEYS)
         await asyncio.sleep(0)
-        self.assertIn("Analisi", roles.warning)
+        self.assertIn("Analysis", roles.warning)
         self.assertNotIn("private", roles.warning)
         await roles.translate(DOOR)
         await asyncio.sleep(0)

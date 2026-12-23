@@ -143,6 +143,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
                 "name": item.name,
                 "url": item.url,
                 "size": item.size,
+                "present": False,
                 "installed": False,
                 "needed": item.size + shared + EXTRACT_SPACE,
             }

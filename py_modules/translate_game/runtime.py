@@ -17,7 +17,7 @@ from .providers import _encoded
 LOAD_TIMEOUT = 120
 HEALTH_TIMEOUT = 2
 HEALTH_INTERVAL = 0.1
-REASONING_MODELS = {"qwen3", "gemma4-e2b", VISION_MODEL}
+REASONING_MODELS = {"qwen3", "qwen3-1.7b", "qwen3-4b", "gemma4-e2b", VISION_MODEL}
 TEXT_CONTEXT = 2048
 VISION_CONTEXT = 4096  # An image takes far more tokens than a subtitle.
 HTTP_OK = (b"HTTP/1.0 200", b"HTTP/1.1 200")
@@ -51,9 +51,9 @@ def _answer(body: bytes) -> str:
         content = json.loads(body)["choices"][0]["message"]["content"]
     except (ValueError, LookupError, TypeError):
         # The decoding error carries the reply, which is private game text.
-        raise RuntimeError("Risposta del modello illeggibile") from None
+        raise RuntimeError("Unreadable model response") from None
     if not isinstance(content, str) or not content.strip():
-        raise RuntimeError("Risposta del modello vuota")
+        raise RuntimeError("Empty model response")
     return content.strip()
 
 
@@ -77,14 +77,14 @@ class LocalRuntime:
     async def start(self) -> None:
         async with self._lock:
             if self._closed:
-                raise RuntimeError("Modello già chiuso")
+                raise RuntimeError("The model is already closed")
             if self._running():
                 return
             try:
                 async with asyncio.timeout(LOAD_TIMEOUT):
                     await self._load()
             except (OSError, TimeoutError) as exc:
-                raise RuntimeError("Avvio del modello non riuscito") from exc
+                raise RuntimeError("Could not start the model") from exc
 
     async def translate(
         self, text: str, language: str, glossary: dict[str, str] | None = None
@@ -93,15 +93,19 @@ class LocalRuntime:
 
     async def generate(self, instruction: str, image: bytes | None = None) -> str:
         if not self._running():
-            raise RuntimeError("Modello non avviato")
+            raise RuntimeError("Model not started")
         if image is not None and self._projector is None:
-            raise ValueError("Il modello non accetta immagini")
+            raise ValueError("The model does not accept images")
         message = {"role": "user", "content": _content(instruction, image)}
-        payload = json.dumps({"messages": [message]}).encode()
+        request: dict[str, Any] = {"messages": [message]}
+        if self._model_id == "hy-mt3":
+            # Use greedy decoding for repeatable menu translations across sessions.
+            request["temperature"] = 0
+        payload = json.dumps(request).encode()
         try:
             body = await self._request("POST", "/v1/chat/completions", payload)
         except OSError as exc:
-            raise RuntimeError("Modello non raggiungibile") from exc
+            raise RuntimeError("Model unreachable") from exc
         return _answer(body)
 
     async def close(self) -> None:
@@ -160,7 +164,7 @@ class LocalRuntime:
                 if self._running():
                     return
             await asyncio.sleep(HEALTH_INTERVAL)
-        raise RuntimeError("Caricamento del modello interrotto")
+        raise RuntimeError("Model loading interrupted")
 
     async def _request(self, method: str, path: str, payload: bytes = b"") -> bytes:
         # HTTP/1.0 rules out chunked replies and ends each one by closing the connection.
@@ -179,7 +183,7 @@ class LocalRuntime:
             writer.close()
         headers, _, body = reply.partition(b"\r\n\r\n")
         if not headers.startswith(HTTP_OK):
-            raise RuntimeError("Richiesta rifiutata dal modello")
+            raise RuntimeError("The model rejected the request")
         return body
 
     async def _stop(self) -> None:

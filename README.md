@@ -1,65 +1,125 @@
-# TranslateGame
+# Ludoglot
 
-Strumento locale di prova per tradurre in tempo reale il testo inglese a schermo di giochi offline, con un solo nucleo Python condiviso tra due interfacce:
+Ludoglot 0.2.0 è uno strumento locale di prova. Traduce sul posto il testo inglese mostrato da un gioco offline o, su macOS, da una finestra qualsiasi. Un solo nucleo Python serve due interfacce.
 
-- **Steam Deck (Decky Loader)** in Gaming Mode tramite pacchetto ZIP locale (`out/TranslateGame.zip`).
-- **macOS Apple Silicon (macOS 14+)** tramite app nativa locale firmata ad hoc (`out/TranslateGame.app`).
+- **Steam Deck (Decky Loader)** in Gaming Mode, con il pacchetto ZIP locale `out/Ludoglot.zip`.
+- **macOS Apple Silicon (macOS 14+)**, con l'app nativa firmata ad hoc `out/Ludoglot.app` e l'archivio `out/Ludoglot-macOS-arm64.zip`.
 
-> **Solo prova locale.** Questo repository non è pronto per distribuzione pubblica né per il Decky Store. Per il codice di TranslateGame non è ancora stata scelta una licenza.
+> **Solo prova locale.** Questo repository non è pronto per la distribuzione pubblica né per il Decky Store. Per il codice di Ludoglot non è ancora stata scelta una licenza.
+
+Le due interfacce sono in inglese. Queste guide riportano i nomi dei comandi come compaiono a schermo. La lingua di arrivo predefinita resta l'italiano.
+
+## Consegna 0.2.0
+
+La compilazione dal sorgente scrive sempre negli stessi percorsi di `out/`. Questa consegna è copiata anche in una cartella con la versione nel nome.
+
+| File in `out/Ludoglot-0.2.0/` | Uso |
+|---|---|
+| `Ludoglot.app` | App macOS pronta da aprire |
+| `Ludoglot-macOS-arm64.zip` | La stessa app in archivio |
+| `Ludoglot.zip` | Plugin per Decky Loader |
+| `SHA256SUMS` | Impronte SHA-256 dei due archivi ZIP |
+
+Per controllare uno dei due ZIP calcola la sua impronta con `shasum -a 256 <file>` e confrontala con la riga corrispondente di `SHA256SUMS`.
+
+Per sapere quale copia stai usando guarda il titolo. Su Mac la finestra principale si chiama **Ludoglot 0.2.0**. Su Deck il pannello mostra **Ludoglot 0.2.0** accanto al nome del gioco. Una copia senza numero di versione nel titolo è una build precedente.
+
+## Passaggio da TranslateGame a Ludoglot
+
+Il progetto si chiamava **TranslateGame**.
+
+- **macOS.** `Ludoglot.app` usa ancora la cartella dati `~/Library/Application Support/TranslateGame/` e il bundle ID `it.translategame.desktop`. Modelli scaricati, profili, glossari, stili e nomi dei profili restano disponibili senza spostare file. Ludoglot non lavora insieme a un'altra copia. Se trova aperta `TranslateGame.app` o un'altra `Ludoglot.app` mostra **Another copy is open** e aspetta. Chiudi l'altra copia e premi **Retry**. Ludoglot non chiude le altre app e all'avvio non sposta né elimina file.
+- **Steam Deck.** Decky assegna le cartelle dati in base al nome del plugin, di solito `~/homebrew/settings/Ludoglot/` e `~/homebrew/data/Ludoglot/`. Ludoglot non legge le vecchie cartelle di `TranslateGame`. Prima di disinstallare il vecchio plugin ferma la sessione e copia a mano le sue cartelle in Desktop Mode. Non tenere attivi i due plugin insieme. I passi sono in [docs/PROVA-DECK.md](docs/PROVA-DECK.md).
 
 ## Prima prova
 
-Sul Mac apri **TranslateGame.app** nella cartella di consegna. Per Vespro scegli la sua finestra, lascia la traduzione locale in italiano, conferma la lettura, premi **Avvia** e torna al gioco. Per un documento scegli **Senza profilo** e **Intera finestra**. Su Steam Deck usa lo ZIP **TranslateGame.zip**. Le due guide in fondo descrivono i passaggi.
+Usa una schermata semplice e ferma con una frase inglese ben leggibile. Resta offline e lascia il modello locale `Hy-MT3 1.8B`.
 
-## Stato delle verifiche
+- **Su macOS.** Apri **Ludoglot.app** e controlla che il titolo riporti **0.2.0**. In **Window** scegli la finestra in **Game or video preview** e lascia **Entire window**. Controlla in **Modes** che la traduzione usi **Hy-MT3 1.8B**. Spunta **Allow reading** nella barra in basso, premi **Start** e riporta in primo piano la finestra scelta.
+- **Su Steam Deck.** Installa `Ludoglot.zip` dalla modalità sviluppatore di Decky Loader e apri un gioco offline. In **Screen** lascia **Entire screen**. Attiva **Confirm offline play**, premi **Start** e chiudi subito il menu Quick Access (`...`).
 
-- **Steam Deck fisico:** non ancora testato su hardware reale. I test automatici sintetici e la prova locale su Mac sono separati dal collaudo su Steam Deck.
-- **macOS Apple Silicon:** eseguiti test automatici sintetici e una prova reale locale **solo offline con Apple Vision + Hy-MT3 1.8B**.
-- **Provider esterni, CLI e altri modelli locali:** nessuna verifica reale ancora eseguita su Google Gemini, Anthropic Claude, OpenAI, server compatibili remoti, Codex CLI, Claude Code CLI, Qwen3 o Gemma 4.
+Se dopo **Start** non compare nulla, controlla prima la versione nel titolo e poi il permesso **Screen Recording** sul Mac. La riga con l'esito dell'ultima lettura dice se il testo non è stato trovato, è stato scartato oppure è ancora in attesa. Le due guide spiegano ogni messaggio.
+
+## Stato delle verifiche e limiti noti
+
+- **Giochi online e *Path of Exile 2*.** La lettura continua di giochi online è fuori perimetro. *Path of Exile 2* è bloccato tramite l'AppID Steam `2694490` e, su macOS, tramite i filtri su `PathOfExile`, `PoE2` e sulle finestre `Wine` senza titolo.
+- **macOS Apple Silicon.** Le prove locali usano finestre sintetiche, comprese una scritta fissa accanto a un contatore animato e una finestra video con i bordi del player. Il modello è `Hy-MT3 1.8B` già installato. La traduzione è stata vista anche sul menu reale di *Disco Elysium* in primo piano, con overlay visibile su **Entire window** e su **Custom**. Non è una copertura completa del gioco.
+- **Servizi esterni.** Dallo stesso menu sono stati provati a parte la richiesta unita di testo e contesto e l'analisi di un'immagine con Claude Code (Haiku e Sonnet) e Codex CLI (GPT-6.3 Astra). Tutti hanno dato risultati utilizzabili. Le API dirette di Anthropic e OpenAI sono state provate solo con testo e immagine sintetici e hanno risposto. Non è stata eseguita una sessione completa con un servizio esterno. Google Gemini e i server compatibili remoti sono coperti solo da test automatici con dati simulati.
+- **Steam Deck fisico.** Non ancora provato su hardware reale. Il plugin è stato provato con Steam simulato sul bundle compilato e sullo ZIP estratto con Python reale e profili isolati. Sul dispositivo restano da verificare gioco offline, controller, contorno dell'area, overlay a menu chiusi, sfarfallio, latenza, RAM e consumo.
+- **Console tramite scheda di acquisizione.** Il ritaglio del video è stato provato solo con una finestra sintetica. Non sono stati provati una scheda HDMI fisica né OBS.
+- **Modelli locali aggiuntivi.** Per `Qwen3 1.7B` e `Qwen3 4B` sono stati verificati solo metadati ufficiali Hugging Face, licenza (`Apache-2.0`), dimensioni e SHA-256. I pesi non sono inclusi nel repository. Per i modelli locali diversi da `Hy-MT3 1.8B` non ci sono prove su giochi.
+- **Windows e Linux desktop.** Le applicazioni desktop per Windows e Linux non sono ancora disponibili.
 
 ## Cosa fa oggi
 
-- **Giochi offline e, su Mac, anche finestre generiche.** la sessione parte solo dopo conferma esplicita. Non legge memoria o file del gioco e non invia input. *Path of Exile 2* (Steam AppID `2694490`) è bloccato.
-- **Lingue:** partenza inglese (`en`); dieci lingue di arrivo selezionabili (`it`, `es`, `fr`, `de`, `pt`, `nl`, `pl`, `tr`, `ja`, `ko`).
-- **Predefinito locale e offline:** traduzione sul dispositivo con `llama.cpp` `b13604` e modelli GGUF scaricati su richiesta da Hugging Face con controllo di dimensione e SHA-256 (`Hy-MT3 1.8B` predefinito, `Qwen3 0.6B`, `Gemma 4 E2B` sperimentale, più il proiettore opzionale `Gemma 4 E2B + visione` da `986.833.664` byte per l'analisi grafica locale). Su Deck è disponibile anche l'installazione **Solo OCR** (`ocr-only`) se nessun ruolo usa un modello locale. Si possono usare più modelli locali insieme, con maggiore consumo di memoria.
-- **Provider opzionali per ruolo:** **Traduzione**, **Analisi del contesto** e **Analisi grafica** sono configurabili in modo indipendente con modello locale, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **Compatibile OpenAI** (incluso Ollama), oppure le CLI locali già installate e autenticate **Codex CLI** (`codex`) e **Claude Code CLI** (`claude`). Nessun failover automatico verso altri servizi.
-- **Analisi narrativa (disattivata per default):** può essere disattivata, unita alla traduzione (`Unisci alla traduzione`, non disponibile con `Hy-MT3` locale) oppure eseguita in background con un riepilogo volatile in RAM (fino a 400 caratteri, può saltare battute se occupata). Offre opzioni indipendenti (personaggi, ambientazione, contesto, glossario, suggerimenti, inserimento automatico facoltativo, coerenza, tono, revisione). Le regole del glossario hanno sempre la precedenza.
-- **Analisi grafica e modalità di visualizzazione (predefinita `Sottotitoli`):** supporta `Sottotitoli` (classico), `Overlay adattivo` e `Sostituzione visiva` prudente (solo testi brevi ad alta confidenza nella fascia letta; se non rientra ripiega su overlay adattivo o sottotitoli; su Deck sospende la cattura per 3,6 s e riprende dopo breve pulizia per evitare di rileggere l'overlay). L'analisi grafica parte dal pulsante manuale a sessione attiva o in automatico al cambio layout, permette di correggere o ripristinare gli stili e salva nel profilo solo i dati di stile se richiesto. Per le immagini con Codex CLI vedi la nota sotto.
-- **Tempi e anti-ripetizione:** intervallo minimo (ms) e timeout massimo (s) configurabili per OCR, traduzione, narrativa e grafica; le battute invariate non generano nuove richieste e le risposte obsolete vengono scartate.
-- **Profili e glossario:** profilo automatico (per giochi identificabili), manuale per nome/AppID oppure `Senza profilo` (nessun dato persistito). Il glossario salva fino a 100 regole per profilo e lingua (conserva originale o traduzione fissa, max 160 caratteri per campo). I profili non salvano mai chiavi API, indirizzi base né consensi.
+- **Giochi offline e, su Mac, finestre generiche.** La sessione parte solo dopo una conferma esplicita. Ludoglot non legge la memoria o i file del gioco e non invia input.
+- **Due sole aree.** Su Mac scegli **Entire window** oppure **Custom**. Su Deck scegli **Entire screen** oppure **Custom**. Su Mac **Custom** apre l'immagine della finestra scelta e trascini il rettangolo con il mouse. `Enter` o **Confirm** applica l'area, `Esc` o **Cancel** la annulla, **Edit area…** la ridisegna. Su Deck **Custom** mostra un contorno sul gioco e quattro cursori in percentuale (**Left**, **Top**, **Width**, **Height**), con **Confirm area** e **Cancel**. Scegliere l'area non avvia alcuna lettura e non invia nulla. OCR e immagini per i modelli restano dentro l'area confermata.
+- **Traduzione sul posto di più blocchi.** L'OCR legge testo e coordinate con Apple Vision su Mac e con Tesseract `5.5.6` su Deck. Le righe vicine diventano paragrafi, fino a 96 blocchi. Numeri isolati e contatori come `FPS`, `CPU`, `GPU`, `°C` e `ms` vengono scartati. Ogni blocco stabile è tradotto nella sua posizione, anche senza un modello visivo. Un numero che cambia non blocca le scritte ferme vicine. Se la traduzione non entra nel riquadro il carattere si riduce e il testo scorre nel proprio riquadro.
+- **Esito dell'ultima lettura.** Durante la sessione una riga dice che cosa è successo all'ultima lettura. Distingue nessun testo, righe scartate, testo che sta ancora cambiando, traduzione in corso, blocchi mostrati, attesa di un nuovo tentativo ed errore. Mostra solo conteggi e messaggi fissi, mai il testo letto. Resta visibile anche quando torni al pannello e la lettura va in pausa.
+- **Aggiornamento automatico senza rileggere le proprie traduzioni.** Su Mac l'overlay è escluso dalla cattura e viene letta solo la finestra scelta. Su Deck il ciclo mostra le traduzioni per circa 3,6 s, poi le toglie e legge di nuovo. Su entrambe le piattaforme la lettura va in pausa quando la finestra o il gioco perde il primo piano o si apre un menu Steam. Si ferma al cambio di gioco, alla chiusura della finestra e alla sospensione.
+- **Lettura manuale.** La modalità predefinita è **Automatic**. Con **Manual** Ludoglot legge una volta sola per ogni comando. La prima pressione traduce, la seconda nasconde la traduzione. Su Mac scegli tra `⌃⌥R`, `⌃⌥G` e `⌃⌥Y`. Su Deck scegli **L4 + R4**, **L5 + R5** oppure **Panel only**, e nel pannello c'è **Translate when the menu closes**. I comandi sono passivi e non inviano input al gioco. Se una lettura manuale non trova blocchi, il comando successivo riprova subito.
+- **Modes.** Una sola sezione riunisce traduzione, analisi del contesto, analisi grafica, preset di lettura, frequenza e tempi massimi. Le opzioni narrative compaiono con il contesto attivo o con il modello unico. Le opzioni grafiche compaiono con la grafica attiva o con il modello unico. In lettura manuale non c'è un intervallo OCR automatico.
+- **Un modello o modelli distinti.** Puoi usare la sola traduzione, un unico modello compatibile per tutto oppure scelte separate. Il modello unico si attiva con **Use this model for context and graphics too** su Mac e **One model for everything** su Deck. È disponibile con i servizi esterni, con le CLI e con `Gemma 4 E2B` locale.
+- **Quante richieste partono.** Con **Combine with translation**, o con il modello unico, traduzione e analisi narrativa viaggiano nella stessa richiesta per ogni blocco di testo non già in cache. Puoi anche scegliere lo stesso servizio due volte in ruoli separati. In quel caso le richieste di contesto restano separate dalla traduzione. Partono solo quando l'analisi è attiva e prevista dai tempi scelti. Non c'è un numero fisso di richieste per riga. L'analisi grafica, quando serve, è una richiesta immagine a parte, anche con il modello unico. Se l'immagine va a un servizio esterno o a una CLI serve un consenso separato e possono esserci costi o consumo di quota. Con un modello locale non servono consensi di invio all'esterno e non ci sono costi esterni. Restano richiesti in locale **Allow reading** su Mac e **Confirm offline play** su Deck.
+- **Catalogo locale.** Il motore è `llama.cpp` `b13604`. I pesi GGUF si scaricano solo su richiesta da Hugging Face, con verifica di dimensione e SHA-256.
+  - `Hy-MT3 1.8B` (~1,35 GB, predefinito, solo traduzione)
+  - `Qwen3 0.6B` (~639 MB)
+  - `Qwen3 1.7B` (~1,83 GB, metadati verificati)
+  - `Qwen3 4B` (~2,50 GB, metadati verificati)
+  - `Gemma 4 E2B` (~3,35 GB, sperimentale) e il proiettore opzionale `Gemma 4 E2B + vision` (+~987 MB per l'analisi grafica locale)
+  - Su Deck è disponibile anche il solo OCR inglese (~17,4 MB) quando nessun ruolo è locale.
 
-La prima versione tratta il testo letto come un blocco. Se ci sono più aree, sceglie lo stile della regione più adatta. Non sostituisce simultaneamente tutte le scritte dello schermo.
+  La rimozione di un modello chiede conferma. È bloccata durante un download o una sessione attiva e rifiuta percorsi fuori catalogo e link simbolici.
+- **Preset di lettura.** **Fast**, **Balanced** e **Power saver** cambiano intervalli e tempi massimi senza toccare modelli, glossario o area. Un preset cambia i tempi di tutti i ruoli, anche di quelli spenti. I singoli valori restano modificabili.
+- **OCR su Mac.** Apple Vision parte in modalità rapida. **Accurate OCR for small text** è facoltativo e la prima lettura può richiedere più tempo. Se la lettura non risponde, disattivalo e riapri Ludoglot.
+- **Glossario con tre elenchi.** **My rules** contiene le regole che hai scritto o confermato. **Added by the model** contiene i termini aggiunti dal modello quando è attivo **Add suggestions automatically**. **Suggestions** contiene le proposte non ancora accettate. Il modello non può sostituire una tua regola. Per fare tua una voce del modello usa **Pin** e poi **Save** su Mac, oppure **Save as my rule** su Deck. I termini salvati dalle versioni precedenti restano tra le tue regole. Ogni profilo e lingua ha fino a 100 regole da 160 caratteri per campo.
+- **Stili salvati per profilo.** Con l'analisi grafica attiva e un profilo scelto, gli stili riconosciuti vengono salvati e riusati alla riapertura. Nei profili nuovi il salvataggio parte attivo. Se avevi già disattivato **Save styles to profile** o **Reuse styles**, la scelta salvata viene rispettata. Ogni disposizione raccoglie regioni di tipo diverso, per esempio dialogo, menu, nome, descrizione e scelta. Ogni regione ha una sua anteprima di esempio e si può modificare o rimuovere. Una correzione manuale vale solo per la regione modificata. Lo stile imita in modo approssimato famiglia di carattere, dimensione, colori, allineamento e posizione. Se la combinazione di colori è poco leggibile prevale il contrasto. Per gli stili non vengono salvate immagini né dialoghi del gioco.
+- **Profili.** Il profilo è automatico per i giochi riconosciuti, scelto per nome su Mac oppure un profilo Steam salvato su Deck. Con **No profile** glossario e stili restano in memoria e non vengono scritti su disco. I profili non salvano chiavi API, indirizzi né consensi.
+- **CLI locali (`codex`, `claude`).** Vengono eseguite dai soli percorsi standard, in una cartella temporanea isolata, senza shell, strumenti, subagent o allegati automatici. **Stop** termina l'intero gruppo di processi.
+- **Lingue.** La lingua di partenza è l'inglese. Le lingue di arrivo sono dieci (`it`, `es`, `fr`, `de`, `pt`, `nl`, `pl`, `tr`, `ja`, `ko`). Anche le istruzioni interne ai modelli sono in inglese.
+
+## Console in una finestra di anteprima
+
+Ludoglot non apre un ingresso HDMI e non usa la videocamera. Legge il video che un altro programma mostra già in una finestra.
+
+1. Collega la console a una scheda di acquisizione.
+2. Apri l'anteprima in OBS o nel visualizzatore della scheda e portala in primo piano.
+3. Scegli quella finestra come sorgente. Su Mac la trovi in **Game or video preview**.
+4. Con **Custom** ritaglia il solo video ed escludi bordi e comandi del player.
+
+La traduzione compare solo sul dispositivo che esegue Ludoglot, non sul televisore. Su Deck il programma di anteprima deve girare in Gaming Mode ed essere riconosciuto da Steam e Gamescope come app attiva. Il percorso non è stato provato con una scheda fisica.
 
 ## Privacy, consensi e servizi esterni
 
-- **Modalità locale predefinita:** dopo l'installazione dei file locali, la traduzione funziona senza rete e senza salvare dialoghi o schermate su disco o nei log.
-- **Consensi separati per sessione:** l'invio di testo e l'invio di immagini richiedono conferme distinte, valide per una sola sessione e azzerate a ogni modifica. Le API e le CLI possono generare costi e seguono i termini del rispettivo fornitore.
-- **Chiavi solo in RAM:** le chiavi API e i token restano solo in memoria fino allo scaricamento del plugin, alla chiusura dell'app o allo svuotamento del campo. Non vengono salvati su disco, nei profili o negli URL. Non c'è garanzia che componenti di terze parti (Decky o Steam) non registrino log locali: nelle prove iniziali usa solo chiavi fittizie.
-- **`Carica modelli`:** contatta il provider scelto anche prima di `Avvia`, senza inviare dialoghi. L'elenco restituito può essere incompleto; puoi sempre scrivere l'ID del modello a mano verificandone la compatibilità presso il fornitore.
-- **Rete e HTTPS:** i servizi cloud usano endpoint fissi in HTTPS. Per i server compatibili, HTTP è consentito solo su `localhost` o indirizzi IP privati di rete locale **e senza token** (il testo viaggia in chiaro in LAN); fuori dalla rete locale o con token serve HTTPS.
-- **CLI esterne (`codex`, `claude`):** usano l'installazione locale già autenticata nei percorsi standard, senza campo token e senza eseguire shell o istruzioni nel testo del gioco. Per l'invio di immagini, Codex riceve un PNG temporaneo in una cartella privata rimosso subito dopo la chiamata. Non c'è garanzia sulla copertura del piano/abbonamento né sull'assenza di log presso i fornitori.
+- **Modalità locale predefinita.** Dopo l'installazione dei file locali la traduzione funziona offline. Dialoghi e schermate non vengono salvati su disco né nei log.
+- **Consensi separati per sessione.** Vicino a **Start** vedi l'area attiva e i servizi che riceveranno dati. L'invio di testo, glossario e contesto e l'invio di immagini hanno due consensi distinti. Il consenso per il testo serve solo se traduzione o contesto usano un servizio esterno o una CLI. Quello per le immagini serve solo se la grafica viene inviata all'esterno. Un modello locale non richiede consensi di invio all'esterno né costi esterni. Restano richiesti in locale **Allow reading** su Mac e **Confirm offline play** su Deck. I consensi valgono per una sola sessione e si azzerano quando cambi area, servizio, modello, collegamento o profilo, senza perdere le scelte fatte. API e CLI possono avere costi e seguono i termini del fornitore.
+- **Chiavi solo in memoria.** Chiavi API e token restano in memoria fino alla chiusura dell'app, allo scaricamento del plugin o allo svuotamento del campo. Non finiscono su disco, nei profili o negli URL. Non c'è garanzia che Decky o Steam non scrivano log locali. Nelle prime prove usa solo chiavi fittizie.
+- **`Load models`.** Contatta il servizio scelto anche prima di **Start**, senza inviare dialoghi. L'elenco può essere incompleto e puoi sempre scrivere l'ID del modello a mano.
+- **Rete e HTTPS.** I servizi cloud usano endpoint fissi in HTTPS. Per i server compatibili OpenAI (`/v1`) HTTP è ammesso solo su `localhost` o su indirizzi privati di rete locale e senza token. In quel caso il testo viaggia in chiaro nella rete locale. Fuori dalla rete locale o con un token serve HTTPS.
+- **CLI esterne.** Usano l'installazione locale già autenticata, senza campo token. Per le immagini Codex riceve un PNG temporaneo in una cartella privata, rimosso a fine chiamata. Claude Code riceve il PNG in memoria. Non c'è garanzia sulla copertura dell'abbonamento né sull'assenza di log presso i fornitori.
 
 ## Documentazione
 
-- [Guida Steam Deck e scheda di collaudo](docs/PROVA-DECK.md) — installazione ZIP locale, fonti e dimensioni, uso con controller, avvisi SteamOS/Gamescope, rimozione e scheda misure in bianco.
-- [Guida macOS Apple Silicon](docs/PROVA-MAC.md) — compilazione ad hoc, permessi, scorciatoia `Ctrl+Option+T`, profili, pagine lunghe, percorsi e collaudo locale.
-- [Componenti di terze parti e licenze](THIRD_PARTY.md) — dipendenze dal lockfile, artefatti scaricati su richiesta e avvisi LGPL-2.1 ([docs/LGPL-2.1.txt](docs/LGPL-2.1.txt)).
+- [Guida Steam Deck e scheda di collaudo](docs/PROVA-DECK.md). Installazione dello ZIP, passaggio da `TranslateGame`, catalogo, area con controller, **Modes**, glossario, stili, risoluzione dei problemi e scheda misure in bianco.
+- [Guida macOS Apple Silicon](docs/PROVA-MAC.md). Versione pronta, compilazione, permessi, area, **Modes**, glossario, stili, anteprima video e collaudo locale.
+- [Componenti di terze parti e licenze](THIRD_PARTY.md). Dipendenze dal lockfile, artefatti scaricati su richiesta con SHA-256 e avvisi LGPL-2.1 ([docs/LGPL-2.1.txt](docs/LGPL-2.1.txt)).
 
-Riferimenti di contesto: [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader), [Gamescope #2641](https://github.com/ValveSoftware/gamescope/issues/2641) e l'esempio video multi-area al [minuto 24:23](https://www.youtube.com/watch?v=L9zU41Y2qB8&t=1463s) (senza pubblicare contenuti di gioco).
+Riferimenti di contesto. [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) e [Gamescope #2641](https://github.com/ValveSoftware/gamescope/issues/2641).
 
 ## Sviluppo e verifiche locali
 
-Requisiti di sviluppo: **Node.js 26**, **uv** (gestisce Python **3.12** isolato con `ruff` e `mypy` per i controlli) e **Python 3.11+** come target runtime del plugin.
+Per lo sviluppo servono **Node.js 26** e **uv**, che gestisce Python **3.12** isolato con `ruff` e `mypy`. Il plugin gira con **Python 3.11+**.
 
 ```bash
 npm ci
 npm run check
 ```
 
-`npm run check` esegue:
-1. Lint TypeScript/JS (`biome`) e Python (`ruff check`, `ruff format --check`).
-2. Controllo tipi (`tsc --noEmit` e `mypy`).
-3. Bundle frontend (`rollup`) e creazione dello ZIP ripetibile `out/TranslateGame.zip` (`scripts/build_zip.py`).
-4. Test automatici JS (`node --experimental-strip-types --test`) e Python (`unittest`), con server, OCR ed eseguibili sintetici.
+`npm run check` esegue questi passi.
 
-Per compilare e provare l'app macOS locale vedi [docs/PROVA-MAC.md](docs/PROVA-MAC.md).
+1. Lint TypeScript e JS (`biome`) e Python (`ruff check`, `ruff format --check`).
+2. Controllo dei tipi (`tsc --noEmit` e `mypy`).
+3. Bundle del frontend (`rollup`) e creazione dello ZIP ripetibile `out/Ludoglot.zip` (`scripts/build_zip.py`).
+4. Test automatici JS (`node --experimental-strip-types --test`) e Python (`unittest`), con server, OCR, catture ed eseguibili CLI simulati.
+
+Per compilare e verificare l'app macOS vedi [docs/PROVA-MAC.md](docs/PROVA-MAC.md).

@@ -1,15 +1,17 @@
-"""Picture and main text area of one captured band. Pixels stay in memory."""
+"""Picture and text areas of one captured frame. Pixels stay in memory."""
 
 import struct
 import zlib
 from collections import Counter
+from typing import Any
 
-from .capture import BAND_HEIGHT, FRAME_BYTES, RGB_BYTES, WIDTH
+from .capture import BAND_HEIGHT, FRAME_BYTES, RGB_CHANNELS, WIDTH
 from .providers import PNG_SIGNATURE
 
-STRIDE = WIDTH * RGB_BYTES // FRAME_BYTES
-PNG_HEADER = struct.pack(">IIBBBBB", WIDTH, BAND_HEIGHT, 8, 2, 0, 0, 0)  # 8 bit RGB.
 NO_FILTER = b"\0"
+
+TSV_COLUMNS = 12
+WORD_LEVEL = "5"  # Rows of other levels describe pages, blocks, paragraphs and lines.
 
 SAMPLE_STEP = 5  # Pixels between samples. Text strokes still change many of them.
 # The band divides into a power of two cells per side, so box fractions are exact.
@@ -29,19 +31,48 @@ def _chunk(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", checksum)
 
 
-def picture(pixels: bytes) -> bytes:
-    """Encode the RGB pixels of one band as PNG."""
-    if len(pixels) != RGB_BYTES:
-        raise ValueError("Immagine non valida")
+def picture(pixels: bytes, width: int = WIDTH, height: int = BAND_HEIGHT) -> bytes:
+    """Encode the RGB pixels of one frame as PNG."""
+    stride = width * RGB_CHANNELS
+    if len(pixels) != stride * height:
+        raise ValueError("Invalid image")
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)  # 8 bit RGB.
     rows = b"".join(
-        NO_FILTER + pixels[start : start + STRIDE] for start in range(0, RGB_BYTES, STRIDE)
+        NO_FILTER + pixels[start : start + stride] for start in range(0, len(pixels), stride)
     )
     return (
         PNG_SIGNATURE
-        + _chunk(b"IHDR", PNG_HEADER)
+        + _chunk(b"IHDR", header)
         + _chunk(b"IDAT", zlib.compress(rows))
         + _chunk(b"IEND", b"")
     )
+
+
+def lines(tsv: str, width: int, height: int) -> list[dict[str, Any]]:
+    """Join the words of a Tesseract TSV into lines, in the order of the TSV.
+
+    Each line has its text and its box, [x, y, width, height] as fractions of the frame.
+    """
+    found: dict[tuple[str, ...], list[tuple[str, int, int, int, int]]] = {}
+    for row in tsv.split("\n"):
+        cells = row.split("\t", TSV_COLUMNS - 1)
+        if len(cells) < TSV_COLUMNS or cells[0] != WORD_LEVEL or not cells[-1].strip():
+            continue
+        left, top, across, down = map(int, cells[6:10])
+        word = (cells[-1].strip(), left, top, left + across, top + down)
+        found.setdefault(tuple(cells[1:5]), []).append(word)
+    result = []
+    for words in found.values():
+        texts, lefts, tops, rights, bottoms = zip(*words, strict=True)
+        left, top = min(lefts), min(tops)
+        box = [
+            left / width,
+            top / height,
+            (max(rights) - left) / width,
+            (max(bottoms) - top) / height,
+        ]
+        result.append({"text": " ".join(texts), "box": box})
+    return result
 
 
 def _changes(gray: bytes) -> Counter[Cell]:

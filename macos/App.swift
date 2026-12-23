@@ -38,11 +38,15 @@ struct MacModel: Identifiable {
   let name: String
   let size: Int
   let installed: Bool
+  let present: Bool
 }
 struct Term: Identifiable {
-  let id = UUID()
-  var source: String
-  var target: String
+  private(set) var id = UUID()
+  // Keep the row in its section until the user finishes typing.
+  var source: String { didSet { if source != oldValue { edited = true } } }
+  var target: String { didSet { if target != oldValue { edited = true } } }
+  var automatic = false
+  private(set) var edited = false
 }
 
 @MainActor final class MacState: ObservableObject {
@@ -50,20 +54,27 @@ struct Term: Identifiable {
   @Published var selected: UInt32 = 0 {
     didSet {
       guard oldValue != selected else { return }
+      lastOutcome = ""
+      status =
+        game == nil ? "Choose a window to get started." : "Allow reading to start."
       mode = game?.automatic.isEmpty == false ? "auto" : "none"
-      band = mode == "none" ? "whole" : "bottom"
+      band = "whole"
+      area = Selection.unit
       profileName = ""
       reload()
     }
   }
-  @Published var languages = ["it": "Italiano"]
-  @Published var target = "it" { didSet { reload() } }
+  @Published var languages = ["it": "Italian"]
+  @Published var target = "it" { didSet { if oldValue != target { reload() } } }
   @Published var mode = "none" { didSet { reload() } }
   @Published var savedProfiles = UserDefaults.standard.stringArray(forKey: "namedProfiles") ?? []
   @Published var profileName = "" { didSet { reload() } }
-  @Published var band = "bottom" { didSet { revoke() } }
-  @Published var position = "top" { didSet { revoke() } }
+  @Published var area = Selection.unit { didSet { revoke() } }
+  @Published var band = "whole" { didSet { revoke() } }
   @Published var delay = 5 { didSet { revoke() } }
+  @Published var accurateOCR = false { didSet { revoke() } }
+  @Published var manual = false { didSet { revoke() } }
+  @Published var readKey = HotKey.r
   @Published var offline = false
   @Published var consent = false
   @Published private var translator = MacChoice(provider: "local", model: "hy-mt3")
@@ -71,6 +82,10 @@ struct Term: Identifiable {
   @Published var extras = Extras() { didSet { revoke() } }
   @Published var imageConsent = false
   @Published var regions: [Message] = []
+  @Published private(set) var library: [String: [Message]] = [:]
+  @Published private(set) var stylesUnavailable = false
+  @Published private var styleRequest: UUID?
+  var savingStyles: Bool { styleRequest != nil }
   @Published var layout = ""
   @Published var suggestions: [String: String] = [:]
   @Published private var visualModel = MacChoice(provider: "off")
@@ -83,12 +98,17 @@ struct Term: Identifiable {
       revoke()
     }
   }
+  @Published var linked = false { didSet { revoke() } }
+  var canLink: Bool { translation.remote || translation.model == "gemma4-e2b" }
+  var effectiveGraphics: MacChoice { linked ? translation : graphics }
+  var effectiveAnalysis: MacChoice { linked ? MacChoice(provider: "joint") : analysis }
   var canJoin: Bool { translation.remote || translation.model != "hy-mt3" }
-  var visualEnabled: Bool { extras.display != "classic" && graphics.provider != "off" }
-  var needsImages: Bool { visualEnabled && graphics.remote }
+  var visualEnabled: Bool { extras.display != "classic" && effectiveGraphics.provider != "off" }
+  var needsImages: Bool { visualEnabled && effectiveGraphics.remote }
   var required: Set<String> {
-    var models = Set([translation, analysis].filter { $0.provider == "local" }.map { $0.model })
-    if visualEnabled && graphics.provider == "local" {
+    var models = Set(
+      [translation, effectiveAnalysis].filter { $0.provider == "local" }.map { $0.model })
+    if visualEnabled && effectiveGraphics.provider == "local" {
       models.remove("gemma4-e2b")
       models.insert("gemma-vision")
     }
@@ -100,10 +120,10 @@ struct Term: Identifiable {
       var choice = newValue
       choice.changed(from: translator, local: "hy-mt3")
       if translator.remote != choice.remote {
-        extras.timing["translation"] = choice.remote ? [1000, 60] : [0, 25]
+        extras.changeProvider(fromRemote: translator.remote, preset: activePreset)
       }
       translator = choice
-      if !canJoin && analyst.provider == "joint" { analyst = MacChoice(provider: "off") }
+      if !canLink { linked = false }
       revoke()
     }
   }
@@ -121,24 +141,73 @@ struct Term: Identifiable {
   @Published var active = false
   @Published var busy = false
   @Published var progress = 0.0
-  @Published var status = "Scegli una finestra per iniziare."
+  private var keepNoticeOnPause = false
+  @Published var status = "Choose a window to get started." {
+    didSet { keepNoticeOnPause = false }
+  }
+  private func showNotice(_ message: String) {
+    status = message
+    keepNoticeOnPause = true
+  }
+  @Published private(set) var lastOutcome = ""
   @Published var permission = CGPreflightScreenCaptureAccess()
   @Published var shortcut = ""
   @Published var listing = false
 
-  let engine = Engine()
-  let overlay = SubtitlePanel()
+  let engine: Engine
+  /// The current state of the session window and whether it has the focus.
+  var locate: (GameWindow) -> (GameWindow, Bool)? = MacState.find
+  var scan = WindowOCR.scan
+  private static func anotherInstance() -> Bool {
+    guard let id = Bundle.main.bundleIdentifier else { return false }
+    return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+      .contains { $0.processIdentifier != getpid() && !$0.isTerminated }
+  }
+  var duplicate: () -> Bool = MacState.anotherInstance
+  @Published private(set) var otherCopy = false
+
+  @discardableResult
+  func checkCopies() -> Bool {
+    let conflict = duplicate()
+    guard conflict != otherCopy else { return !conflict }
+    otherCopy = conflict
+    if otherCopy {
+      if active { stop() }
+      if busy { cancelInstall() }
+      revoke()
+    }
+    return !otherCopy
+  }
+
+  let pageOverlay = PageOverlay()
   private var hotkey: Shortcut?
+  private var readShortcut: Shortcut?
+  private var idleStatus = ""  // Shown in manual mode while no translation is requested.
   private var timer: Timer?
   private var profileVersion = 0
-  private var loadingProfile = false
+  @Published private var loadingProfile = false
+  @Published private(set) var syncingTerms = false
+  enum GlossaryAccess { case ready, stale, repair }
+  @Published private(set) var glossaryAccess = GlossaryAccess.ready
+  var editingLocked: Bool {
+    active || savingStyles || loadingProfile || syncingTerms || glossaryAccess == .stale
+  }
+  var proposals: [String: String] {
+    let used = Set(terms.map { $0.source.lowercased() })
+    return suggestions.filter { !used.contains($0.key.lowercased()) }
+  }
   private var generation = 0
-  private var reading = false
+  // A cancelled read still occupies Vision until it returns, even across sessions.
+  private var scanVersion: Int?
+  // A local failure or pause can leave the engine with the previous page's counters.
+  private var outcomeIsCurrent = false
   private var pending = false
   private var paused = true
   private var ready = false
   private var deadline = Date()
   private var sessionWindow: GameWindow?
+  init(engine: Engine? = nil) { self.engine = engine ?? Engine() }
+
   var game: GameWindow? { windows.first { $0.id == selected } }
   var profile: String {
     if mode == "auto" { return game?.automatic ?? "" }
@@ -147,17 +216,32 @@ struct Term: Identifiable {
   }
   var managed: String {
     if translation.provider == "local" { return translation.model }
-    return analysis.provider == "local" ? analysis.model : ""
+    return effectiveAnalysis.provider == "local" ? effectiveAnalysis.model : ""
   }
-  var needsConsent: Bool { translation.remote || analysis.remote }
+  var needsConsent: Bool { translation.remote || effectiveAnalysis.remote }
+  var configurationIssue: String? {
+    if mode == "manual" && profile.isEmpty { return "Enter a profile name." }
+    if glossaryAccess != .ready { return "Check the glossary or choose another profile." }
+    if effectiveAnalysis.provider == "joint" && !canJoin {
+      return "Hy-MT3 only translates. Choose another model for context."
+    }
+    if !translation.valid || !effectiveAnalysis.valid || (visualEnabled && !effectiveGraphics.valid)
+      || (linked && !canLink)
+    {
+      return "Finish setup in Modes."
+    }
+    let missing = required.subtracting(models.filter { $0.installed }.map { $0.id })
+    if !missing.isEmpty {
+      let names = models.filter { missing.contains($0.id) }.map { $0.name }
+      return names.isEmpty
+        ? "Check the model list in Modes."
+        : "Install in Modes · " + names.joined(separator: ", ")
+    }
+    return nil
+  }
   var canStart: Bool {
-    guard permission, game != nil, offline, !busy, !active, !listing, !loadingProfile,
-      !needsConsent || consent, translation.valid, analysis.valid,
-      mode != "manual" || !profile.isEmpty
-    else { return false }
-    if visualEnabled && (!graphics.valid || (graphics.remote && !imageConsent)) { return false }
-    if analysis.provider == "joint" && !canJoin { return false }
-    return required.isSubset(of: Set(models.filter { $0.installed }.map { $0.id }))
+    permission && game != nil && offline && !busy && !listing && !editingLocked
+      && (!needsConsent || consent) && (!needsImages || imageConsent) && configurationIssue == nil
   }
   private func revoke() {
     imageConsent = false
@@ -165,24 +249,115 @@ struct Term: Identifiable {
     consent = false
   }
   private var sendPicture = false
-  private var lastSource = ""
-  private var page = 0
-  private var readings = 0
-  private var pageShown: Date?
   private var nextRead = Date.distantPast
-  func analyze() {
-    guard active, visualEnabled else { return }
-    engine.send("analyze")
-    status = "Analisi richiesta. Torna alla finestra scelta."
+  func preset(_ name: String) {
+    extras.timing = Extras.pace(name, remote: translation.remote)
   }
-  func correct(_ items: [Message]) {
-    guard active else { return }
-    engine.send("correct", ["layout": layout, "regions": items]) { reply in
-      self.status =
-        reply["ok"] as? Bool == true ? "Stili aggiornati." : "Verifica i valori dello stile."
-      if reply["ok"] as? Bool == true { self.regions = items }
+
+  func selectArea() {
+    guard !active, permission, let source = game, let host = NSApp.mainWindow else { return }
+    let unavailable = "Window unavailable. Refresh the list."
+    guard let (target, _) = locate(source) else {
+      status = unavailable
+      return
+    }
+    revoke()
+    // Show a frozen copy of only the selected surface so other windows cannot
+    // obscure the choice. This local preview never reaches the model.
+    guard let frame = selectedFrame(target.id) else {
+      status = "Could not read the window. Check Screen Recording permission."
+      return
+    }
+    let picker = AreaPicker(target: target) { [weak self] crop in
+      guard let self, let crop, selected == target.id else { return }
+      guard locate(target) != nil else {
+        status = unavailable
+        return
+      }
+      area = crop
+      band = "custom"
+      status = "Area selected."
+    }
+    picker.preview = NSImage(cgImage: frame, size: target.frame.size)
+    picker.present(previous: band == "custom" ? area : nil)
+    host.makeKeyAndOrderFront(nil)
+  }
+
+  func uninstall(_ model: String) {
+    guard checkCopies(), !busy, !active else { return }
+    busy = true
+    engine.send("uninstall", ["model": model]) { reply in
+      self.busy = false
+      self.status = reply["ok"] as? Bool == true ? "Model removed." : "Could not remove the model."
+      self.catalog()
     }
   }
+
+  func analyze() {
+    guard active, visualEnabled else { return }
+    engine.send("analyze") { reply in
+      if reply["ok"] as? Bool == true { self.sendPicture = true }
+    }
+    showNotice("Analysis requested. Return to the selected window.")
+  }
+  private func readStyles(_ reply: Message) {
+    stylesUnavailable = reply["stylesUnavailable"] as? Bool == true
+    library = reply["styles"] as? [String: [Message]] ?? [:]
+  }
+
+  private static func edited(_ previous: [Message], index: Int?, style: Message?) -> [Message]? {
+    guard let index else { return [] }
+    guard previous.indices.contains(index) else { return nil }
+    var items = previous
+    if var style {
+      style["confidence"] = 1.0
+      items[index] = style
+    } else {
+      items.remove(at: index)
+    }
+    return items
+  }
+
+  /// Send the values shown when the editor opened so a delayed draft cannot replace a new estimate.
+  func updateStyle(_ key: String, previous: [Message], index: Int?, style: Message?) {
+    guard !savingStyles, checkCopies(), !key.isEmpty else { return }
+    let live = active
+    if live {
+      guard key == layout else { return }
+    } else {
+      guard !editingLocked, !profile.isEmpty, !stylesUnavailable else { return }
+    }
+    guard let current = live ? regions : library[key], !current.isEmpty,
+      NSArray(array: current).isEqual(to: previous)
+    else { return }
+    guard let items = Self.edited(previous, index: index, style: style) else { return }
+    let request = UUID()
+    var payload: Message = ["layout": key, "regions": items, "previous": previous]
+    if !live { payload["profile"] = profile }
+    styleRequest = request
+    engine.send(live ? "correct" : "save_styles", payload) { [weak self] reply in
+      guard let self else { return }
+      guard self.styleRequest == request else {
+        if !live, reply["ok"] as? Bool != true, !self.active, !self.savingStyles {
+          self.status = "Could not save styles for the previous profile."
+        }
+        return
+      }
+      self.styleRequest = nil
+      guard reply["ok"] as? Bool == true else {
+        self.showNotice("Check the values or reselect the profile if its styles changed.")
+        return
+      }
+      if live {
+        guard self.layout == key else { return }
+        self.regions = items
+      } else {
+        self.readStyles(reply)
+      }
+      self.showNotice("Styles updated.")
+    }
+  }
+
   private func restore(_ data: Message) {
     func choice(_ name: String, _ fallback: MacChoice) -> MacChoice {
       guard let c = data[name] as? [String: String], let provider = c["provider"] else {
@@ -199,32 +374,40 @@ struct Term: Identifiable {
     translator = choice("translation", MacChoice(provider: "local", model: "hy-mt3"))
     analyst = choice("analysis", MacChoice(provider: "off"))
     visualModel = choice("graphics", MacChoice(provider: "off"))
+    // A profile saved before visual options existed keeps its initial defaults.
+    let visual = extras.visual
     extras = Extras()
+    extras.visual = visual
     extras.restore(data)
+    extras.display = "replace"
+    linked = data["linked"] as? Bool == true && canLink
   }
 
   func open() {
     engine.failure = { [weak self] in
       guard let self else { return }
+      self.loadingProfile = false
+      self.syncingTerms = false
       self.reset()
-      self.status = "Motore non disponibile. Riapri TranslateGame."
+      self.status = "Engine unavailable. Reopen Ludoglot."
     }
     do { try engine.launch() } catch {
       engine.failure?()
       return
     }
-    hotkey = Shortcut { [weak self] in
+    hotkey = Shortcut(.t) { [weak self] in
       guard let self else { return }
       if self.active {
         self.stop()
-      } else if self.canStart {
-        self.start()
-      } else {
+        return
+      }
+      self.start()
+      if !self.active {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
       }
     }
-    if hotkey?.registered == true { shortcut = "⌃⌥T" }
+    if hotkey?.registered == true { shortcut = HotKey.t.label }
     refresh()
     catalog()
     NSWorkspace.shared.notificationCenter.addObserver(
@@ -242,7 +425,7 @@ struct Term: Identifiable {
     _ = CGRequestScreenCaptureAccess()
     refresh()
     if !permission {
-      status = "Consenti la registrazione schermo in Privacy e sicurezza e riapri TranslateGame."
+      status = "Allow Screen Recording in Privacy & Security, then reopen Ludoglot."
       if let url = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
       {
@@ -259,17 +442,19 @@ struct Term: Identifiable {
         items.append(vision)
       }
       let names = [
+        "qwen3-1.7b": "Qwen3 1.7B", "qwen3-4b": "Qwen3 4B",
         "hy-mt3": "Hy-MT3 1.8B", "qwen3": "Qwen3 0.6B", "gemma4-e2b": "Gemma 4 E2B",
-        "gemma-vision": "Gemma 4 E2B + visione",
+        "gemma-vision": "Gemma 4 E2B + vision",
       ]
       self.models = items.compactMap { row in
         guard let id = row["id"] as? String, let size = row["size"] as? Int else { return nil }
         return MacModel(
-          id: id, name: names[id] ?? id, size: size, installed: row["installed"] as? Bool == true)
+          id: id, name: names[id] ?? id, size: size, installed: row["installed"] as? Bool == true,
+          present: row["present"] as? Bool == true)
       }
-      let it = Locale(identifier: "it")
+      let english = Locale(identifier: "en")
       for key in reply["targets"] as? [String] ?? [] {
-        self.languages[key] = it.localizedString(forLanguageCode: key)?.capitalized ?? key
+        self.languages[key] = english.localizedString(forLanguageCode: key)?.capitalized ?? key
       }
       if self.busy { self.status = reply["message"] as? String ?? "" }
       self.busy = reply["busy"] as? Bool == true
@@ -278,7 +463,7 @@ struct Term: Identifiable {
     }
   }
   func install(_ model: String) {
-    guard !busy, required.contains(model), !active else { return }
+    guard checkCopies(), !busy, models.contains(where: { $0.id == model }), !active else { return }
     busy = true
     progress = 0
     engine.send("install", ["model": model]) { _ in self.catalog() }
@@ -288,7 +473,7 @@ struct Term: Identifiable {
     guard !listing, !active else { return }
     let choice = visual ? graphics : isAnalysis ? analysis : translation
     listing = true
-    status = "Lettura dei modelli…"
+    status = "Loading models…"
     engine.send("models", ["choice": choice.json]) { reply in
       self.listing = false
       guard
@@ -307,40 +492,106 @@ struct Term: Identifiable {
       }
       self.status =
         list.isEmpty
-        ? "Nessun modello disponibile. Verifica la chiave o inserisci l’ID." : "Elenco aggiornato."
+        ? "No models available. Check the key or enter a model ID." : "Model list updated."
     }
   }
 
   private var lastProfile = ""
+  // Options belong to the profile. A glossary failure only affects one language.
+  private var optionsLoaded = false
+  private var anonymousVisual: [String]?
+  private var lastRules: [String: String] = [:]
+  private var lastAutomatic: Set<String> = []
+  private var drafts: [String: Message] = [:]
+  private var options: Message {
+    var data = extras.json
+    for (name, value) in [
+      ("translation", translator), ("analysis", analyst), ("graphics", visualModel),
+    ] {
+      data[name] = ["provider": value.provider, "model": value.model, "effort": value.effort]
+    }
+    data["linked"] = linked
+    return data
+  }
+  private func switchProfile() {
+    guard lastProfile != profile else { return }
+    if lastProfile.isEmpty {
+      anonymousVisual = extras.visual
+    } else {
+      if optionsLoaded { drafts[lastProfile] = options }
+      extras.visual = Extras().visual
+    }
+    optionsLoaded = false
+    lastProfile = profile
+    if profile.isEmpty {
+      extras.visual = anonymousVisual ?? extras.visual
+      extras.visual.removeAll { $0 == "save" }
+    } else if !extras.visual.contains("save") {
+      extras.visual.append("save")
+    }
+  }
+
   private func reload() {
     profileVersion += 1
+    styleRequest = nil
+    library = [:]
+    stylesUnavailable = false
+    glossaryAccess = .ready
+    syncingTerms = false
     let version = profileVersion
     revoke()
     terms = []
+    lastRules = [:]
+    lastAutomatic = []
     suggestions = [:]
-    if lastProfile != profile {
-      lastProfile = profile
-      if profile.isEmpty { extras.visual.removeAll { $0 == "save" } }
-    }
+    switchProfile()
+    let before = NSDictionary(dictionary: options)
     loadingProfile = !profile.isEmpty
     guard loadingProfile else { return }
     engine.send("profile", ["profile": profile, "target": target]) { reply in
       guard self.profileVersion == version else { return }
       self.loadingProfile = false
-      guard let rules = reply["rules"] as? [String: String] else {
-        self.status = "Glossario non leggibile."
+      self.readStyles(reply)
+      guard self.applyTerms(reply) else {
+        self.glossaryAccess = .repair
+        self.status = "Cannot read the glossary. You can replace it in Glossary."
         return
       }
-      if let saved = reply["options"] as? Message, !saved.isEmpty { self.restore(saved) }
-      self.terms = rules.keys.sorted().map { Term(source: $0, target: rules[$0] ?? "") }
+      guard !self.optionsLoaded else { return }
+      self.optionsLoaded = true
+      if before.isEqual(to: self.options),
+        let saved = self.drafts[self.profile] ?? (reply["options"] as? Message), !saved.isEmpty
+      {
+        self.restore(saved)
+      }
     }
   }
-  func saveTerms() {
-    guard !active, !loadingProfile, !profile.isEmpty else { return }
+
+  @discardableResult
+  private func applyTerms(_ reply: Message, afterStop: Bool = false) -> Bool {
+    guard let rules = reply["rules"] as? [String: String] else { return false }
+    let automatic = Set(reply["automatic"] as? [String] ?? [])
+    // A failed start and a normal stop can both return an empty payload.
+    // Refresh from disk, but preserve edits until the saved glossary actually changes.
+    if afterStop && rules == lastRules && automatic == lastAutomatic { return true }
+    glossaryAccess = .ready
+    lastRules = rules
+    lastAutomatic = automatic
+    terms = rules.keys.sorted().map { key in
+      let id = terms.first { $0.source == key && $0.target == rules[key] }?.id ?? UUID()
+      return Term(id: id, source: key, target: rules[key] ?? "", automatic: automatic.contains(key))
+    }
+    suggestions = proposals
+    return true
+  }
+
+  func saveTerms(replace: Bool = false) {
+    guard checkCopies(), !editingLocked, !profile.isEmpty else { return }
+    guard glossaryAccess == .ready || (replace && !terms.isEmpty) else { return }
     var rules: [String: String] = [:]
     for term in terms {
       guard rules[term.source] == nil else {
-        status = "Rimuovi le voci duplicate."
+        status = "Remove duplicate entries."
         return
       }
       rules[term.source] = term.target
@@ -348,36 +599,66 @@ struct Term: Identifiable {
     revoke()
     let savedName =
       mode == "manual" ? profileName.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-    engine.send("save", ["profile": profile, "target": target, "rules": rules]) { reply in
-      if reply["ok"] as? Bool == true && !savedName.isEmpty {
-        self.savedProfiles.removeAll { $0 == savedName }
-        if !rules.isEmpty { self.savedProfiles.append(savedName) }
+    status = "Saving glossary…"
+    let version = profileVersion
+    let automatic = terms.filter { $0.automatic && !$0.edited }.map(\.source)
+    let request: Message = [
+      "profile": profile, "target": target, "rules": rules, "automatic": automatic,
+    ]
+    syncingTerms = true
+    engine.send("save", request) { reply in
+      let success = reply["ok"] as? Bool == true
+      if success && !savedName.isEmpty && !self.savedProfiles.contains(savedName) {
+        self.savedProfiles.append(savedName)
         UserDefaults.standard.set(self.savedProfiles, forKey: "namedProfiles")
       }
+      guard self.profileVersion == version else {
+        if !self.syncingTerms && !self.active {
+          self.status =
+            success ? "The previous glossary was saved." : "Could not save the previous glossary."
+        }
+        return
+      }
+      self.syncingTerms = false
+      if replace && success {
+        self.status = "Glossary saved."
+        self.reload()
+        return
+      }
       self.status =
-        reply["ok"] as? Bool == true
-        ? "Glossario salvato." : "Verifica voci vuote, duplicate o troppo lunghe."
+        success && self.applyTerms(reply)
+        ? "Glossary saved." : "Check for empty, duplicate or overly long entries."
     }
   }
 
   func start() {
-    guard canStart, let game else { return }
+    guard checkCopies(), canStart, let game else { return }
+    if manual {
+      let shortcut = Shortcut(readKey, exclusive: true) { [weak self] in self?.toggleReading() }
+      guard shortcut.registered else {
+        status = "\(readKey.label) is in use. Choose another shortcut in Window."
+        return
+      }
+      readShortcut = shortcut
+      idleStatus = readPrompt
+    }
     var ai: Message = [
-      "translation": translation.json, "analysis": analysis.json, "consent": consent,
+      "translation": translation.json, "analysis": effectiveAnalysis.json, "consent": consent,
     ]
     ai.merge(extras.json) { _, v in v }
-    ai["graphics"] = visualEnabled ? graphics.json : MacChoice(provider: "off").json
+    ai["graphics"] = visualEnabled ? effectiveGraphics.json : MacChoice(provider: "off").json
     ai["imageConsent"] = imageConsent
+    if linked && !(ai["visual"] as? [String] ?? []).contains("auto") {
+      ai["visual"] = extras.visual + ["auto"]
+    }
+    lastOutcome = ""
     nextRead = Date.distantPast
     sendPicture = false
-    lastSource = ""
-    page = 0
-    pageShown = nil
     regions = []
     layout = ""
     let payload: Message = [
       "profile": profile, "offline": offline, "target": target,
-      "model": managed.isEmpty ? "hy-mt3" : managed, "ai": ai,
+      "options": options, "model": managed.isEmpty ? "hy-mt3" : managed, "ai": ai,
     ]
     revoke()
     generation += 1
@@ -385,7 +666,7 @@ struct Term: Identifiable {
     sessionWindow = game
     deadline = Date().addingTimeInterval(Double(delay))
     active = true
-    status = "Avvio…"
+    status = "Starting…"
     engine.send("start", payload) { [self] reply in
       guard self.generation == version else { return }
       self.handle(reply)
@@ -406,26 +687,44 @@ struct Term: Identifiable {
   }
 
   private func reset() {
+    styleRequest = nil
     timer?.invalidate()
     timer = nil
+    readShortcut = nil
     generation += 1
     pending = false
     active = false
+    outcomeIsCurrent = false
     paused = true
     ready = false
     sessionWindow = nil
-    lastSource = ""
-    pageShown = nil
-    overlay.hide()
+    lastOutcome = ""
+    pageOverlay.hide()
     revoke()
   }
-  func stop(_ message: String = "Traduzione fermata.") {
+  func stop(_ message: String = "Translation stopped.") {
+    let refresh = active && !profile.isEmpty
     reset()
     status = message
+    let version = profileVersion
+    let run = generation
+    syncingTerms = refresh
     engine.send("stop") { [weak self] reply in
-      guard let self, !self.active else { return }
-      if let rules = reply["rules"] as? [String: String] {
-        self.terms = rules.keys.sorted().map { Term(source: $0, target: rules[$0] ?? "") }
+      guard let self, self.profileVersion == version, self.generation == run else { return }
+      let updated = self.applyTerms(reply, afterStop: true)
+      if !refresh {
+        self.syncingTerms = false
+        return
+      }
+      // Refresh styles even if stop already returned the latest glossary.
+      self.engine.send("profile", ["profile": self.profile, "target": self.target]) { saved in
+        guard self.profileVersion == version, self.generation == run else { return }
+        self.syncingTerms = false
+        self.readStyles(saved)
+        if !updated && !self.applyTerms(saved, afterStop: true) {
+          self.glossaryAccess = .stale
+          self.status = "Cannot read the glossary. Select the profile again."
+        }
       }
     }
     regions = []
@@ -433,7 +732,9 @@ struct Term: Identifiable {
   }
 
   private func current() -> (GameWindow, Bool)? {
-    guard let sessionWindow else { return nil }
+    sessionWindow.flatMap(locate)
+  }
+  private static func find(_ sessionWindow: GameWindow) -> (GameWindow, Bool)? {
     let rows = GameWindow.visible().filter { $0.pid == sessionWindow.pid }
     guard
       let row = rows.first(where: { $0.id == sessionWindow.id && $0.bundle == sessionWindow.bundle }
@@ -445,10 +746,34 @@ struct Term: Identifiable {
     return (row, focused)
   }
 
+  private static let emptyReading = "No text detected. Check the selected area."
+
+  private func record(_ diag: Message, interrupted: Bool = false) {
+    guard let raw = diag["raw"] as? Int, let kept = diag["kept"] as? Int,
+      let shown = diag["shown"] as? Int, raw >= 0, kept >= shown, shown >= 0
+    else { return }
+    switch diag["phase"] as? String {
+    case "empty": lastOutcome = Self.emptyReading
+    case "filtered":
+      let count = raw == 1 ? "1 line detected" : "\(raw) lines detected"
+      lastOutcome = count + " · No translatable text."
+    case "stabilizing":
+      lastOutcome =
+        interrupted ? "Text was still changing when reading paused." : "Waiting for stable text."
+    case "translating":
+      lastOutcome = interrupted ? "Reading paused while translating." : "Translating…"
+    case "ready": lastOutcome = "Translated blocks · \(shown) of \(kept)"
+    case "retry":
+      lastOutcome = interrupted ? "Reading paused before retry." : "Waiting to retry."
+    case "failed": lastOutcome = "Translation failed. Check the service and model."
+    default: break
+    }
+  }
+
   private func handle(_ reply: Message) {
     guard reply["ok"] as? Bool == true, reply["active"] as? Bool == true else {
       catalog()
-      stop(reply["message"] as? String ?? "Servizio interrotto.")
+      stop(reply["message"] as? String ?? "Service stopped.")
       return
     }
     if let items = reply["regions"] as? [Message] {
@@ -459,16 +784,33 @@ struct Term: Identifiable {
     sendPicture = reply["picture"] as? Bool == true
     ready = reply["loading"] as? Bool != true
     let message = reply["message"] as? String ?? ""
-    if !message.isEmpty { status = message } else { status = "Lettura della finestra selezionata." }
+    let blocks = reply["blocks"] as? [Message] ?? []
+    if let diag = reply["diag"] as? Message {
+      record(diag)
+      if manual && !paused && blocks.isEmpty && diag["kept"] as? Int == 0 {
+        status = message.isEmpty ? readPrompt : message
+        endReading()
+        return
+      }
+    }
+    if !message.isEmpty {
+      if ready { showNotice(message) } else { status = message }
+    } else if manual {
+      if paused {
+        status = readPrompt
+      } else {
+        status =
+          blocks.isEmpty
+          ? "Scan requested…" : "Press \(readKey.label) to hide the translation."
+      }
+    } else {
+      status = "Reading the selected window."
+    }
     guard let (window, focused) = current(), focused, !paused else {
-      overlay.hide()
+      pageOverlay.hide()
       return
     }
-    let output = reply["text"] as? String ?? ""
-    if readings >= 2 && !output.isEmpty && pageShown == nil { pageShown = Date() }
-    overlay.show(
-      output, on: window.frame, position: position, style: reply["style"] as? Message, band: band,
-      mode: extras.display)
+    pageOverlay.show(blocks, on: window.frame)
   }
 
   private func request(_ command: String, _ data: Message = [:]) {
@@ -481,10 +823,48 @@ struct Term: Identifiable {
     }
   }
 
+  private var readPrompt: String { "Press \(readKey.label) to translate the window." }
+
+  /// Hides the translation and drops the reading in progress.
+  private func pause() {
+    let updateOutcome = outcomeIsCurrent
+    outcomeIsCurrent = false
+    pageOverlay.hide()
+    paused = true
+    generation += 1
+    pending = false
+    let version = generation
+    engine.send("pause") { [weak self] reply in
+      guard let self, updateOutcome, generation == version, active, paused,
+        let diag = reply["diag"] as? Message
+      else { return }
+      record(diag, interrupted: true)
+    }
+  }
+
+  /// In manual mode a press asks for one reading, the next one hides it.
+  private func toggleReading() {
+    guard active, ready, deadline <= Date() else { return }
+    guard paused else {
+      idleStatus = readPrompt
+      pause()
+      return
+    }
+    guard let (window, focused) = current(), focused else { return }
+    guard scanVersion == nil else {
+      idleStatus = "Finishing the previous scan. Press \(readKey.label) again."
+      return
+    }
+    idleStatus = readPrompt
+    paused = false
+    status = "Recognizing text…"
+    read(window)
+  }
+
   private func tick() {
     guard active else { return }
     guard let (window, focused) = current() else {
-      stop("Finestra chiusa o non visibile.")
+      stop("Window closed or hidden.")
       return
     }
     if !ready {
@@ -492,88 +872,160 @@ struct Term: Identifiable {
       return
     }
     if deadline > Date() {
-      status = "Attesa prima di leggere la finestra…"
+      status = "Waiting before reading the window…"
       return
     }
     guard focused else {
-      overlay.hide()
-      if !paused {
-        paused = true
-        generation += 1
-        pending = false
-        engine.send("pause")
-      }
-      if !status.hasPrefix("Analisi richiesta") && !status.hasPrefix("Stili")
-        && !status.hasPrefix("Verifica i valori") && !status.hasPrefix("Formato")
-      {
-        status = "In pausa. Porta in primo piano la finestra scelta."
+      if !paused { pause() }
+      if !keepNoticeOnPause {
+        status = "Paused. Bring the selected window to the front."
       }
       return
     }
+    if manual && paused {
+      status = idleStatus
+      return
+    }
+    if let scanVersion {
+      if scanVersion != generation { status = "Waiting for the previous scan to finish…" }
+      return
+    }
+    guard !pending else { return }
     paused = false
-    guard !reading, !pending else { return }
-    if Date() < nextRead {
-      request("status")
+    if manual || Date() < nextRead {
+      if outcomeIsCurrent {
+        request("status")
+      } else {
+        status = "Waiting for the next scan…"
+      }
       return
     }
+    read(window)
+  }
+
+  private func read(_ window: GameWindow) {
     let timing = extras.timing["ocr"] ?? [250, 4]
     nextRead = Date().addingTimeInterval(Double(timing[0]) / 1000)
+    let snapshot = manual
     let version = generation
     let region = band
-    let withPicture = sendPicture && visualEnabled
-    reading = true
+    let crop = area
+    // A single reading cannot wait for the engine to ask for the picture of a new layout.
+    let automaticStyles = linked || extras.visual.contains("auto")
+    let withPicture = visualEnabled && (sendPicture || (snapshot && automaticStyles))
+    scanVersion = version
+    let scan = self.scan
+    let accurate = accurateOCR
+    // Vision may finish long after cancel(). Invalidate the result at the deadline,
+    // keeping the single scan slot occupied until the request actually returns.
+    let watchdog = Task {
+      try await Task.sleep(for: .seconds(timing[1]))
+      if !Task.isCancelled, scanVersion == version, generation == version {
+        expired(after: timing[1])
+      }
+    }
     Task {
       let result = await Task.detached(priority: .userInitiated) {
-        WindowOCR.scan(window, band: region, picture: withPicture, timeout: timing[1])
+        scan(window, region, withPicture, timing[1], crop, accurate)
       }.value
-      reading = false
-      guard version == generation, active, !paused, current()?.1 == true else { return }
+      watchdog.cancel()
+      scanVersion = nil
+      guard version == generation, active, !paused else { return }
+      guard current()?.1 == true else {
+        pause()
+        return
+      }
       guard let result else {
-        stop("Finestra non leggibile. Verifica il permesso di registrazione.")
+        stop("Could not read the window. Check Screen Recording permission.")
         return
       }
       if result.timedOut {
-        status = "OCR lento. Aumenta il tempo massimo."
-        overlay.hide()
+        expired(after: timing[1])
         return
       }
-      let pages = TextPages.split(result.text)
-      if result.text != lastSource {
-        lastSource = result.text
-        page = 0
-        readings = 0
-        pageShown = nil
-      } else if pages.count > 1, let since = pageShown, Date().timeIntervalSince(since) > 10 {
-        page = (page + 1) % pages.count
-        readings = 0
-        pageShown = nil
+      if snapshot && result.lines.isEmpty {
+        lastOutcome = Self.emptyReading
+        status = "Press \(readKey.label) to try again."
+        endReading()
+        return
       }
-      readings += 1
-      var payload: Message = ["text": pages[page], "band": region, "box": result.box]
+      var payload: Message = ["blocks": result.lines, "area": crop.fractions]
       if let png = result.png, png.utf8.count <= 5 * 1024 * 1024 { payload["image"] = png }
+      if snapshot { payload["snapshot"] = true }
+      outcomeIsCurrent = true
       request("feed", payload)
     }
   }
+
+  private func expired(after seconds: Int) {
+    lastOutcome = "Text recognition timed out (\(seconds) s)."
+    if accurateOCR { lastOutcome += " Turn off accurate OCR and reopen Ludoglot." }
+    status =
+      manual
+      ? readPrompt : (accurateOCR ? "Accurate OCR timed out." : "Slow OCR. Increase the timeout.")
+    outcomeIsCurrent = false
+    if manual {
+      endReading()
+    } else {
+      // Only this scan expired. Keep work on the previous page alive.
+      generation += 1
+      pageOverlay.hide()
+    }
+  }
+
+  /// Without a result, manual mode waits for a new press and keeps the reason in view.
+  private func endReading() {
+    idleStatus = status
+    outcomeIsCurrent = false
+    pause()
+  }
 }
 
-@main struct TranslateGame: App {
+@main struct Ludoglot: App {
   @StateObject private var state = MacState()
+  @State private var opened = false
+  private let version =
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+
+  private func open() {
+    if state.checkCopies() && !opened {
+      opened = true
+      state.open()
+    }
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
   var body: some Scene {
-    Window("TranslateGame", id: "main") {
-      SettingsView(state: state)
-        .onAppear {
-          state.open()
-          NSApp.activate(ignoringOtherApps: true)
+    Window("Ludoglot \(version)", id: "main") {
+      ZStack {
+        if opened {
+          SettingsView(state: state)
+            .disabled(state.otherCopy)
+            .opacity(state.otherCopy ? 0 : 1)
+            .accessibilityHidden(state.otherCopy)
         }
-        .onDisappear {
-          if state.active { state.stop() }
-          NSApp.terminate(nil)
+        if state.otherCopy {
+          VStack(spacing: 16) {
+            Label("Another copy is open", systemImage: "macwindow.on.rectangle").font(.title2)
+            Text("Quit TranslateGame or Ludoglot and try again.")
+            Button("Retry", action: open).keyboardShortcut(.defaultAction)
+          }.frame(minWidth: 450, minHeight: 240)
         }
-        .onReceive(
-          NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
-        ) { _ in
-          state.engine.quit()
-        }
+      }
+      .environment(\.locale, Locale(identifier: "en"))
+      .onAppear(perform: open)
+      .onReceive(NSWorkspace.shared.publisher(for: \.runningApplications)) { _ in
+        if opened && !state.otherCopy { state.checkCopies() }
+      }
+      .onDisappear {
+        if state.active { state.stop() }
+        NSApp.terminate(nil)
+      }
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+      ) { _ in
+        state.engine.quit()
+      }
     }.defaultSize(width: 840, height: 660)
   }
 }

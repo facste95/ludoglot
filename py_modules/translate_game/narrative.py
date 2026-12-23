@@ -64,12 +64,12 @@ class Narrative:
                 return answer.strip()
             obj, _ = json.JSONDecoder().raw_decode(answer[answer.index("{") :])
         except (ValueError, RecursionError):
-            raise RuntimeError("Risposta narrativa non valida") from None
+            raise RuntimeError("Invalid story analysis response") from None
         if not isinstance(obj, dict):
-            raise RuntimeError("Formato non valido")  # noqa: TRY004
+            raise RuntimeError("Invalid format")  # noqa: TRY004
         translation = obj.get("translation", "")
         if joint and (not isinstance(translation, str) or not translation.strip()):
-            raise RuntimeError("Traduzione assente")
+            raise RuntimeError("Missing translation")
         if any(k not in ("suggest", "autoAdd") for k in self.options) and isinstance(
             obj.get("summary"), str
         ):
@@ -85,7 +85,9 @@ class Narrative:
                     or not target
                     or max(len(source), len(target)) > MAX_LENGTH
                     or len(self.suggestions) >= MAX_RULES
-                    or source.casefold() in {t.casefold() for t in self.suggestions}
+                    # Unlike re.IGNORECASE, casefold also catches ligatures such as ﬁ.
+                    or source.casefold()
+                    in {t.casefold() for t in self.suggestions.keys() | self.rules.keys()}
                     or _find(source, self.rules, re.IGNORECASE)
                     or any(_find(key, [source], re.IGNORECASE) for key in self.rules)
                 ):

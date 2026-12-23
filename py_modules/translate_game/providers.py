@@ -105,23 +105,23 @@ class _Exchange:
             # Check the connected address before sending even the HTTP headers.
             peer = connection.sock.getpeername()[0]
             if _inside(peer, FORBIDDEN) or (parts.scheme == "http" and not _inside(peer, PRIVATE)):
-                raise ValueError("Indirizzo del provider non consentito")
+                raise ValueError("Provider address not allowed")
             connection.sock.settimeout(self._timeout)
             target = f"{parts.path}?{parts.query}" if parts.query else parts.path
             connection.request("GET" if payload is None else "POST", target, payload, headers)
             response = connection.getresponse()
             if response.status != HTTPStatus.OK:
-                raise RuntimeError(f"Richiesta rifiutata dal provider (HTTP {response.status})")
+                raise RuntimeError(f"The provider rejected the request (HTTP {response.status})")
             reply = response.read(MAX_REPLY + 1)
         finally:
             connection.close()
         if len(reply) > MAX_REPLY:
-            raise RuntimeError("Risposta del provider troppo grande")
+            raise RuntimeError("The provider response is too large")
         return reply
 
     def _check(self) -> None:
         if self._aborted.is_set():
-            raise InterruptedError("Richiesta annullata")
+            raise InterruptedError("Request canceled")
 
 
 async def _request(
@@ -151,40 +151,40 @@ def _inside(host: str, networks: Networks) -> bool:
 
 def _compatible_root(base: str, token: str) -> str:
     if not VISIBLE_ASCII.fullmatch(base) or set("?#@\\%") & set(base):
-        raise ValueError("Indirizzo del provider non valido")
+        raise ValueError("Invalid provider address")
     try:
         parts = urlsplit(base)
         host = parts.hostname
         _ = parts.port  # Reading it validates the range.
     except ValueError:
-        raise ValueError("Indirizzo del provider non valido") from None
+        raise ValueError("Invalid provider address") from None
     if not host or not BASE_PATH.fullmatch(parts.path) or _inside(host, FORBIDDEN):
-        raise ValueError("Indirizzo del provider non valido")
+        raise ValueError("Invalid provider address")
     # Reject alternate numeric IP spellings that the OS could reinterpret.
     if re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*\.?", host):
         ip_address(host)
     if parts.scheme == "https":
         return base
     if parts.scheme != "http" or not (host == "localhost" or _inside(host, PRIVATE)):
-        raise ValueError("Usa HTTPS fuori dalla rete locale")
+        raise ValueError("Use HTTPS outside the local network")
     if token:
-        raise ValueError("La chiave richiede HTTPS")
+        raise ValueError("The key requires HTTPS")
     return base
 
 
 def _root(provider: str, token: str, base: str) -> str:
     if not all(isinstance(value, str) for value in (provider, token, base)):
-        raise ValueError("Configurazione del provider non valida")
+        raise ValueError("Invalid provider configuration")
     if token and not VISIBLE_ASCII.fullmatch(token):
-        raise ValueError("Chiave non valida")
+        raise ValueError("Invalid key")
     if provider == COMPATIBLE:
         return _compatible_root(base, token)
     if provider not in ROOTS:
-        raise ValueError("Provider sconosciuto")
+        raise ValueError("Unknown provider")
     if base:
-        raise ValueError("Indirizzo non modificabile per questo provider")
+        raise ValueError("The address cannot be changed for this provider")
     if not token:
-        raise ValueError("Chiave mancante")
+        raise ValueError("Missing key")
     return ROOTS[provider]
 
 
@@ -198,9 +198,9 @@ def _headers(provider: str, token: str) -> dict[str, str]:
 
 def _encoded(image: bytes) -> str:
     if not isinstance(image, bytes) or not image.startswith(PNG_SIGNATURE):
-        raise ValueError("Immagine non valida")
+        raise ValueError("Invalid image")
     if len(image) > MAX_IMAGE:
-        raise ValueError("Immagine troppo grande")
+        raise ValueError("The image is too large")
     return b64encode(image).decode()
 
 
@@ -230,7 +230,7 @@ class Remote:
         timeout: float = REPLY_TIMEOUT,
     ) -> None:
         if type(timeout) not in (int, float) or not 0 < timeout <= MAX_TIMEOUT:
-            raise ValueError("Tempo massimo non valido")
+            raise ValueError("Invalid timeout")
         self._root = _root(provider, token, base)
         self._provider = provider
         self._headers = _headers(provider, token)
@@ -249,24 +249,24 @@ class Remote:
                 # Ollama sends null when no model is installed.
                 names = [item["id"] for item in reply["data"] or ()]
         except (LookupError, TypeError, AttributeError):
-            raise RuntimeError("Elenco dei modelli illeggibile") from None
+            raise RuntimeError("Unreadable model list") from None
         return [name for name in names if self.accepts(name)]
 
     async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
         if not self.accepts(model):
-            raise ValueError("Modello non valido")
+            raise ValueError("Invalid model")
         if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("Testo mancante")
+            raise ValueError("Missing text")
         encoded = None if image is None else _encoded(image)
         reply = await self._send(*self._generation(model, prompt, encoded))
         try:
             text, reason = _answer(self._provider, reply)
         except (LookupError, TypeError, AttributeError):
-            raise RuntimeError("Risposta del provider illeggibile") from None
+            raise RuntimeError("Unreadable provider response") from None
         if reason not in COMPLETE:
-            raise RuntimeError("Risposta del provider incompleta")
+            raise RuntimeError("Incomplete provider response")
         if not isinstance(text, str) or not text.strip():
-            raise RuntimeError("Risposta del provider vuota")
+            raise RuntimeError("Empty provider response")
         return text.strip()
 
     def accepts(self, model: object) -> bool:
@@ -300,4 +300,4 @@ class Remote:
             return await self._request(self._root + path, self._headers, body)
         except (OSError, HTTPException, ValueError):
             # The original error can quote the address or the reply.
-            raise RuntimeError("Provider non raggiungibile o risposta illeggibile") from None
+            raise RuntimeError("Provider unreachable or unreadable response") from None

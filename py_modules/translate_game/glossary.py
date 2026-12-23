@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, NotRequired, TypedDict
 
 from .catalog import TARGETS
 from .session import valid_game
@@ -29,17 +29,38 @@ class Span(NamedTuple):
 def _phrase(value: object) -> str:
     phrase = " ".join(value.split()) if isinstance(value, str) else ""
     if not 0 < len(phrase) <= MAX_LENGTH:
-        raise ValueError("Voce del glossario non valida, vuota o troppo lunga")
+        raise ValueError("Glossary entry is invalid, empty or too long")
     return phrase
 
 
 def _validated(rules: object) -> dict[str, str]:
     if not isinstance(rules, dict) or len(rules) > MAX_RULES:
-        raise ValueError("Glossario non valido")
+        raise ValueError("Invalid glossary")
     clean = {_phrase(term): _phrase(value) for term, value in rules.items()}
     if len({term.casefold() for term in clean}) != len(rules):
-        raise ValueError("Voce del glossario ripetuta")
+        raise ValueError("Duplicate glossary entry")
     return clean
+
+
+class Entries(TypedDict):
+    rules: dict[str, str]
+    automatic: NotRequired[list[str]]
+
+
+def _retained(automatic: list[str] | None) -> set[str]:
+    if automatic is None:
+        return set()
+    if (
+        not isinstance(automatic, list)
+        or len(automatic) > MAX_RULES
+        or not all(isinstance(k, str) and 0 < len(k) <= MAX_LENGTH for k in automatic)
+    ):
+        raise ValueError("Invalid glossary origin")
+    return set(automatic)
+
+
+def _origins(path: Path) -> Path:
+    return path.parent / "origins" / path.name
 
 
 class Glossary:
@@ -52,17 +73,78 @@ class Glossary:
             content = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return {}
-        return _validated(json.loads(content))
+        try:
+            return _validated(json.loads(content))
+        except RecursionError as exc:
+            raise ValueError("Invalid glossary") from exc
 
-    def replace(self, app_id: int, target: str, rules: dict[str, str]) -> None:
+    def profile(self, app_id: int, target: str) -> Entries:
+        rules = self.read(app_id, target)
+        entries: Entries = {"rules": rules}
+        try:
+            path = self._path(app_id, target)
+            raw = json.loads(_origins(path).read_text(encoding="utf-8"))
+            _validated(raw)  # Match exact pairs below, without normalizing the evidence.
+        except (OSError, ValueError, RecursionError):
+            # Legacy, inaccessible or damaged origins never weaken a user rule.
+            return entries
+        automatic = [k for k, v in rules.items() if raw.get(k) == v]
+        if automatic:
+            entries["automatic"] = automatic
+        return entries
+
+    def replace(
+        self, app_id: int, target: str, rules: dict[str, str], automatic: list[str] | None = None
+    ) -> None:
+        """A user save may retain a proven origin, but can never confer one."""
+        clean = _validated(rules)
+        retained = _retained(automatic)
         path = self._path(app_id, target)
-        content = json.dumps(_validated(rules))
+        try:
+            previous = self.profile(app_id, target)
+        except ValueError:
+            # A deliberate replacement can repair an unreadable dictionary.
+            previous = {"rules": {}}
+        keep = {
+            k: clean[k]
+            for k in previous.get("automatic", [])
+            if k in retained and clean.get(k) == previous["rules"][k]
+        }
+        self._write(path, previous, clean, keep)
+
+    def learn(self, app_id: int, target: str, added: dict[str, str]) -> Entries:
+        """Only additions accepted by the narrative engine enter here, never a user payload."""
+        previous = self.profile(app_id, target)
+        rules = previous["rules"]
+        existing = {k.casefold() for k in rules}
+        new = {k: v for k, v in _validated(added).items() if k.casefold() not in existing}
+        if not new:
+            return previous
+        known = {k: rules[k] for k in previous.get("automatic", [])}
+        combined = _validated(rules | new)
+        self._write(self._path(app_id, target), previous, combined, known | new)
+        return {"rules": combined, "automatic": [*known, *new]}
+
+    def _write(
+        self, path: Path, previous: Entries, rules: dict[str, str], automatic: dict[str, str]
+    ) -> None:
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        save_private(path, content)
+        origin = _origins(path)
+        # Revoke old origins first. After an interruption only matching pairs count.
+        if automatic or origin.exists():
+            origin.parent.mkdir(mode=0o700, exist_ok=True)
+            save_private(origin, json.dumps(automatic))
+        try:
+            save_private(path, json.dumps(rules))
+        except OSError:
+            if origin.exists():
+                old = {k: previous["rules"][k] for k in previous.get("automatic", [])}
+                save_private(origin, json.dumps(old))
+            raise
 
     def _path(self, app_id: int, target: str) -> Path:
         if not valid_game(app_id) or not isinstance(target, str) or target not in TARGETS:
-            raise ValueError("Gioco o lingua non validi")
+            raise ValueError("Invalid game or language")
         return self._root / f"{app_id}-{target}.json"
 
 

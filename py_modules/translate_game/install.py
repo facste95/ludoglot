@@ -33,7 +33,7 @@ def _open(url: str) -> AbstractContextManager[BinaryIO]:
 
 def _check(cancel: Event) -> None:
     if cancel.is_set():
-        raise InterruptedError("Installazione annullata")
+        raise InterruptedError("Installation canceled")
 
 
 class Installer:
@@ -61,7 +61,7 @@ class Installer:
         partial.unlink(missing_ok=True)
         if not self.verified(item, cancel):
             if shutil.disk_usage(self.root).free < item.size:
-                raise OSError("Spazio insufficiente")
+                raise OSError("Not enough space")
             partial.touch(mode=0o600, exist_ok=False)
             try:
                 self._download(item, partial, cancel, progress)
@@ -69,7 +69,7 @@ class Installer:
                 partial.replace(path)
             except (OSError, HTTPException) as exc:
                 _check(cancel)
-                raise OSError("Download interrotto") from exc
+                raise OSError("Download interrupted") from exc
             finally:
                 partial.unlink(missing_ok=True)
         progress(item.size)
@@ -87,12 +87,12 @@ class Installer:
                 _check(cancel)
                 size += len(chunk)
                 if size > item.size:
-                    raise ValueError("File troppo grande")
+                    raise ValueError("The file is too large")
                 target.write(chunk)
                 digest.update(chunk)
                 progress(size)
         if size != item.size or digest.hexdigest() != item.sha256:
-            raise ValueError("File incompleto o non valido")
+            raise ValueError("Incomplete or invalid file")
 
 
 def _members(bundle: tarfile.TarFile) -> dict[str, tarfile.TarInfo]:
@@ -101,22 +101,22 @@ def _members(bundle: tarfile.TarFile) -> dict[str, tarfile.TarInfo]:
     for member in bundle:
         parts = member.name.split("/")
         if any(part in {"", ".", ".."} for part in parts) or len(parts) > 2:
-            raise ValueError("Percorso non consentito")
+            raise ValueError("Path not allowed")
         root = root or parts[0]
         if parts[0] != root or len(parts) != (1 if member.isdir() else 2):
-            raise ValueError("Struttura archivio non valida")
+            raise ValueError("Invalid archive structure")
         if member.isdir():
             continue
         if member.issym():
             if "/" in member.linkname or member.linkname in {"", ".", ".."}:
-                raise ValueError("Collegamento non valido")
+                raise ValueError("Invalid link")
         elif not member.isfile():
-            raise ValueError("Tipo di file non consentito")
+            raise ValueError("File type not allowed")
         if parts[1] in entries:
-            raise ValueError("File duplicato")
+            raise ValueError("Duplicate file")
         entries[parts[1]] = member
     if SERVER not in entries or not entries[SERVER].isfile():
-        raise ValueError("Server assente")
+        raise ValueError("Missing server")
     return entries
 
 
@@ -130,7 +130,7 @@ def _resolve(entries: dict[str, tarfile.TarInfo], name: str) -> tarfile.TarInfo:
         seen.add(name)
         name = entries[name].linkname
         if name in seen or name not in entries or not _library(name):
-            raise ValueError("Collegamento non risolvibile")
+            raise ValueError("Unresolvable link")
     return entries[name]
 
 
@@ -152,11 +152,11 @@ def unpack_runtime(archive: Path, destination: Path) -> None:
                     remaining -= member.size
                     source = bundle.extractfile(member)
                     if source is None or remaining < 0:
-                        raise ValueError("Dimensione archivio non valida")
+                        raise ValueError("Invalid archive size")
                     with source, (stage / name).open("xb") as target:
                         shutil.copyfileobj(source, target)
                 stream.seek(0, os.SEEK_END)  # Check the gzip trailer, beyond the last tar entry.
         except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as error:
-            raise ValueError("Archivio danneggiato") from error
+            raise ValueError("Damaged archive") from error
         (stage / SERVER).chmod(0o700)
         stage.rename(destination)

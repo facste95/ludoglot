@@ -2,7 +2,7 @@
 
 Questo documento elenca le dipendenze verificate nel lockfile, gli artefatti scaricati su richiesta dall'utente e i componenti inclusi nella build locale di test per macOS.
 
-**Licenza di TranslateGame:** non ancora scelta. Le build attuali sono solo per prove locali e non sono destinate a distribuzione pubblica o store.
+**Licenza di Ludoglot:** non ancora scelta. Le build attuali sono solo per prove locali e non sono destinate a distribuzione pubblica o store.
 
 ---
 
@@ -18,9 +18,9 @@ Questo documento elenca le dipendenze verificate nel lockfile, gli artefatti sca
 
 ### Avviso LGPL-2.1 per `@decky/api` e `@decky/ui`
 
-TranslateGame utilizza le librerie `@decky/api` (`1.2.0`) e `@decky/ui` (`5.0.4`), rilasciate sotto licenza **GNU Lesser General Public License v2.1** (`LGPL-2.1`). Il testo integrale della licenza è riportato in [docs/LGPL-2.1.txt](docs/LGPL-2.1.txt).
+Ludoglot utilizza le librerie `@decky/api` (`1.2.0`) e `@decky/ui` (`5.0.4`), rilasciate sotto licenza **GNU Lesser General Public License v2.1** (`LGPL-2.1`). Il testo integrale della licenza è riportato in [docs/LGPL-2.1.txt](docs/LGPL-2.1.txt).
 
-Poiché `dist/index.js` incorpora `@decky/api`, chi riceve il pacchetto può ottenere il sorgente della libreria dai collegamenti ufficiali sopra (npm / GitHub), modificare o sostituire `@decky/api` nel repository e ricompilare `dist/index.js` e lo ZIP del plugin con:
+Poiché `dist/index.js` incorpora `@decky/api`, chi riceve il pacchetto può ottenere il sorgente della libreria dai collegamenti ufficiali sopra (npm / GitHub), modificare o sostituire `@decky/api` nel repository e ricompilare `dist/index.js` e lo ZIP del plugin (`out/Ludoglot.zip`) con:
 
 ```bash
 npm ci
@@ -50,7 +50,7 @@ Le dipendenze indirette di sviluppo presenti in `package-lock.json` risultano ri
 
 ## 3. Artefatti scaricati su richiesta dall'utente (non inclusi nello ZIP Decky)
 
-Lo ZIP del plugin (`out/TranslateGame.zip`) non contiene binari nativi né pesi di modelli. Quando l'utente avvia un'installazione locale, il programma scarica i file fissati nel catalogo direttamente dalle origini ufficiali e ne verifica dimensione e SHA-256.
+Lo ZIP del plugin (`out/Ludoglot.zip`) non contiene binari nativi né pesi di modelli. Quando l'utente avvia un'installazione locale, il programma scarica i file fissati nel catalogo direttamente dalle origini ufficiali e ne verifica dimensione e SHA-256.
 
 ### Motore e OCR per Steam Deck (Linux x86_64)
 
@@ -66,14 +66,18 @@ Lo ZIP del plugin (`out/TranslateGame.zip`) non contiene binari nativi né pesi 
 |---|---|---|---|---|---|
 | `hy-mt3` | `Hy-MT3-1.8B-Q4_K_M.gguf` | `Apache-2.0` | `1.348.432.160` byte (~1,35 GB) | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` | [tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) |
 | `qwen3` | `Qwen3-0.6B-Q8_0.gguf` | `Apache-2.0` | `639.446.688` byte (~639 MB) | `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031` | [Qwen/Qwen3-0.6B-GGUF](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) |
+| `qwen3-1.7b` | `Qwen3-1.7B-Q8_0.gguf` | `Apache-2.0` | `1.834.426.016` byte (~1,83 GB) | `061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a` | [Qwen/Qwen3-1.7B-GGUF](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF) |
+| `qwen3-4b` | `Qwen3-4B-Q4_K_M.gguf` | `Apache-2.0` | `2.497.280.256` byte (~2,50 GB) | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` | [Qwen/Qwen3-4B-GGUF](https://huggingface.co/Qwen/Qwen3-4B-GGUF) |
 | `gemma4-e2b` | `gemma-4-E2B_q4_0-it.gguf` | `Apache-2.0` | `3.349.516.256` byte (~3,35 GB) | `fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634` | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
 | `gemma-vision` (proiettore) | `gemma-4-E2B-it-mmproj.gguf` | `Apache-2.0` | `986.833.664` byte (~987 MB; `4.336.349.920` byte con il modello testo) | `021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14` | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
+
+> **Nota sui modelli aggiuntivi (`qwen3-1.7b` e `qwen3-4b`):** sono stati verificati solo i metadati ufficiali su Hugging Face (origine, licenza `Apache-2.0`, dimensioni e SHA-256). I pesi non sono inclusi nel repository e non sono stati scaricati o collaudati in esecuzione durante lo sviluppo.
 
 ---
 
 ## 4. Build locale di test per macOS Apple Silicon (`macos/build.sh`)
 
-La build macOS (`out/TranslateGame.app` e `out/TranslateGame-macOS-arm64.zip`) è **solo per test locali e non è destinata a ridistribuzione**. Incorpora nel bundle:
+La build macOS (`out/Ludoglot.app` e `out/Ludoglot-macOS-arm64.zip`) è **solo per test locali e non è destinata a ridistribuzione**. Incorpora nel bundle:
 
 - **llama.cpp `b13604` macOS arm64** (`MIT`): `llama-server`, le librerie `*.1.dylib`, `libllama-server-impl.dylib` e il file `LICENSE` estratti dall'archivio ufficiale `llama-b13604-bin-macos-arm64.tar.gz` verificato con SHA-256 `6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a` ([Release b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604)).
 - **Python 3.12 standalone gestito da `uv`** (`PSF-2.0` per CPython; eventuali componenti nativi di `python-build-standalone` hanno le proprie licenze): copiato nel bundle durante la build locale. Prima di qualunque futura distribuzione pubblica andranno verificati e allegati tutti gli avvisi e le licenze dei binari inclusi.

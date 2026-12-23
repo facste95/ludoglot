@@ -46,7 +46,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == "/v1/chat/completions"
         assert self.headers["Authorization"] == "Bearer " + key
-        prompt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][0]
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if model.name == "hy-mt3.gguf":
+            assert payload["temperature"] == 0
+        prompt = payload["messages"][0]
         assert prompt["role"] == "user" and "Italian" in prompt["content"]
         if "slow" in prompt["content"]:
             model.with_suffix(".busy").touch()

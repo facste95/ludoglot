@@ -1,16 +1,59 @@
 import type { AI } from "./ai";
-import type { Band, Position } from "./display";
+import type { Band, Position, Shortcut } from "./display";
 
+export type Block = { text: string; box: number[]; style?: Record<string, unknown> };
+export type Region = {
+  kind: string;
+  font: string;
+  align: string;
+  color: string;
+  background: string;
+  size: number;
+  confidence: number;
+  box: number[];
+};
+type Reading = {
+  phase: "empty" | "filtered" | "stabilizing" | "translating" | "ready" | "retry" | "failed";
+  raw: number;
+  kept: number;
+  shown: number;
+};
 export type Status = {
+  diag?: Reading;
+  canSnap?: boolean;
+  blocks?: Block[];
   replace?: Band;
   active: boolean;
   message: string;
   text: string;
   layout?: string;
-  regions?: Record<string, unknown>[];
+  regions?: Region[];
   style?: Record<string, unknown>;
   suggestions?: Record<string, string>;
 };
+// The menu pauses capture. Describe the last read separately from the current action.
+export function lastReading({ phase, raw, kept, shown }: Reading) {
+  if (![raw, kept, shown].every((n) => Number.isSafeInteger(n) && n >= 0)) return "";
+  switch (phase) {
+    case "empty":
+      return "No text detected. Check the selected area.";
+    case "filtered":
+      return `${raw === 1 ? "1 line detected" : `${raw} lines detected`} · No translatable text.`;
+    case "stabilizing":
+      return "Text was still changing when reading paused.";
+    case "translating":
+      return "Reading paused while translating.";
+    case "ready":
+      return `Translated blocks · ${shown} of ${kept}`;
+    case "retry":
+      return "Reading paused before retry.";
+    case "failed":
+      return "Translation failed. Check the service and model.";
+    default:
+      return "";
+  }
+}
+
 export type Settings = {
   ai?: AI;
   glossary?: number;
@@ -19,14 +62,20 @@ export type Settings = {
   target: string;
   model: string;
   band: Band;
+  area?: number[];
+  manual?: boolean;
+  shortcut?: Shortcut;
   position: Position;
   delay: number;
 };
+// The guide belongs only to the local UI and must not enter the saved profile or RPC settings.
+type ViewState = Status & { guide?: { game: number; box: number[] } };
+
 type Backend = {
   available(): Promise<boolean>;
   start(id: number, offline: boolean, config: Settings): Promise<Status>;
   stop(): Promise<void>;
-  heartbeat(id: number | null, hidden: boolean): Promise<Status>;
+  heartbeat(id: number | null, hidden: boolean, snapshot: boolean): Promise<Status>;
 };
 
 const idle = { active: false, text: "", message: "" };
@@ -49,26 +98,33 @@ export async function timed<T>(request: Promise<T>, timeout = RPC_TIMEOUT_MS): P
 
 // Never log exception messages: they may include text from the game.
 export function report(operation: string, error: unknown) {
-  console.warn("TranslateGame", operation, error instanceof Error ? error.name : typeof error);
+  console.warn("Ludoglot", operation, error instanceof Error ? error.name : typeof error);
 }
 
 export class Controller {
   private backend: Backend;
   private listeners = new Set<() => void>();
-  private state: Status = idle;
+  private state: ViewState = idle;
   private revision = 0;
   private pending: "start" | "heartbeat" | null = null;
   private hidden = true;
+  private request: "keys" | "panel" | null = null;
+  requestPage(fromPanel = false) {
+    if (!this.state.active || !this.settings.manual) return;
+    if (fromPanel) this.request = "panel";
+    else if (!this.hidden && this.state.canSnap) this.request = "keys";
+  }
   private app: number | null = null;
   settings: Settings = {
     source: "en",
     target: "it",
     model: "hy-mt3",
-    band: "bottom",
+    band: "whole",
     position: "top",
     delay: START_DELAY,
   };
 
+  canAnalyze = false;
   connections?: Omit<AI, "consent">;
   gameKey?: number;
   picks?: { game: number; target: string; terms: Record<string, string> };
@@ -85,75 +141,99 @@ export class Controller {
       return false;
     }
   }
+  owns(id: number) {
+    return this.state.active && this.app === id;
+  }
   snapshot = () => this.state;
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
-  private publish(value: Status) {
+  preview(guide?: ViewState["guide"]) {
+    if (this.state.active || (!guide && !this.state.guide)) return;
+    this.publish({ ...this.state, guide });
+  }
+  private publish(value: ViewState) {
     this.state = value;
     for (const listener of this.listeners) listener();
   }
   stop(message = "") {
     const token = ++this.revision;
     this.pending = null;
+    this.request = null;
     this.app = null;
+    this.canAnalyze = false;
     this.publish({ ...idle, message });
     void timed(this.backend.stop()).catch((error) => {
       report("stop", error);
       if (token === this.revision && !message)
-        this.publish({ ...idle, message: "Verifica l’arresto del plugin" });
+        this.publish({ ...this.state, message: "Check that the plugin stopped" });
     });
   }
   async start(id: number, offline: boolean, config: Settings) {
     if (this.state.active || !offline) return;
+    this.canAnalyze = !!config.ai?.graphics && config.ai.graphics.provider !== "off";
     this.settings = { ...config, ai: undefined };
+    this.request = null;
     this.app = id;
     this.picks = undefined;
     this.hidden = true;
     const token = ++this.revision;
     this.pending = "start";
-    this.publish({ active: true, message: "Avvio…", text: "" });
+    this.publish({ active: true, message: "Starting…", text: "" });
     try {
       const next = await timed(this.backend.start(id, offline, config));
       if (token === this.revision) this.publish({ ...next, text: "" });
     } catch (error) {
       report("start", error);
-      if (token === this.revision) this.stop("Avvio non riuscito");
+      if (token === this.revision) this.stop("Could not start");
     } finally {
       if (token === this.revision) this.pending = null;
     }
   }
   async tick(id: number | null, hidden: boolean) {
     if (!this.state.active) return;
-    if (id !== this.app) return this.stop("Gioco cambiato");
+    if (id === null || id !== this.app) return this.stop("Game changed");
     // A menu opening supersedes even an in-flight reply. Tell the backend
     // immediately and do not let an older response undo the pause.
     if (hidden && !this.hidden && this.pending === "heartbeat") {
       ++this.revision;
       this.pending = null;
     }
+    if (hidden && this.request === "keys") this.request = null;
     this.hidden = hidden;
-    if (hidden && this.state.text) this.publish({ ...this.state, text: "" });
+    if (hidden && (this.state.text || this.state.blocks?.length || this.state.canSnap))
+      this.publish({
+        ...this.state,
+        text: "",
+        blocks: [],
+        ...(this.settings.manual ? { canSnap: false } : {}),
+      });
     if (this.pending) return;
     this.pending = "heartbeat";
     const token = this.revision;
     try {
-      const next = await timed(this.backend.heartbeat(id, hidden));
+      const shot = !!(this.request && !hidden && this.state.canSnap);
+      if (shot) this.request = null;
+      const next = await timed(this.backend.heartbeat(id, hidden, shot));
       if (token === this.revision && next.suggestions && this.settings.glossary !== 0)
         this.picks = {
-          game: this.settings.glossary ?? id!,
+          game: this.settings.glossary ?? id,
           target: this.settings.target,
           terms: next.suggestions,
         };
       if (token === this.revision)
         this.publish({
           ...next,
+          ...(this.settings.manual && (hidden || this.hidden || !next.active)
+            ? { canSnap: false }
+            : {}),
+          ...(next.blocks && (hidden || this.hidden || !next.active) ? { blocks: [] } : {}),
           text: hidden || this.hidden || !next.active ? "" : next.text,
         });
     } catch (error) {
       report("heartbeat", error);
-      if (token === this.revision) this.stop("Connessione al gioco interrotta");
+      if (token === this.revision) this.stop("Lost connection to the game");
     } finally {
       if (token === this.revision) this.pending = null;
     }

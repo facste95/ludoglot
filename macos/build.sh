@@ -13,27 +13,28 @@ sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 mkdir -p out
 temp=$(mktemp -d out/mac.XXXXXXXX)
 trap 'rm -rf "$temp"' EXIT
-app=$temp/TranslateGame.app
+app=$temp/Ludoglot.app
 bin=$app/Contents/MacOS
 res=$app/Contents/Resources
 mkdir -p "$bin" "$res/engine" "$res/py_modules/translate_game" "$res/python/bin" "$res/python/lib"
 clang -isysroot "$sdk" -mmacosx-version-min=14.0 -fobjc-arc -c macos/Frame.m -o "$temp/frame.o"
 swiftc -sdk "$sdk" -target arm64-apple-macos14.0 -swift-version 5 -parse-as-library \
-    -import-objc-header macos/Frame.h macos/*.swift "$temp/frame.o" -o "$bin/TranslateGame"
+    -import-objc-header macos/Frame.h macos/*.swift "$temp/frame.o" -o "$bin/Ludoglot"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>TranslateGame</string>
-<key>CFBundleDisplayName</key><string>TranslateGame</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleName</key><string>Ludoglot</string>
+<key>CFBundleDisplayName</key><string>Ludoglot</string>
 <key>CFBundleIdentifier</key><string>it.translategame.desktop</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleExecutable</key><string>TranslateGame</string>
+<key>CFBundleExecutable</key><string>Ludoglot</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSScreenCaptureUsageDescription</key><string>Lettura locale del testo nella finestra selezionata.</string>
+<key>NSScreenCaptureUsageDescription</key><string>Ludoglot reads text locally in the window you select.</string>
 </dict></plist>
 PLIST
 cp macos/bridge.py "$res"
@@ -51,7 +52,7 @@ runtime="$temp/llama-b13604"
 cp -L "$runtime/llama-server" "$runtime/"*.1.dylib "$runtime/libllama-server-impl.dylib" "$runtime/LICENSE" "$res/engine/"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
-if [[ -d out/TranslateGame.app ]]; then mv out/TranslateGame.app "$temp/previous.app"; fi
-mv "$app" out/TranslateGame.app
-ditto -c -k --keepParent out/TranslateGame.app out/TranslateGame-macOS-arm64.zip
+if [[ -d out/Ludoglot.app ]]; then mv out/Ludoglot.app "$temp/previous.app"; fi
+mv "$app" out/Ludoglot.app
+ditto -c -k --keepParent out/Ludoglot.app out/Ludoglot-macOS-arm64.zip
 

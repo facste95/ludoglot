@@ -8,7 +8,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
-ARCHIVE = ROOT / "out" / "TranslateGame.zip"
+ARCHIVE = ROOT / "out" / "Ludoglot.zip"
 
 # Mirrors how Decky Loader starts a plugin: py_modules is appended to sys.path,
 # main.py is executed by path and Plugin is instantiated.
@@ -27,16 +27,16 @@ class PackageTest(unittest.TestCase):
         with ZipFile(ARCHIVE) as archive:
             self.names = archive.namelist()
             archive.extractall(directory.name)
-        self.plugin = Path(directory.name) / "TranslateGame"
+        self.plugin = Path(directory.name) / "Ludoglot"
 
     def test_contains_only_the_files_the_loader_needs(self) -> None:
         modules = (ROOT / "py_modules" / "translate_game").glob("*.py")
         expected = [
-            "TranslateGame/dist/index.js",
-            "TranslateGame/main.py",
-            "TranslateGame/package.json",
-            "TranslateGame/plugin.json",
-            *(f"TranslateGame/{path.relative_to(ROOT).as_posix()}" for path in modules),
+            "Ludoglot/dist/index.js",
+            "Ludoglot/main.py",
+            "Ludoglot/package.json",
+            "Ludoglot/plugin.json",
+            *(f"Ludoglot/{path.relative_to(ROOT).as_posix()}" for path in modules),
         ]
         self.assertCountEqual(self.names, expected)
 
@@ -63,5 +63,5 @@ class PackageTest(unittest.TestCase):
     def test_rebuild_from_a_fresh_copy_is_identical(self) -> None:
         shutil.copytree(ROOT / "scripts", self.plugin / "scripts")
         subprocess.run([sys.executable, self.plugin / "scripts" / "build_zip.py"], check=True)
-        rebuilt = self.plugin / "out" / "TranslateGame.zip"
+        rebuilt = self.plugin / "out" / "Ludoglot.zip"
         self.assertEqual(rebuilt.read_bytes(), ARCHIVE.read_bytes())

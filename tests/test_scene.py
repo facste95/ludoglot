@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from translate_game.assets import Paths
 from translate_game.roles import Roles
@@ -9,6 +9,50 @@ from translate_game.scene import Scene
 
 
 class SceneTest(unittest.IsolatedAsyncioTestCase):
+    async def test_paused_local_analysis_resumes_on_an_all_cached_snapshot(self) -> None:
+        choice = {"provider": "local", "model": "gemma4-e2b"}
+        ai = {
+            "translation": choice,
+            "graphics": choice,
+            "analysis": {"provider": "joint", "model": ""},
+            "consent": False,
+            "visual": ["auto", "types", "areas"],
+            "display": "replace",
+            "timing": {"translation": [1500, 5], "graphics": [0, 5]},
+        }
+        roles = Roles(ai, "", "Italian", {})
+        self.addAsyncCleanup(roles.close)
+        with patch("translate_game.roles.LocalRuntime") as runtime:
+            runtime.return_value.start = AsyncMock()
+            runtime.return_value.close = AsyncMock()
+            runtime.return_value.generate = AsyncMock(
+                side_effect=[
+                    '{"translation":"Uno"}',
+                    '{"regions":[{"kind":"name","box":[0,0,1,1],"confidence":1}]}',
+                ]
+            )
+            await roles.start(
+                Paths(Path("server"), Path("model"), Path(), Path(), projector=Path("projection"))
+            )
+        scene = Scene(roles, None, None)
+        self.addAsyncCleanup(scene.close)
+        labels = [
+            {"text": t, "box": [0.1, 0.1 + j * 0.35, 0.7, 0.1]}
+            for j, t in enumerate(("One", "Two"))
+        ]
+        scene.page(labels, [0, 0, 1, 1], lambda: b"test", snapshot=True)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        self.assertEqual(len(scene.info()["blocks"]), 1)
+        scene.pause()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        scene.page(labels[:1], [0, 0, 1, 1], lambda: b"test", snapshot=True)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        self.assertEqual(len(scene.info()["regions"]), 1)
+        self.assertEqual(len(scene.info()["blocks"]), 1)
+
     async def test_visual(self) -> None:
         calls: list[bytes] = []
 

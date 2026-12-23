@@ -17,7 +17,9 @@ const LOCAL = local("qwen3");
 const CLOUD = ["gemini", "claude", "openai"].map((provider) =>
   choice(provider, `${provider}-test-model`, { token: "synthetic-key" }),
 );
-const COMPATIBLE = choice("compatible", "vendor/test-model", { base: "http://192.168.1.20:11434/v1" });
+const COMPATIBLE = choice("compatible", "vendor/test-model", {
+  base: "http://192.168.1.20:11434/v1",
+});
 const REMOTE = [...CLOUD, COMPATIBLE];
 
 // The same choice as the only remote role, first for translation and then for analysis.
@@ -152,13 +154,42 @@ test("a compatible server needs a safe explicit address", () => {
     for (const ai of inEachRole({ ...COMPATIBLE, base, token }, true)) assertCanSend(ai, expected);
   }
 });
-test("remote vision needs its own permission, including CLI sessions",()=>{
- const ai={translation: LOCAL,analysis:choice("joint"),graphics:choice("codex","gpt-6.3-astra"),consent:false,display:"adaptive"};
- assertCanSend(ai,false);
- assertCanSend({...ai,consent:true},false);
- assertCanSend({...ai,imageConsent:true},true);
- assertCanSend({...ai,imageConsent:true,translation:local("hy-mt3")},false);
- assertCanSend({...ai,imageConsent:true,translation:choice("claude-code","sonnet")},false);
- assertCanSend({...ai,imageConsent:true,translation:choice("claude-code","sonnet"),consent:true},true);
- assertCanSend({...ai,translation:local("hy-mt3"),analysis:local("qwen3"),graphics:local("gemma4-e2b")},true);
+test("remote vision needs its own permission, including CLI sessions", () => {
+  const ai = {
+    translation: LOCAL,
+    analysis: choice("joint"),
+    graphics: choice("codex", "gpt-6.3-astra"),
+    consent: false,
+    display: "adaptive",
+  };
+  assertCanSend(ai, false);
+  assertCanSend({ ...ai, consent: true }, false);
+  assertCanSend({ ...ai, imageConsent: true }, true);
+  assertCanSend({ ...ai, imageConsent: true, translation: local("hy-mt3") }, false);
+  assertCanSend({ ...ai, imageConsent: true, translation: choice("claude-code", "sonnet") }, false);
+  assertCanSend(
+    { ...ai, imageConsent: true, translation: choice("claude-code", "sonnet"), consent: true },
+    true,
+  );
+  assertCanSend(
+    {
+      ...ai,
+      translation: local("hy-mt3"),
+      analysis: local("qwen3"),
+      graphics: local("gemma4-e2b"),
+    },
+    true,
+  );
+});
+
+import { pace, changeProvider, PRESETS } from "../src/ai.ts";
+test("provider changes preserve user timings and switch only the preset translator", () => {
+  for (const { data } of PRESETS) {
+    const local = pace(data, true);
+    const remote = changeProvider(local, false);
+    assert.deepEqual(remote, pace(data, false));
+    assert.deepEqual(changeProvider(remote, true), local);
+  }
+  const custom = { ...pace(500, true), translation: [123, 45] };
+  assert.deepEqual(changeProvider(custom, false), custom);
 });

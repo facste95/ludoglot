@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
-import { Controller } from "../src/session.ts";
+import { Controller, lastReading } from "../src/session.ts";
+
+for (const [phase, expected] of [
+  ["empty", /no text detected/i],
+  ["filtered", /1 line detected.*no translatable text/i],
+  ["stabilizing", /text.*changing/i],
+  ["translating", /paused while translating/i],
+  ["retry", /paused.*retry/i],
+  ["failed", /failed/i],
+]) {
+  test(`opening the menu explains the last ${phase} reading`, () => {
+    const raw = phase === "empty" ? 0 : 1;
+    const kept = ["empty", "filtered"].includes(phase) ? 0 : 1;
+    assert.match(lastReading({ phase, raw, kept, shown: 0 }), expected);
+  });
+}
 
 const GAME = 620;
 const CONFIG = { band: "bottom", position: "top", delay: 0 };
-const LISTENING = { active: true, text: "", message: "In ascolto" };
+const LISTENING = { active: true, text: "", message: "Listening" };
 const SUBTITLE = { ...LISTENING, text: "Non aprire quella porta" };
 
 const backend = (overrides) => ({
@@ -79,6 +94,19 @@ test("a heartbeat unanswered for 1.5 s stops the session", async (t) => {
   assert.equal(stop.mock.callCount(), 1);
 });
 
+test("a late stop error leaves a new area edit intact", async () => {
+  const stopping = Promise.withResolvers();
+  const controller = new Controller(backend({ stop: () => stopping.promise }));
+  await controller.start(GAME, true, CONFIG);
+  controller.stop();
+  const guide = { game: GAME, box: [10, 5, 80, 60] };
+  controller.preview(guide);
+  stopping.reject(new Error("stop failed"));
+  await settle();
+  assert.deepEqual(controller.snapshot().guide, guide);
+  assert.match(controller.snapshot().message, /stopped/u);
+});
+
 test("a stop that fails late leaves the next session running", async () => {
   const stopping = Promise.withResolvers();
   const controller = new Controller(backend({ stop: () => stopping.promise }));
@@ -99,7 +127,7 @@ test("a failed start keeps its reason when the cleanup stop fails too", async ()
   const controller = new Controller(backend({ start: fail, stop: fail }));
   await controller.start(GAME, true, CONFIG);
   await settle();
-  assert.deepEqual(controller.snapshot(), { active: false, text: "", message: "Avvio non riuscito" });
+  assert.deepEqual(controller.snapshot(), { active: false, text: "", message: "Could not start" });
 });
 
 test("a start that fails after a menu closed and reopened still stops the session", async (t) => {
@@ -112,6 +140,6 @@ test("a start that fails after a menu closed and reopened still stops the sessio
   starting.reject(new Error("backend unavailable"));
   await Promise.all([started, ...ticks]);
   await settle();
-  assert.deepEqual(controller.snapshot(), { active: false, text: "", message: "Avvio non riuscito" });
+  assert.deepEqual(controller.snapshot(), { active: false, text: "", message: "Could not start" });
   assert.equal(stop.mock.callCount(), 1);
 });

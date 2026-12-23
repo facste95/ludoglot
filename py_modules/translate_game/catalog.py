@@ -39,6 +39,18 @@ MODELS = {
         639446688,
         "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
     ),
+    "qwen3-1.7b": Artifact(
+        "Qwen3-1.7B-Q8_0.gguf",
+        "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf",
+        1834426016,
+        "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+    ),
+    "qwen3-4b": Artifact(
+        "Qwen3-4B-Q4_K_M.gguf",
+        "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+        2497280256,
+        "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+    ),
     "gemma4-e2b": Artifact(
         "gemma-4-E2B_q4_0-it.gguf",
         "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf",
@@ -78,6 +90,6 @@ COMMON = (ENGINE, OCR, ENGLISH)
 
 def validate(source: str, target: str, model: str) -> None:
     if not all(isinstance(value, str) for value in (source, target, model)):
-        raise ValueError("Selezione non valida")
+        raise ValueError("Invalid selection")
     if source not in SOURCES or target not in TARGETS or model not in MODELS:
-        raise ValueError("Lingua o modello non disponibile")
+        raise ValueError("Language or model unavailable")

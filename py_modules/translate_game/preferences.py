@@ -36,13 +36,13 @@ PROVIDERS = (
 
 def flags(value: Any, allowed: set[str]) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(k, str) and k in allowed for k in value):
-        raise ValueError("Opzione non valida")
+        raise ValueError("Invalid option")
     return list(dict.fromkeys(value))
 
 
 def limits(value: Any) -> dict[str, list[int]]:
     if not isinstance(value, dict):
-        raise ValueError("Tempi non validi")  # noqa: TRY004
+        raise ValueError("Invalid timing")  # noqa: TRY004
     for key, pair in value.items():
         if (
             key not in (*FUNCTIONS, "ocr")
@@ -52,7 +52,7 @@ def limits(value: Any) -> dict[str, list[int]]:
             or not 0 <= pair[0] <= 300000
             or not 1 <= pair[1] <= 180
         ):
-            raise ValueError("Tempi non validi")
+            raise ValueError("Invalid timing")
     return {k: [v[0], v[1]] for k, v in value.items()}
 
 
@@ -69,6 +69,8 @@ def _public(data: dict[str, Any]) -> dict[str, Any]:
             and effort in ("", "low", "medium", "high", "xhigh")
         ):
             safe[key] = {"provider": c["provider"], "model": model, "effort": effort}
+    if data.get("linked") is True:
+        safe["linked"] = True
     if "timing" in data:
         safe["timing"] = limits(data["timing"])
     if "story" in data:

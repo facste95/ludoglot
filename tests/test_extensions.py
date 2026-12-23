@@ -117,7 +117,7 @@ class FakeRemote(Remote):
             async with asyncio.timeout(self._limit):
                 return await self._reply(prompt)
         except TimeoutError:
-            raise RuntimeError("Provider non raggiungibile") from None
+            raise RuntimeError("Provider unreachable") from None
 
 
 class FakeRuntime:

@@ -17,6 +17,10 @@ from translate_game.install import Installer, unpack_runtime
 LANGUAGES = "it Italian, es Spanish, fr French, de German, pt Portuguese, nl Dutch, pl Polish, tr Turkish, ja Japanese, ko Korean"
 # Source, size and SHA-256 approved in the specification.
 APPROVED = {
+    "qwen3-1.7b": "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf"
+    " 1834426016 061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+    "qwen3-4b": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"
+    " 2497280256 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
     "hy-mt3": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf"
     " 1348432160 bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
     "qwen3": "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf"

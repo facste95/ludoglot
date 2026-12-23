@@ -6,6 +6,7 @@ export type Choice = {
   base: string;
 };
 export type AI = {
+  linked?: boolean;
   translation: Choice;
   analysis: Choice;
   graphics?: Choice;
@@ -17,15 +18,15 @@ export type AI = {
   consent: boolean;
 };
 export const providers: Record<string, string> = {
-  local: "Sul Deck",
-  joint: "Unisci alla traduzione",
+  local: "On this Deck",
+  joint: "Combine with translation",
   codex: "Codex CLI · OpenAI",
   "claude-code": "Claude Code CLI · Anthropic",
   gemini: "Google Gemini",
   claude: "Anthropic Claude",
   openai: "OpenAI",
-  compatible: "Compatibile OpenAI",
-  off: "Disattivata",
+  compatible: "OpenAI-compatible",
+  off: "Off",
 };
 export function choice(provider: string, model = ""): Choice {
   return { provider, model, token: "", base: "" };
@@ -34,7 +35,7 @@ export function localModel(ai: AI) {
   const local = ai.translation.provider === "local" ? ai.translation.model : "";
   if (ai.analysis.provider !== "local") return local || "ocr-only";
   if (ai.analysis.model === "hy-mt3" || (!ai.graphics && local && local !== ai.analysis.model))
-    throw Error("Per due ruoli locali scegli lo stesso Qwen3 o Gemma.");
+    throw Error("Choose the same Qwen3 or Gemma model for both local roles.");
   return local || ai.analysis.model;
 }
 
@@ -79,7 +80,7 @@ export function connectionOk(c: Choice) {
 function valid(c: Choice) {
   return (
     !!c.model.trim() &&
-    (c.provider === "local" ? ["hy-mt3", "qwen3", "gemma4-e2b"].includes(c.model) : connectionOk(c))
+    (c.provider === "local" ? Object.keys(localNames).includes(c.model) : connectionOk(c))
   );
 }
 export function canSend(ai: AI) {
@@ -104,4 +105,39 @@ export function canSend(ai: AI) {
 }
 export function recipient(c: Choice): string {
   return c.provider === "compatible" ? c.base : providers[c.provider];
+}
+
+export const localNames = {
+  "hy-mt3": "Hy-MT3 1.8B",
+  qwen3: "Qwen3 0.6B",
+  "qwen3-1.7b": "Qwen3 1.7B",
+  "qwen3-4b": "Qwen3 4B",
+  "gemma4-e2b": "Gemma 4 E2B · experimental",
+};
+export const BALANCED = 500;
+const ECO = 1000;
+export const PRESETS = [
+  { data: 250, label: "Fast" },
+  { data: BALANCED, label: "Balanced" },
+  { data: ECO, label: "Power saver" },
+];
+export function pace(ocr: number, local: boolean) {
+  return {
+    ocr: [ocr, 8],
+    translation: [ocr === ECO ? 1500 : local ? 0 : 1000, local ? 30 : 90],
+    analysis: [ocr === ECO ? 15000 : 3000, 60],
+    graphics: [ocr === ECO ? 90000 : 30000, 90],
+  };
+}
+export function changeProvider(timing: Record<string, number[]>, fromRemote: boolean) {
+  const speed = timing.ocr[0];
+  // Recognise the pre-Ludoglot defaults but preserve manually edited pairs.
+  const legacy = fromRemote ? [1000, 60] : [0, 25];
+  if (
+    ![legacy, pace(speed, !fromRemote).translation].some((pair) =>
+      pair.every((n, i) => timing.translation[i] === n),
+    )
+  )
+    return timing;
+  return { ...timing, translation: pace(speed, fromRemote).translation };
 }

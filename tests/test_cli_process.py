@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import itertools
 import json
 import os
 import sys
@@ -39,6 +40,10 @@ ANSWER = {
     'print(json.dumps({"type": "result", "subtype": "success", "is_error": False,'
     ' "result": "  Ciao  "}))',
 }
+REJECT_IMAGE_SETTING = """
+if any(value.startswith("tools.view_image") for value in sys.argv):
+    sys.exit("Error: unknown configuration field `tools.view_image`")
+"""
 # The child ignores the polite signal, so only killing the whole group ends it.
 HANG = """
 code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(1, flush=True); time.sleep(60)"
@@ -168,6 +173,29 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
                 await client.generate(MODEL, prompt, image)
         self.assertFalse((self.root / "seen").exists())
 
+    async def test_codex_turns_off_the_image_tool_without_the_rejected_setting(self) -> None:
+        # Codex 0.179.0 refuses to start when it finds tools.view_image in the configuration.
+        self.install("codex", REJECT_IMAGE_SETTING + RECORD + ANSWER["codex"])
+        self.assertEqual(await Cli("codex").generate(MODEL, PROMPT), "Ciao")
+        args = (await self.saved("seen"))["args"]
+        self.assertIn(("--disable", "view_image"), list(itertools.pairwise(args)))
+
+    async def test_a_known_failure_is_explained_without_quoting_the_assistant(self) -> None:
+        outdated, limited = "CLI version", "Usage limit"
+        cases = (
+            ("Error: unknown configuration field `PRIVATE`", outdated, limited),
+            ("ERROR: rate limit reached for PRIVATE", limited, outdated),
+        )
+        for stderr, expected, other in cases:
+            with self.subTest(stderr):
+                self.install("codex", f"print({stderr!r}, file=sys.stderr)\nsys.exit(1)")
+                with self.assertRaises(RuntimeError) as caught:
+                    await Cli("codex").generate(MODEL, PROMPT)
+                message = str(caught.exception)
+                self.assertRegex(message, expected)
+                self.assertNotRegex(message, other)
+                self.assertNotIn("PRIVATE", message)
+
     async def test_errors_do_not_repeat_the_assistant_output(self) -> None:
         secret = "PRIVATE"
         failed = {"type": "result", "subtype": "success", "is_error": True, "result": secret}
@@ -191,6 +219,29 @@ class TestCliProcess(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(
                     caught.exception.__suppress_context__ or not caught.exception.__context__
                 )
+
+    async def test_claude_error_event_and_codex_banner(self) -> None:
+        event = json.dumps({"type": "result", "is_error": True, "result": "PRIVATE /login"})
+        self.install("claude-code", f"print({event!r}); sys.exit(1)")
+        with self.assertRaisesRegex(RuntimeError, "Sign in"):
+            await Cli("claude-code").generate(MODEL, PROMPT)
+        self.install(
+            "codex",
+            'print("model: test login 429", file=sys.stderr)\n'
+            'sys.exit("ERROR: model not found 7f429b")',
+        )
+        with self.assertRaisesRegex(RuntimeError, "Check the model"):
+            await Cli("codex").generate(MODEL, PROMPT)
+
+    async def test_error_before_usage_help(self) -> None:
+        self.install("codex", 'sys.exit("error: unexpected argument\\nUsage: ...\\nTry --help")')
+        with self.assertRaisesRegex(RuntimeError, "CLI version"):
+            await Cli("codex").generate(MODEL, PROMPT)
+
+    async def test_verbose_client_does_not_block(self) -> None:
+        self.install("codex", 'print("x" * 2000000, file=sys.stderr)\nprint("Ciao")')
+        async with asyncio.timeout(5):
+            self.assertEqual(await Cli("codex").generate(MODEL, PROMPT), "Ciao")
 
     async def test_missing_program_is_reported(self) -> None:
         with self.assertRaises(RuntimeError) as caught:

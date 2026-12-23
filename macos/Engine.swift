@@ -2,7 +2,7 @@ import Foundation
 
 typealias Message = [String: Any]
 
-@MainActor final class Engine {
+@MainActor class Engine {
   private let process = Process()
   private let input = Pipe()
   private let output = Pipe()

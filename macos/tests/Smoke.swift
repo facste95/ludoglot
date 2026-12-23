@@ -1,18 +1,67 @@
+import Carbon
 import SwiftUI
 
+/// Stands in for the bridge: records every command and answers at once.
+@MainActor final class ScriptedEngine: Engine {
+  var sent: [(command: String, data: Message)] = []
+  var loading = true
+  var profile: Message = ["rules": [String: String]()]
+  var starting: Message = [:]
+  var saved: Message = [:]
+  var stylesReply: Message = [:]
+  var stopped: Message = [:]
+  var reading: Message = ["blocks": [["text": "Prova", "box": [0.1, 0.1, 0.3, 0.1]]]]
+  var feeds: [Message] { sent.filter { $0.command == "feed" }.map { $0.data } }
+  func count(_ command: String) -> Int { sent.filter { $0.command == command }.count }
+  override func send(
+    _ cmd: String, _ payload: Message = [:], reply: @escaping (Message) -> Void = { _ in }
+  ) {
+    sent.append((cmd, payload))
+    var answer: Message = ["ok": true, "active": true, "loading": loading]
+    if cmd == "start" { answer.merge(starting) { _, new in new } }
+    if cmd == "profile" { answer.merge(profile) { _, new in new } }
+    if cmd == "save" { answer.merge(saved) { _, new in new } }
+    if cmd == "save_styles" || cmd == "correct" { answer.merge(stylesReply) { _, new in new } }
+    if cmd == "stop" { answer.merge(stopped) { _, new in new } }
+    if count("feed") > 0 { answer.merge(reading) { _, new in new } }
+    DispatchQueue.main.async { reply(answer) }
+  }
+}
+
 @main struct Check {
-  @MainActor static func main() async throws {
+  @MainActor static func main() {
+    if CommandLine.arguments.contains(SampleGame.flag) {
+      SampleGame.run()
+      return
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+    // The area chooser runs a nested modal loop. Keep the application loop alive
+    // for the checks that follow the choice, just as in the actual app.
+    Task {
+      do {
+        try await runChecks()
+        app.terminate(nil)
+      } catch {
+        fatalError("Smoke checks interrupted: \(error)")
+      }
+    }
+    app.run()
+  }
+
+  @MainActor static func runChecks() async throws {
     let state = MacState()
+    state.duplicate = { false }
     state.open()
     defer { state.engine.quit() }
-    try await Task.sleep(nanoseconds: 500_000_000)
+    // Vision can block without honoring a cancellation.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 240) { fatalError("checks too slow") }
+    try await expect("catalog", within: 10) { !state.models.isEmpty }
     print(
       "model count", state.models.count, "destinations", state.languages.count, "permission",
       state.permission, "windows", state.windows.count)
     precondition(
-      state.models.filter { $0.id != "gemma-vision" }.count == 3 && state.languages.count == 10)
+      state.models.filter { $0.id != "gemma-vision" }.count >= 5 && state.languages.count == 10)
     state.translation.provider = "gemini"
     state.translation.token = "fake"
     state.consent = true
@@ -37,8 +86,27 @@ import SwiftUI
     state.graphics.provider = "off"
     state.analysis.provider = "off"
     state.translation.provider = "local"
-    let pages = TextPages.split(String(repeating: "A short line ", count: 120))
-    precondition(pages.count > 2 && pages.allSatisfy { $0.count <= 400 })
+    checkReaderChoice()
+    try await checkDenseMenu()
+    try await checkModes()
+    try await checkModeLanguage()
+    checkModeTiming()
+    try await checkGlossary()
+    try await checkStyleLibrary()
+    checkArea(state)
+    checkSelection()
+    checkPickerFit()
+    let rows = [10, 29, 48].map { CGRect(x: 200, y: $0, width: 80, height: 18) }
+    let card = TranslationCanvas.expanded(
+      1, in: rows, bounds: CGRect(x: 0, y: 0, width: 600, height: 100)
+    ) { $0.width >= 200 }
+    precondition(card.width >= 200 && !card.intersects(rows[0]) && !card.intersects(rows[2]))
+    checkLinkedModel(state)
+    checkPresets(state)
+    state.analysis.provider = "joint"
+    precondition(state.configurationIssue != nil)
+    state.analysis.provider = "off"
+    precondition(state.configurationIssue == nil)
     let rect = NSRect(x: 120, y: 180, width: 840, height: 660)
     let window = NSWindow(
       contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered,
@@ -63,6 +131,11 @@ import SwiftUI
         id: id, pid: getpid(), owner: "Safari", title: "Edgar Allan Poe (2004)", frame: rect,
         bundle: ""
       ).blocked)
+    let readings = try await checkScene(window, rect)
+    checkShortcuts()
+    try await checkManual(window)
+    try await checkManualPicture(window)
+    try await checkLocalShortcut(window, state)
     let label = NSTextField(labelWithString: "")
     label.alignment = .center
     label.font = NSFont.systemFont(ofSize: 38, weight: .medium)
@@ -87,13 +160,51 @@ import SwiftUI
       reply = await rpc("status")
     }
     precondition(reply["active"] as? Bool == true)
+    let pageStart = Date()
+    let page: Message = ["blocks": readings, "area": Selection.unit.fractions]
+    _ = await rpc("feed", page)
+    var result = await rpc("feed", page)
+    var items = result["blocks"] as? [Message] ?? []
+    while items.count < 4 && Date().timeIntervalSince(pageStart) < 30 {
+      try await Task.sleep(nanoseconds: 100_000_000)
+      result = await rpc("status")
+      items = result["blocks"] as? [Message] ?? []
+    }
+    precondition(items.count == 4 && result["active"] as? Bool == true)
+    // Vision may also read the three window controls as a numeric counter.
+    for line in readings where (line["text"] as? String)?.contains(where: { $0.isLetter }) == true {
+      guard let original = line["box"] as? [Double], original.count == 4 else {
+        preconditionFailure()
+      }
+      precondition(
+        items.contains { entry in
+          guard let box = entry["box"] as? [Double], box.count == 4 else { return false }
+          return zip(box, original).allSatisfy { abs($0 - $1) < 0.01 }
+            && entry["text"] as? String != line["text"] as? String
+        })
+    }
+    print("page", items.compactMap { $0["text"] as? String }, Date().timeIntervalSince(pageStart))
+    state.pageOverlay.show(items, on: rect)
+    try await Task.sleep(nanoseconds: 250_000_000)
+    state.pageOverlay.hide()
+    _ = await rpc("pause")
+    // A single manual observation must return all four cached labels in its first reply.
+    let repeatStart = Date()
+    let repeated = await rpc("feed", ["blocks": readings, "area": Selection.unit.fractions, "snapshot": true])
+    let cached = repeated["blocks"] as? [Message] ?? []
+    precondition(cached.count == 4 && cached.compactMap { $0["text"] as? String }
+      == items.compactMap { $0["text"] as? String })
+    print("cached page", cached.count, Date().timeIntervalSince(repeatStart))
+    _ = await rpc("pause")
     for line in ["Open the gate.", "Bring me 14 keys."] {
       label.stringValue = line
       window.display()
       try await Task.sleep(nanoseconds: 300_000_000)
       var translated = ""
       for _ in 0..<12 {
-        let reading = await Task.detached { WindowOCR.read(mock, band: "bottom") }.value
+        let reading = await Task.detached {
+          WindowOCR.scan(mock, band: "bottom", picture: false, timeout: 60)?.text
+        }.value
         guard let reading else { throw CocoaError(.fileReadNoPermission) }
         let status = await rpc("feed", ["text": reading])
         translated = status["text"] as? String ?? ""
@@ -108,19 +219,389 @@ import SwiftUI
       )
       let info = WindowOCR.scan(mock, band: "bottom", picture: true, timeout: 10)
       precondition(info?.png?.hasPrefix("iVBOR") == true && info?.box.count == 4)
-      state.overlay.show(
-        translated, on: rect, position: "top",
-        style: [
-          "box": [0.05, 0.65, 0.9, 0.3], "confidence": 0.95, "font": "serif", "color": "#ffffff",
-          "background": "#141416",
-        ], band: "whole", mode: "replace")
-      state.overlay.show(translated, on: rect, position: "top")
+      state.pageOverlay.show(
+        [
+          [
+            "text": translated, "box": [0.05, 0.65, 0.9, 0.3],
+            "style": [
+              "confidence": 0.95, "font": "serif", "color": "#ffffff", "background": "#141416",
+            ] as Message,
+          ],
+          ["text": "Prosegui", "box": [0.05, 0.2, 0.2, 0.05]],
+        ], on: rect)
       try await Task.sleep(nanoseconds: 200_000_000)
-      state.overlay.hide()
+      state.pageOverlay.hide()
       _ = await rpc("pause")
     }
     _ = await rpc("stop")
+    try await checkCopies(window)
+    try await checkLateVision(window)
+    try await checkReaderMode(window)
+    try await checkAutomaticTimeout(window)
+    try await checkFinishedScan(window)
+    try await checkEmptyReading(window)
+    try await checkLastOutcome(window)
     window.orderOut(nil)
+    try await checkOtherProcess(state)
     print("STOP OK")
+  }
+
+  static func pause(_ seconds: Double) async throws {
+    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+  }
+
+  /// The translation on screen, if any.
+  @MainActor static func overlay() -> NSWindow? {
+    NSApp.windows.first { $0.isVisible && $0.contentView is TranslationCanvas }
+  }
+  @MainActor static func shown() -> [Message] {
+    (overlay()?.contentView as? TranslationCanvas)?.blocks ?? []
+  }
+
+  /// Delivers the event of a registered combination without touching the keyboard.
+  static func fire(_ key: HotKey) {
+    var event: EventRef?
+    CreateEvent(
+      nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event)
+    var id = EventHotKeyID(signature: Shortcut.signature, id: key.code)
+    SetEventParameter(
+      event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+      MemoryLayout<EventHotKeyID>.size, &id)
+    SendEventToEventTarget(event, GetApplicationEventTarget())
+  }
+
+  /// Each combination reaches only its own action, and a taken one is refused.
+  @MainActor static func checkShortcuts() {
+    var presses: [HotKey] = []
+    let first = Shortcut(.g, exclusive: true) { presses.append(.g) }
+    let second = Shortcut(.y, exclusive: true) { presses.append(.y) }
+    precondition(first.registered && second.registered, "free combinations")
+    precondition(!Shortcut(.g, exclusive: true) {}.registered, "taken combination")
+    fire(.g)
+    fire(.y)
+    precondition(presses == [.g, .y], "routing \(presses)")
+  }
+
+  /// A session on the synthetic window, with a scripted bridge and a chosen focus.
+  @MainActor static func manualState(_ window: NSWindow, focused: @escaping () -> Bool)
+    -> (MacState, ScriptedEngine)
+  {
+    let engine = ScriptedEngine()
+    let state = MacState(engine: engine)
+    state.duplicate = { false }
+    let game = GameWindow(
+      id: CGWindowID(window.windowNumber), pid: getpid(), owner: "Test", title: "Test",
+      frame: window.frame, bundle: "Test")
+    state.locate = { ($0, focused()) }
+    state.windows = [game]
+    state.selected = game.id
+    state.models = ["hy-mt3", "gemma-vision"].map {
+      MacModel(id: $0, name: $0, size: 1, installed: true, present: true)
+    }
+    state.delay = 0
+    state.offline = true
+    state.manual = true
+    precondition(!state.offline, "a different way of reading needs a new confirmation")
+    state.offline = true
+    state.readKey = .g
+    precondition(state.offline && state.canStart, "the combination keeps the confirmation")
+    return (state, engine)
+  }
+
+  /// One reading per press, hidden by the next press or by a loss of focus.
+  @MainActor static func checkManual(_ window: NSWindow) async throws {
+    var focused = true
+    let (state, engine) = manualState(window) { focused }
+    var taken: Shortcut? = Shortcut(.g, exclusive: true) {}
+    precondition(taken?.registered == true)
+    state.start()
+    precondition(
+      !state.active && state.offline && engine.sent.isEmpty && state.status.contains("⌃⌥G"),
+      "conflict \(state.status)")
+    taken = nil
+
+    state.start()
+    precondition(state.active && !Shortcut(.g, exclusive: true) {}.registered, "registered")
+    try await pause(0.3)
+    fire(.g)
+    try await pause(0.5)
+    precondition(engine.feeds.isEmpty, "no reading while the model loads")
+    engine.loading = false
+    try await pause(0.6)
+    precondition(engine.feeds.isEmpty, "no reading before a press")
+    focused = false
+    fire(.g)
+    try await pause(0.3)
+    focused = true
+    try await pause(0.6)
+    // A reading that had started would have been dropped with a pause.
+    precondition(
+      engine.feeds.isEmpty && engine.count("pause") == 0, "no reading out of focus")
+
+    fire(.g)
+    try await pause(2)
+    precondition(engine.feeds.count == 1, "one reading per press")
+    let feed = engine.feeds[0]
+    precondition(
+      feed["snapshot"] as? Bool == true && (feed["blocks"] as? [Message])?.isEmpty == false
+        && feed["area"] as? [Double] == unit.fractions && feed["image"] == nil, "snapshot")
+    precondition(engine.sent.last?.command == "status", "results are polled")
+    precondition(overlay()?.ignoresMouseEvents == true, "passive overlay")
+
+    fire(.g)
+    precondition(overlay() == nil && engine.sent.last?.command == "pause", "hidden")
+    try await pause(0.6)
+    precondition(engine.sent.last?.command == "pause", "idle after hiding")
+
+    fire(.g)
+    try await pause(2)
+    precondition(engine.feeds.count == 2 && overlay() != nil, "second reading")
+    focused = false
+    try await pause(0.3)
+    precondition(overlay() == nil && engine.sent.last?.command == "pause", "focus lost")
+    focused = true
+    try await pause(0.6)
+    precondition(engine.feeds.count == 2 && overlay() == nil, "idle when the focus returns")
+
+    fire(.g)
+    fire(.g)
+    try await pause(2)
+    precondition(engine.feeds.count == 2 && overlay() == nil, "cancelled reading")
+
+    state.stop()
+    precondition(Shortcut(.g, exclusive: true) {}.registered, "released on stop")
+  }
+
+  /// The only reading of a press carries the picture that automatic styles may need.
+  @MainActor static func checkManualPicture(_ window: NSWindow) async throws {
+    let (state, engine) = manualState(window) { true }
+    engine.loading = false
+    state.graphics.provider = "local"
+    state.extras.visual.removeAll { $0 == "auto" }
+    state.offline = true
+    state.start()
+    try await pause(0.3)
+    state.analyze()
+    try await pause(0.3)
+    precondition(engine.feeds.isEmpty, "analysis must wait for a press")
+    fire(.g)
+    try await pause(2)
+    precondition(engine.feeds.count == 1 && engine.feeds[0]["image"] is String, "requested image")
+    state.stop()
+    state.extras.visual.append("auto")
+    state.offline = true
+    state.start()
+    try await pause(0.3)
+    fire(.g)
+    try await pause(2)
+    precondition(engine.feeds.count == 2 && engine.feeds[1]["image"] is String, "one picture")
+    state.stop()
+  }
+
+  /// Use the real bridge on the synthetic window. No system input is sent.
+  @MainActor static func checkLocalShortcut(_ window: NSWindow, _ app: MacState) async throws {
+    let state = MacState(engine: app.engine)
+    state.duplicate = { false }
+    let game = GameWindow(
+      id: CGWindowID(window.windowNumber), pid: getpid(), owner: "Test", title: "Test",
+      frame: window.frame, bundle: "Test")
+    state.locate = { ($0, true) }
+    state.windows = [game]
+    state.selected = game.id
+    state.models = app.models
+    state.delay = 0
+    state.manual = true
+    state.readKey = .g
+    state.offline = true
+    state.start()
+    defer { state.stop() }
+    let deadline = Date().addingTimeInterval(60)
+    while state.active && !state.status.hasPrefix("Press") && Date() < deadline {
+      try await pause(0.1)
+    }
+    precondition(state.active && state.status.hasPrefix("Press"), "manual start")
+    for _ in 0..<2 {
+      let start = Date()
+      fire(.g)
+      while state.active && shown().count < 4 && Date() < deadline {
+        try await pause(0.05)
+      }
+      precondition(shown().count == 4, "manual translation")
+      print("manual OCR + overlay", shown().count, Date().timeIntervalSince(start))
+      fire(.g)
+      precondition(shown().isEmpty, "dismiss")
+    }
+  }
+
+  static let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+  static func near(_ a: CGRect?, _ b: CGRect, _ tolerance: CGFloat = 0.001) -> Bool {
+    guard let a else { return false }
+    return abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
+      && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
+  }
+
+  /// The whole window is read by default, and a new area needs a new confirmation.
+  @MainActor static func checkArea(_ state: MacState) {
+    precondition(state.band == "whole" && state.area == unit)
+    let game = GameWindow(
+      id: 4_000_000_001, pid: getpid(), owner: "Fixture", title: "Fixture", frame: .zero,
+      bundle: "com.valvesoftware.steam.4000000001")
+    state.windows = [game]
+    state.selected = game.id
+    precondition(state.mode == "auto" && state.band == "whole", "recognized game")
+    state.selected = 0
+    state.windows = []
+
+    state.translation.provider = "codex"
+    let choice = state.translation.json
+    state.offline = true
+    state.consent = true
+    state.imageConsent = true
+    state.area = CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+    precondition(!state.offline && !state.consent && !state.imageConsent, "area revokes")
+    precondition(state.translation.json == choice, "revoking keeps the choices")
+    state.area = unit
+    state.translation.provider = "local"
+  }
+
+  /// A drag in view points, from the top left, becomes fractions of the view.
+  @MainActor static func checkSelection() {
+    let size = CGSize(width: 800, height: 600)
+    func drag(_ x: CGFloat, _ y: CGFloat, _ u: CGFloat, _ v: CGFloat) -> CGRect? {
+      Selection.rect(from: CGPoint(x: x, y: y), to: CGPoint(x: u, y: v), in: size)
+    }
+    let middle = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+    precondition(near(drag(200, 150, 600, 450), middle), "forward")
+    precondition(near(drag(600, 450, 200, 150), middle), "inverted")
+    precondition(
+      near(drag(-50, -20, 400, 300), CGRect(x: 0, y: 0, width: 0.5, height: 0.5)), "top left edge")
+    precondition(
+      near(drag(400, 300, 900, 700), CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)),
+      "bottom right edge")
+    precondition(drag(200, 150, 200, 150) == nil, "click")
+    precondition(drag(200, 150, 600, 151) == nil, "tiny")
+    precondition(drag(-90, 100, -10, 400) == nil, "outside")
+  }
+
+  /// One service for everything also decides where the images go.
+  @MainActor static func checkLinkedModel(_ state: MacState) {
+    state.extras.display = "adaptive"
+    state.translation.provider = "codex"
+    state.graphics.provider = "local"
+    state.linked = false
+    precondition(
+      state.effectiveGraphics.json == state.graphics.json && !state.needsImages, "separate")
+    state.consent = true
+    state.imageConsent = true
+    state.linked = true
+    precondition(!state.consent && !state.imageConsent, "linking changes the destination")
+    precondition(state.effectiveGraphics.json == state.translation.json, "linked")
+    precondition(state.needsConsent && state.needsImages, "linked consents")
+    state.translation.provider = "claude-code"
+    precondition(state.effectiveGraphics.provider == "claude-code", "follows the translator")
+    state.consent = true
+    precondition(!state.imageConsent)
+    state.imageConsent = true
+    state.linked = false
+    precondition(!state.consent && !state.imageConsent, "unlinking changes the destination")
+    precondition(state.effectiveGraphics.provider == "local", "separate choice kept")
+    state.graphics.provider = "off"
+    state.translation.provider = "local"
+  }
+
+  /// A preset changes the pace only.
+  @MainActor static func checkPresets(_ state: MacState) {
+    state.terms = [Term(source: "Guild", target: "Gilda")]
+    state.area = CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+    func choices() -> [String] {
+      [
+        "\(state.translation)", "\(state.analysis)", "\(state.graphics)", "\(state.linked)",
+        "\(state.terms)", state.band, "\(state.area)",
+      ]
+    }
+    let before = choices()
+    var pauses: [Int] = []
+    for name in ["fast", "balanced", "eco"] {
+      state.preset(name)
+      precondition(choices() == before, name)
+      precondition(
+        state.extras.timing.values.allSatisfy {
+          $0.count == 2 && (0...300_000).contains($0[0]) && (1...180).contains($0[1])
+        }, name)
+      pauses.append(state.extras.timing["ocr"]?[0] ?? -1)
+    }
+    precondition(pauses[0] < pauses[1] && pauses[1] < pauses[2], "pace \(pauses)")
+    state.preset("balanced")
+    state.translation.provider = "codex"
+    precondition(state.extras.timing["translation"] == [1000, 90])
+    state.translation.provider = "local"
+    precondition(state.extras.timing["translation"] == [0, 30])
+    state.terms = []
+    state.area = unit
+  }
+
+  /// Reads a title, two choices and a dialogue in place, then one choice alone.
+  @MainActor static func checkScene(_ window: NSWindow, _ rect: NSRect) async throws -> [Message] {
+    let scene = NSView(frame: rect)
+    scene.wantsLayer = true
+    scene.layer?.backgroundColor = NSColor.black.cgColor
+    let entries = [
+      ("The old vault", NSRect(x: 270, y: 540, width: 300, height: 50)),
+      ("Open the gate", NSRect(x: 60, y: 300, width: 300, height: 50)),
+      ("Walk away", NSRect(x: 500, y: 300, width: 300, height: 50)),
+      ("Bring me the silver key", NSRect(x: 170, y: 60, width: 500, height: 50)),
+    ]
+    for (text, place) in entries {
+      let label = NSTextField(labelWithString: text)
+      label.font = NSFont.systemFont(ofSize: 32, weight: .medium)
+      label.textColor = .white
+      label.alignment = .center
+      label.frame = place
+      scene.addSubview(label)
+    }
+    window.contentView = scene
+    window.display()
+    try await Task.sleep(nanoseconds: 300_000_000)
+    let frame = window.frame
+    let source = GameWindow(
+      id: CGWindowID(window.windowNumber), pid: getpid(), owner: "Test", title: "Test",
+      frame: frame, bundle: "Test")
+    // The content sits at the bottom of the captured window, below the title bar.
+    func fraction(_ r: NSRect) -> CGRect {
+      CGRect(
+        x: r.minX / frame.width, y: 1 - r.maxY / frame.height, width: r.width / frame.width,
+        height: r.height / frame.height)
+    }
+    func box(_ line: Message) -> CGRect? {
+      guard let b = line["box"] as? [Double], b.count == 4 else { return nil }
+      return CGRect(x: b[0], y: b[1], width: b[2], height: b[3])
+    }
+
+    let whole = await Task.detached {
+      WindowOCR.scan(source, band: "whole", picture: false, timeout: 60)
+    }.value
+    let lines = whole?.lines ?? []
+    for (text, place) in entries {
+      let found = lines.first { $0["text"] as? String == text }.flatMap(box)
+      precondition(
+        found.map { fraction(place).insetBy(dx: -0.01, dy: -0.01).contains($0) } == true,
+        "\(text) \(lines)")
+    }
+
+    let area = fraction(entries[1].1.insetBy(dx: -20, dy: -40))
+    let part = await Task.detached {
+      WindowOCR.scan(source, band: "custom", picture: true, timeout: 10, area: area)
+    }.value
+    precondition(part?.lines.compactMap { $0["text"] as? String } == ["Open the gate"], "crop")
+    let local = part?.lines.first.flatMap(box) ?? .zero
+    precondition(
+      abs(local.midX - 0.5) < 0.05 && abs(local.midY - 0.5) < 0.1 && local.width > 0.4,
+      "box relative to the crop \(local)")
+    let png = part?.png.flatMap { Data(base64Encoded: $0) }.flatMap { NSBitmapImageRep(data: $0) }
+    let expected: CGFloat = area.width * frame.width / (area.height * frame.height)
+    let ratio = CGFloat(png?.pixelsWide ?? 0) / CGFloat(png?.pixelsHigh ?? 1)
+    precondition(abs(ratio - expected) < 0.1, "picture limited to the crop")
+    return lines
   }
 }

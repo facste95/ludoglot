@@ -1,8 +1,11 @@
 import { test } from "node:test";
+import manifest from "../package.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { setImmediate as settle } from "node:timers/promises";
-// Drive the shipped panel without a Steam client. Run effects after rendering.
-test("a delayed profile cannot inherit a different game's language or settings", async (t) => {
+let copies = 0;
+// Drive the shipped panel and overlay without a Steam client. Run effects after rendering.
+async function ship(t) {
+  const view = { visible: true, mounted: true, calls: [] };
   const delayed = Promise.withResolvers();
   const ticks = new Set();
   t.mock.method(globalThis, "setInterval", (fn) => {
@@ -21,7 +24,9 @@ test("a delayed profile cannot inherit a different game's language or settings",
   const catalog = {
     busy: "",
     sources: { en: "English" },
-    targets: Object.fromEntries("it es fr de pt nl pl tr ja ko".split(" ").map((lang) => [lang, lang])),
+    targets: Object.fromEntries(
+      "it es fr de pt nl pl tr ja ko".split(" ").map((lang) => [lang, lang]),
+    ),
     models: Object.fromEntries(
       ["hy-mt3", "qwen3", "gemma4-e2b"].map((id) => [
         id,
@@ -37,27 +42,68 @@ test("a delayed profile cannot inherit a different game's language or settings",
     common: [],
     free: 123000,
   };
-  let slow = false;
+  const pulses = [];
+  let Overlay;
   const api = {
     _version: 3,
-    useQuickAccessVisible: () => true,
+    useQuickAccessVisible: () => view.visible,
     call: async (method, ...args) => {
+      view.calls.push(method);
+      if (view.fail === method) throw new Error("offline fixture");
+      if (method === "start") {
+        view.started = args[2];
+        return { active: true, message: "", text: "", layout: "here", regions: view.regions ?? [] };
+      }
+      if (method === "heartbeat") {
+        pulses.push(args[3]);
+        return {
+          active: true,
+          message: args[1] ? "Close the Steam menus" : "",
+          text: "",
+          canSnap: !args[1],
+          diag: view.diag,
+        };
+      }
       if (method === "available") return true;
-      if (method === "catalog") return catalog;
+      if (method === "catalog") return view.busy ? { ...catalog, busy: "qwen3" } : catalog;
+      if (method === "save_styles") {
+        view.savedStyles = args;
+        if (view.rejectSave) return false;
+        view.dictionary.styles[args[1]] = args[2];
+        return true;
+      }
+      if (method === "correct") {
+        view.corrected = args;
+        return true;
+      }
+      if (method === "save_rules") {
+        view.saved = args;
+        if (view.rejectSave) return false;
+        view.dictionary = { rules: args[2], automatic: args[3] };
+        return true;
+      }
       if (method === "profile") {
+        if (view.dictionary) return { settings, ...view.dictionary };
         if (args[0] === 456)
           return {
             settings: { ...settings, target: "ja", delay: 0, band: "middle" },
             rules: { Sword: "剣" },
           };
-        if (slow) await delayed.promise;
+        if (view.slow) await delayed.promise;
         return { settings, rules: args[1] === "fr" ? { Guild: "Guilde" } : {} };
       }
     },
-    routerHook: { addGlobalComponent() {}, removeGlobalComponent() {} },
+    routerHook: {
+      addGlobalComponent: (_name, component) => {
+        Overlay = component;
+      },
+      removeGlobalComponent() {},
+    },
   };
   globalThis.window = {
-    __DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit: { connect: () => api },
+    __DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit: {
+      connect: () => api,
+    },
   };
   globalThis.SP_JSX = {
     jsx: (type, props, key) => ({ type, props, key }),
@@ -66,20 +112,40 @@ test("a delayed profile cannot inherit a different game's language or settings",
   globalThis.SP_REACT = { useSyncExternalStore: (s, get) => get() };
   const listen = () => ({ unregister() {} });
   globalThis.SteamClient = {
-    System: { UI: { RegisterForFocusChangeEvents: listen }, RegisterForOnSuspendRequest: listen },
+    Input: {
+      RegisterForControllerInputMessages: (cb) => {
+        view.buttonEvent = cb;
+        return {
+          unregister() {
+            view.buttonEvent = undefined;
+          },
+        };
+      },
+    },
+    System: {
+      UI: {
+        RegisterForFocusChangeEvents: (cb) => {
+          view.focusEvent = cb;
+          return listen();
+        },
+      },
+      RegisterForOnSuspendRequest: listen,
+    },
   };
   globalThis.DFL = {
     Router: {
       MainRunningApp: { appid: 123, display_name: "Fixture" },
-      WindowStore: { GamepadUIMainWindowInstance: { MenuStore: { IsAnySideMenuVisible: () => false } } },
+      WindowStore: {
+        GamepadUIMainWindowInstance: { MenuStore: { IsAnySideMenuVisible: () => false } },
+      },
     },
-    findModuleExport: () => () => {},
+    findModuleExport: () => (layer) => view.layers.push(layer),
   };
-  const { default: init } = await import("../dist/index.js");
+  const { default: init } = await import(`../dist/index.js?copy=${++copies}`);
   const plugin = init();
 
   const contexts = {};
-  let slots, i, pending;
+  let slots, i, pending, used;
   SP_REACT.useState = (init) => {
     const idx = i++;
     if (!(idx in slots)) slots[idx] = typeof init === "function" ? init() : init;
@@ -100,7 +166,10 @@ test("a delayed profile cannot inherit a different game's language or settings",
       here[idx] = { deps, cleanup: fn() };
     });
   };
+  SP_REACT.useLayoutEffect = SP_REACT.useEffect;
+  SP_REACT.useRef = (current) => SP_REACT.useState({ current })[0];
   for (const type of [
+    "SliderField",
     "PanelSection",
     "PanelSectionRow",
     "DropdownItem",
@@ -109,86 +178,840 @@ test("a delayed profile cannot inherit a different game's language or settings",
     "TextField",
   ])
     DFL[type] = type;
-  let elements;
-  function draw(node) {
+  function draw(node, out, passive = false) {
     if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) return node.forEach(draw);
+    if (Array.isArray(node)) return node.forEach((child) => draw(child, out, passive));
     const { type, props } = node;
     if (typeof type === "function") {
-      slots = contexts[type.name + (node.key ?? "")] ??= [];
+      const name = (out === view.screen ? "screen " : "") + type.name + (node.key ?? "");
+      used.add(name);
+      slots = contexts[name] ??= [];
       i = 0;
-      return draw(type(props));
+      return draw(type(props), out, passive);
     }
-    elements.push(node);
-    draw(props.children);
+    const pointer = props.style?.pointerEvents;
+    const ignoresInput = pointer ? pointer === "none" : passive;
+    out.push({ ...node, ignoresInput });
+    draw(props.children, out, ignoresInput);
   }
   async function render() {
     for (let n = 0; n < 3; n++) {
       pending = [];
-      elements = [];
-      draw(plugin.content);
+      view.elements = [];
+      view.screen = [];
+      view.layers = [];
+      used = new Set();
+      if (view.mounted) draw(plugin.content, view.elements);
+      draw({ type: Overlay, props: {} }, view.screen);
+      for (const name of Object.keys(contexts).filter((key) => !used.has(key))) {
+        for (const hook of contexts[name]) hook?.cleanup?.();
+        delete contexts[name];
+      }
       pending.forEach((fn) => fn());
       await settle();
     }
   }
   const field = (label) =>
-    elements.find((el) => el.props.label === label || el.props.children === label)?.props;
+    view.elements.find((el) => el.props.label === label || el.props.children === label)?.props;
+  const switchGame = async (appid) => {
+    DFL.Router.MainRunningApp = appid ? { appid, display_name: String(appid) } : undefined;
+    for (const tick of ticks) tick();
+    await render();
+  };
+  return { contexts, delayed, field, plugin, pulses, render, settings, switchGame, ticks, view };
+}
+
+test("glossary isolates rules, learned entries and proposals when confirming and deleting", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.dictionary = {
+    rules: { Avery: "Avery", Gate: "Porta", Vale: "Valle", Wolf: "Lupo" },
+    automatic: ["Gate", "Vale", "Wolf"],
+  };
+  plugin.content.props.controller.picks = {
+    game: 123,
+    target: "it",
+    terms: { Vale: "Valle", Lake: "Lago" },
+  };
+  await render();
+  const options = () => field("Rule").rgOptions.map((o) => o.data);
+  const select = async (group) => {
+    field("List").onChange({ data: group });
+    await render();
+  };
+  assert.deepEqual(options(), ["", "Avery"]);
+  await select("model");
+  assert.deepEqual(options(), ["Gate", "Vale", "Wolf"]);
+  field("Save as my rule").onClick();
+  await render();
+  assert.deepEqual(view.saved, [123, "it", view.dictionary.rules, ["Vale", "Wolf"]]);
+  assert.deepEqual(options(), ["", "Avery", "Gate"]);
+  await select("model");
+  field("English text").onChange({ target: { value: "Village" } });
+  field("Fixed translation").onChange({ target: { value: "Borgo" } });
+  view.rejectSave = true;
+  await render();
+  field("Save as my rule").onClick();
+  await render();
+  assert.equal(field("English text").value, "Village");
+  assert.match(field("Save as my rule").description, /Could not save/);
+  view.rejectSave = false;
+  field("Save as my rule").onClick();
+  await render();
+  assert.deepEqual(view.saved.slice(2), [
+    { Avery: "Avery", Gate: "Porta", Village: "Borgo", Wolf: "Lupo" },
+    ["Wolf"],
+  ]);
+  await select("proposals");
+  assert.deepEqual(options(), ["Lake"]);
+  assert.equal(field("Delete rule"), undefined);
+  field("Keep original").onChange(true);
+  await render();
+  field("Save as my rule").onClick();
+  await render();
+  assert.equal(view.saved[2].Lake, "Lake");
+  assert.deepEqual(view.saved[3], ["Wolf"]);
+  await select("model");
+  field("Delete rule").onClick();
+  await render();
+  assert.deepEqual(view.saved.slice(2), [
+    { Avery: "Avery", Gate: "Porta", Village: "Borgo", Lake: "Lake" },
+    [],
+  ]);
+});
+
+test("renaming a proposal consumes it only after a successful save", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const controller = plugin.content.props.controller;
+  controller.picks = { game: 123, target: "it", terms: { Lake: "Lago", Shears: "Cesoie" } };
+  await render();
+  field("List").onChange({ data: "proposals" });
+  await render();
+  field("English text").onChange({ target: { value: "Lake Shore" } });
+  await render();
+  view.rejectSave = true;
+  field("Save as my rule").onClick();
+  await render();
+  assert.ok(controller.picks.terms.Lake);
+  view.rejectSave = false;
+  field("Save as my rule").onClick();
+  await render();
+  view.visible = false;
+  await render();
+  view.visible = true;
+  await render();
+  field("List").onChange({ data: "proposals" });
+  await render();
+  assert.deepEqual(
+    field("Rule").rgOptions.map((o) => o.data),
+    ["Shears"],
+  );
+});
+
+test("a proposal entered by hand stays consumed across remount and deletion", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  plugin.content.props.controller.picks = { game: 123, target: "it", terms: { Lake: "Lago" } };
+  const reopen = async () => {
+    view.visible = false;
+    await render();
+    view.visible = true;
+    await render();
+  };
+  await render();
+  field("English text").onChange({ target: { value: " lake " } });
+  await render();
+  field("Save rule").onClick();
+  await render();
+  await reopen();
+  field("Rule").onChange({ data: "lake" });
+  await render();
+  field("Delete rule").onClick();
+  await render();
+  await reopen();
+  assert.deepEqual(
+    field("List").rgOptions.map((o) => o.data),
+    ["mine"],
+  );
+});
+
+test("glossary changes clear drafts and save only to the selected profile and language", async (t) => {
+  const { field, plugin, render, switchGame, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  plugin.content.props.controller.picks = { game: 456, target: "it", terms: { Crown: "Corona" } };
+  const proposed = () => field("List").rgOptions.some((o) => o.data === "proposals");
+  view.dictionary = { rules: { Sword: "Spada" }, automatic: ["Sword"] };
+  await render();
+  field("List").onChange({ data: "model" });
+  await render();
+  assert.equal(proposed(), false);
+  field("English text").onChange({ target: { value: "Bow" } });
+  view.dictionary = { rules: { Key: "Chiave" }, automatic: ["Key"] };
+  field("Glossary profile").onChange({ data: 456 });
+  await render();
+  assert.equal(field("English text").value, "");
+  field("List").onChange({ data: "model" });
+  await render();
+  field("Save as my rule").onClick();
+  await render();
+  assert.equal(proposed(), true);
+  assert.deepEqual(view.saved, [456, "it", { Key: "Chiave" }, []]);
+  view.dictionary = undefined;
+  field("Translate to").onChange({ data: "fr" });
+  await render();
+  assert.equal(proposed(), false);
+  assert.deepEqual(
+    field("Rule").rgOptions.map((o) => o.data),
+    ["", "Guild"],
+  );
+  await switchGame(456);
+  assert.equal(field("English text").value, "");
+  field("Glossary profile").onChange({ data: 0 });
+  await render();
+  assert.equal(field("Rule"), undefined);
+});
+
+test("modes group only the effective providers, their options and timing", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  const titles = () => view.elements.map((e) => e.props.title).filter(Boolean);
+  const provider = async (index, data) => {
+    view.elements.filter((e) => e.props.label === "Provider")[index].props.onChange({ data });
+    await render();
+  };
+  const set = async (label, value) => {
+    field(label).onChange(value);
+    await render();
+  };
+
+  assert.ok(titles().includes("Modes"));
+  assert.equal(field("Narrative options"), undefined);
+  assert.equal(field("Style options"), undefined);
+  await set("Frequency and timeouts", true);
+  assert.ok(field("OCR · interval (ms)"));
+  assert.equal(field("Narrative · timeout (s)"), undefined);
+  assert.equal(field("Graphics · timeout (s)"), undefined);
+  await set("Reading", { data: "manual" });
+  assert.equal(field("OCR · interval (ms)"), undefined);
+  assert.ok(field("OCR · timeout (s)"));
+  assert.ok(field("Translation · timeout (s)"));
+  await provider(1, "local");
+  await set("Narrative options", true);
+  assert.ok(field("Characters"));
+  assert.ok(field("Narrative · interval (ms)"));
+  assert.ok(titles().indexOf("Narrative analysis") < titles().indexOf("Graphics analysis"));
+  await set("Update context", false);
+  assert.equal(field("Narrative · interval (ms)"), undefined);
+  await set("Characters", true);
+  assert.ok(field("Narrative · interval (ms)"));
+  await provider(2, "local");
+  assert.ok(field("Style options"));
+  assert.ok(field("Graphics · timeout (s)"));
+  await set("Local model", { data: "qwen3" });
+  await provider(1, "joint");
+  assert.equal(field("Narrative · timeout (s)"), undefined);
+  assert.ok(field("Narrative options"));
+  await set("Translate to", { data: "fr" });
+  assert.equal(field("Local model").selectedOption, "qwen3");
+  assert.equal(field("Vision model").selectedOption, "gemma4-e2b");
+});
+
+test("a single model keeps separate image and text confirmation and restores other roles", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  field("Provider").onChange({ data: "gemini" });
+  await render();
+  field("One model for everything").onChange(true);
+  await render();
+  assert.ok(field("Narrative options") && field("Style options"));
+  assert.equal(view.elements.filter((e) => e.props.label === "Provider").length, 1);
+  field("Allow text sharing for this session").onChange(true);
+  await render();
+  assert.equal(field("Allow image sharing").checked, false);
+  field("Allow image sharing").onChange(true);
+  await render();
+  field("One model for everything").onChange(false);
+  await render();
+  assert.equal(field("Allow text sharing for this session").checked, false);
+  assert.equal(field("Allow image sharing"), undefined);
+  assert.equal(field("Style options"), undefined);
+  assert.equal(field("Narrative options"), undefined);
+});
+
+test("a saved custom interval stays selectable and a preset changes the effective timings", async (t) => {
+  const { field, plugin, render, settings } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.options = { timing: { ocr: [375, 11] } };
+  await render();
+  field("Frequency and timeouts").onChange(true);
+  await render();
+  assert.equal(field("Reading preset").selectedOption, -1);
+  assert.ok(field("OCR · interval (ms)").rgOptions.some((v) => v.data === 375));
+  assert.ok(field("OCR · timeout (s)").rgOptions.some((v) => v.data === 11));
+  field("Reading preset").onChange({ data: 1000 });
+  await render();
+  assert.equal(field("OCR · interval (ms)").selectedOption, 1000);
+  assert.equal(field("Translation · interval (ms)").selectedOption, 1500);
+  field("Reading").onChange({ data: "manual" });
+  await render();
+  field("Reading preset").onChange({ data: 250 });
+  await render();
+  assert.equal(field("Reading preset").selectedOption, 250);
+});
+
+const menuStyle = {
+  kind: "menu",
+  align: "center",
+  font: "serif",
+  size: 28,
+  color: "#ffeeaa",
+  background: "#111111",
+  confidence: 0.24,
+  box: [0.2, 0.1, 0.6, 0.2],
+};
+const nameStyle = { ...menuStyle, kind: "name", confidence: 0.12 };
+
+test("the English style collection edits only the chosen region", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const original = [menuStyle, nameStyle];
+  view.dictionary = { rules: {}, styles: { a: original, b: [nameStyle] } };
+  await render();
+  assert.equal(field("Translate to").rgOptions[0].label, "Italian");
+  assert.equal(field("Translate to").selectedOption, "it");
+  assert.ok(field("Start") && !field("Avvia"));
+  assert.equal(field("Saved styles").checked, false);
+  field("Saved styles").onChange(true);
+  await render();
+  assert.equal(field("Layout").rgOptions.length, 2);
+  assert.equal(field("Region").rgOptions.length, 2);
+  assert.ok(field("Settings"));
+  field("Region").onChange({ data: 1 });
+  await render();
+  assert.ok(field("Avery"));
+  field("Size").onChange({ target: { value: "30" } });
+  await render();
+  view.rejectSave = true;
+  field("Apply changes").onClick();
+  await render();
+  assert.equal(field("Size").value, "30", "rejection preserves the draft");
+  assert.equal(view.savedStyles[0], 123);
+  assert.deepEqual(view.savedStyles.slice(1), [
+    "a",
+    [menuStyle, { ...nameStyle, confidence: 1, size: 30 }],
+    original,
+  ]);
+  view.rejectSave = false;
+  field("Apply changes").onClick();
+  await render();
+  field("Remove style").onClick();
+  await render();
+  field("Confirm removal").onClick();
+  await render();
+  assert.equal(view.savedStyles[2].length, 1);
+  assert.deepEqual(view.savedStyles[2][0], menuStyle);
+  field("Layout").onChange({ data: "b" });
+  await render();
+  assert.ok(field("Avery"));
+});
+
+test("saved style commands cannot target a previous game", async (t) => {
+  const { field, plugin, render, switchGame, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.dictionary = { rules: {}, styles: { a: [nameStyle] } };
+  await render();
+  field("Saved styles").onChange(true);
+  await render();
+  const stale = field("Apply changes");
+  await switchGame(456);
+  const count = view.calls.length;
+  stale.onClick();
+  await settle();
+  assert.equal(view.calls.length, count);
+});
+
+test("profile defaults collect new styles, while No profile cannot persist them", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.dictionary = { rules: {}, styles: { a: [nameStyle] } };
+  await render();
+  view.elements.filter((e) => e.props.label === "Provider")[2].props.onChange({ data: "local" });
+  await render();
+  field("Style options").onChange(true);
+  await render();
+  for (const label of [
+    "Analyze new layouts automatically",
+    "Match font family",
+    "Save styles to profile",
+    "Reuse styles",
+  ])
+    assert.equal(field(label).checked, true, label);
+  field("Glossary profile").onChange({ data: 0 });
+  await render();
+  assert.equal(field("Saved styles"), undefined);
+  assert.equal(field("Style options").checked, false);
+  field("Style options").onChange(true);
+  await render();
+  assert.ok(field("Save styles to profile").disabled);
+  assert.equal(field("Save styles to profile").checked, false);
+  field("Alignment").onChange(false);
+  await render();
+  field("Glossary profile").onChange({ data: 123 });
+  await render();
+  assert.equal(field("Style options").checked, false);
+  field("Style options").onChange(true);
+  await render();
+  assert.equal(field("Save styles to profile").checked, true);
+});
+
+test("No profile disables saving for the session, even with a stored preference", async (t) => {
+  const { field, plugin, render, view, settings } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.options = { visual: ["save", "auto", "size"] };
+  await render();
+  field("Glossary profile").onChange({ data: 0 });
+  await render();
+  field("Confirm offline play").onChange(true);
+  await render();
+  field("Start").onClick();
+  await render();
+  assert.deepEqual(view.started.ai.visual, ["auto", "size"]);
+});
+
+test("region bounds never allow a slider to overflow or collapse", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.dictionary = {
+    rules: {},
+    styles: {
+      a: [
+        { ...nameStyle, box: [0, 0, 1, 1] },
+        { ...menuStyle, box: [0.995, 0.985, 0.005, 0.01] },
+        { ...nameStyle, box: [0.8, 0, 0.2, 1] },
+      ],
+    },
+  };
+  await render();
+  field("Saved styles").onChange(true);
+  await render();
+  field("Region bounds").onChange(true);
+  await render();
+  assert.equal(field("Left"), undefined);
+  assert.ok(field("Left · 0%"));
+  assert.equal(field("Top"), undefined);
+  assert.ok(field("Top · 0%"));
+  field("Width").onChange(50);
+  await render();
+  assert.equal(field("Left").max, 50);
+  field("Region").onChange({ data: 1 });
+  await render();
+  assert.equal(field("Width"), undefined);
+  assert.ok(field("Width · 1%"));
+  assert.equal(field("Height"), undefined);
+  assert.ok(field("Height · 1%"));
+  field("Region").onChange({ data: 2 });
+  await render();
+  assert.equal(field("Width").max, 20);
+});
+
+test("live correction sends the exact previous layout without confirming nearby regions", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  view.regions = [nameStyle, menuStyle];
+  await plugin.content.props.controller.start(123, true, {
+    ...settings,
+    ai: { graphics: { provider: "off" } },
+  });
+  await render();
+  field("Font").onChange({ data: "mono" });
+  await render();
+  field("Apply changes").onClick();
+  await render();
+  assert.deepEqual(view.corrected, [
+    "here",
+    [{ ...nameStyle, font: "mono", confidence: 1 }, menuStyle],
+    view.regions,
+  ]);
+});
+
+test("linked visual options do not force automatic analysis on the separate model", async (t) => {
+  const { field, plugin, render, view, settings } = await ship(t);
+  settings.options = { visual: ["background", "reuse"] };
+  t.after(() => plugin.onDismount());
+  await render();
+  view.elements.filter((e) => e.props.label === "Provider")[2].props.onChange({ data: "local" });
+  await render();
+  field("Local model").onChange({ data: "gemma4-e2b" });
+  await render();
+  field("One model for everything").onChange(true);
+  await render();
+  field("Style options").onChange(true);
+  await render();
+  field("Background").onChange(false);
+  await render();
+  field("One model for everything").onChange(false);
+  await render();
+  field("Style options").onChange(true);
+  await render();
+  assert.equal(field("Background").checked, false);
+  assert.equal(field("Analyze new layouts automatically").checked, false);
+});
+
+test("in-game commands follow the actual visual model and the available regions", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  const controller = plugin.content.props.controller;
+  await controller.start(123, true, { ...settings, ai: { graphics: { provider: "off" } } });
+  await render();
+  assert.ok(!view.elements.some((e) => e.props.title === "Game styles"));
+  controller.stop();
+  await render();
+  view.regions = [{ kind: "name", size: 14 }];
+  for (const [provider, expected] of [
+    ["off", false],
+    ["local", true],
+  ]) {
+    await controller.start(123, true, { ...settings, ai: { graphics: { provider } } });
+    await render();
+    assert.equal(Boolean(field("Analyze screen now")), expected);
+    assert.ok(field("Reset layout"));
+    controller.stop();
+    await render();
+  }
+});
+
+test("one visual model sends auto only to the session", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  field("Provider").onChange({ data: "codex" });
+  await render();
+  field("One model for everything").onChange(true);
+  await render();
+  field("Allow image sharing").onChange(true);
+  field("Allow text sharing for this session").onChange(true);
+  field("Confirm offline play").onChange(true);
+  await render();
+  assert.equal(field("Start").disabled, false);
+  field("Start").onClick();
+  await render();
+  assert.ok(view.started.ai.visual.includes("auto"));
+  assert.ok(!view.started.options.visual?.includes("auto"));
+  assert.ok(field("Analyze screen now"));
+});
+
+test("reloading saved settings also drops the discarded providers", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  view.elements.filter((e) => e.props.label === "Provider")[2].props.onChange({ data: "codex" });
+  await render();
+  view.fail = "profile";
+  field("Translate to").onChange({ data: "fr" });
+  await render();
+  view.fail = undefined;
+  field("Reload saved profile").onClick();
+  await render();
+  assert.equal(field("Allow image sharing"), undefined);
+  assert.equal(
+    view.elements.filter((e) => e.props.label === "Provider")[2].props.selectedOption,
+    "off",
+  );
+});
+
+test("the preset describes visible timings while preserving hidden custom values", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.options = { timing: { analysis: [4123, 60] } };
+  await render();
+  assert.equal(field("Reading preset").selectedOption, 500);
+  view.elements.filter((e) => e.props.label === "Provider")[1].props.onChange({ data: "local" });
+  await render();
+  assert.equal(field("Reading preset").selectedOption, -1);
+  field("Frequency and timeouts").onChange(true);
+  await render();
+  assert.equal(field("Narrative · interval (ms)").selectedOption, 4123);
+});
+
+test("a delayed profile cannot inherit a different game's language or settings", async (t) => {
+  const { contexts, delayed, field, plugin, pulses, render, settings, switchGame, ticks, view } =
+    await ship(t);
   try {
     await render();
-    assert.equal(field("Traduci in").rgOptions.length, 10);
-    assert.equal(field("Modello locale").rgOptions.length, 3);
-    assert.equal(field("Avvia").disabled, true);
-    field("Traduci in").onChange({ data: "fr" });
+    assert.ok(
+      view.elements.some((el) => el.props.title === `Fixture · Ludoglot ${manifest.version}`),
+    );
+    assert.equal(field("Translate to").rgOptions.length, 10);
+    assert.equal(field("Local model").rgOptions.length, 3);
+    assert.equal(field("Start").disabled, true);
+    field("Translate to").onChange({ data: "fr" });
     await render();
     DFL.Router.MainRunningApp = { appid: 456, display_name: "B" };
     for (const tick of ticks) tick();
     await render();
-    assert.equal(field("Traduci in").selectedOption, "ja");
-    slow = true;
+    assert.equal(field("Translate to").selectedOption, "ja");
+    view.slow = true;
     DFL.Router.MainRunningApp = { appid: 123, display_name: "A" };
     for (const tick of ticks) tick();
     await render();
-    field("Attendi 5 secondi")?.onChange(true);
+    field("Wait 5 seconds")?.onChange(true);
     delayed.resolve();
     await render();
-    assert.equal(field("Traduci in").selectedOption, "fr");
-    assert.equal(field("Area da leggere").selectedOption, "bottom");
-    assert.ok(field("Regola").rgOptions.some((r) => r.data === "Guild"));
+    assert.equal(field("Translate to").selectedOption, "fr");
+    assert.equal(field("Area to read").selectedOption, "whole");
+    assert.equal(field("Reading").selectedOption, "auto");
+    field("Reading").onChange({ data: "manual" });
+    await render();
+    assert.equal(field("Shortcut").selectedOption, "upper");
+    field("Shortcut").onChange({ data: "lower" });
+    await render();
+    assert.equal(field("Shortcut").selectedOption, "lower");
+    assert.ok(field("Rule").rgOptions.some((r) => r.data === "Guild"));
     field("Provider").onChange({ data: "gemini" });
     await render();
-    field("Chiave API").onChange({ target: { value: "synthetic" } });
+    field("API key").onChange({ target: { value: "synthetic" } });
     await render();
-    const consent = "Autorizzo l’invio per questa sessione";
+    const consent = "Allow text sharing for this session";
     field(consent).onChange(true);
     await render();
-    field("Area da leggere").onChange({ data: "middle" });
+    field("Area to read").onChange({ data: "custom" });
     await render();
     assert.equal(field(consent).checked, false);
+    assert.equal(field("Confirm offline play").disabled, true);
+    assert.equal(field("Area to read").selectedOption, "custom");
+    view.elements.find((e) => e.props.children === "Confirm area").props.onClick();
+    await render();
+    assert.equal(field("Area to read").selectedOption, "custom");
     for (const [key, list] of Object.entries(contexts)) {
       for (const hook of list) hook?.cleanup?.();
       delete contexts[key];
     }
     await render();
-    assert.equal(field("Chiave API").value, "synthetic");
+    assert.equal(field("API key").value, "synthetic");
     assert.ok(!JSON.stringify([...plugin.content.props.controller.drafts]).includes("synthetic"));
-    const switchGame = async (appid) => {
-      DFL.Router.MainRunningApp = { appid, display_name: String(appid) };
-      for (const tick of ticks) tick();
-      await render();
-    };
     await switchGame(456);
     assert.equal(field("Provider").selectedOption, "local");
     field("Provider").onChange({ data: "codex" });
     await render();
     await switchGame(123);
     assert.equal(field("Provider").selectedOption, "gemini");
-    assert.equal(field("Chiave API").value, "");
+    assert.equal(field("API key").value, "");
     await switchGame(456);
     assert.equal(field("Provider").selectedOption, "codex");
     assert.equal(field(consent).checked, false);
+    const ctl = plugin.content.props.controller;
+    await ctl.start(456, true, { ...settings, band: "whole", manual: true, shortcut: "lower" });
+    view.focusEvent({ focusedApp: { appid: 456 } });
+    await settle();
+    view.buttonEvent(0, 32, true);
+    view.buttonEvent(0, 33, true);
+    view.buttonEvent(0, 33, true);
+    await settle();
+    assert.deepEqual(pulses, [false, true]);
+    view.buttonEvent(0, 33, false);
+    view.buttonEvent(0, 32, false);
+    view.buttonEvent(0, 32, true);
+    view.focusEvent({ focusedApp: { appid: 0 } });
+    await settle();
+    view.focusEvent({ focusedApp: { appid: 456 } });
+    await settle();
+    view.buttonEvent(0, 33, true);
+    await settle();
+    assert.equal(
+      pulses.filter(Boolean).length,
+      1,
+      "a chord cannot begin before a menu and end afterwards",
+    );
+    view.diag = { phase: "filtered", raw: 2, kept: 0, shown: 0 };
+    view.focusEvent({ focusedApp: { appid: 0 } });
+    await render();
+    assert.match(field("Stop").description, /Close the Steam menus/);
+    const outcome = () => view.elements.find((el) => el.props.role === "status")?.props.children;
+    assert.match(outcome() ?? "", /2 lines.*no translatable text/i);
+    const action = "Translate when the menu closes";
+    field(action).onClick();
+    await render();
+    assert.equal(field(action).disabled, true);
+    assert.equal(pulses.filter(Boolean).length, 1);
+    view.focusEvent({ focusedApp: { appid: 456 } });
+    await settle();
+    await ctl.tick(456, false);
+    await ctl.tick(456, false);
+    assert.equal(pulses.filter(Boolean).length, 2);
+    view.diag = { phase: "ready", raw: -1, kept: 2, shown: 1 };
+    await ctl.tick(456, true);
+    await render();
+    assert.equal(outcome(), undefined, "invalid telemetry does not create an empty row");
+    view.diag = { phase: "ready", raw: 3, kept: 2, shown: 1 };
+    await ctl.tick(456, true);
+    await render();
+    assert.match(outcome() ?? "", /1 of 2/);
+    ctl.stop();
+    await render();
+    assert.equal(outcome(), undefined, "a stopped session leaves no live outcome");
+    assert.equal(view.buttonEvent, undefined);
   } finally {
     for (const list of Object.values(contexts)) for (const hook of list) hook?.cleanup?.();
     plugin.onDismount();
     assert.equal(plugin.content.props.controller.connections, undefined);
   }
+});
+
+// Rectangles drawn over the game as [left, top, width, height], in percent of the screen.
+function outlines(screen) {
+  const side = (value, n) =>
+    new RegExp(`^[\\d.]+(%|${n % 2 ? "vh" : "vw"})$`).test(value) ? Number.parseFloat(value) : -1;
+  return screen
+    .filter(({ props }) => ["absolute", "fixed"].includes(props.style?.position))
+    .map(({ props: { style }, ignoresInput }) => ({
+      ignoresInput,
+      box: [style.left, style.top, style.width, style.height].map(side),
+    }))
+    .filter(({ box }) => !box.includes(-1) && box.join() !== "0,0,100,100");
+}
+
+const DEFAULT_BOX = [10, 20, 80, 60];
+
+async function editing(t, { busy = false } = {}) {
+  const app = await ship(t);
+  app.view.busy = busy;
+  t.after(() => app.plugin.onDismount());
+  await app.render();
+  app.view.calls = [];
+  const boxes = () => outlines(app.view.screen).map(({ box }) => box);
+  const act = async (label, event, value) => {
+    app.field(label)[event](value);
+    await app.render();
+  };
+  const slide = (label, value) => act(label, "onChange", value);
+  const press = (label) => act(label, "onClick");
+  const edit = () => act("Area to read", "onChange", { data: "custom" });
+  return { ...app, slide, press, edit, boxes };
+}
+
+test("the area being edited is outlined over the idle game and follows the sliders", async (t) => {
+  const { edit, slide, ticks, boxes, view } = await editing(t);
+  assert.deepEqual(boxes(), []);
+  await edit();
+  assert.deepEqual(boxes(), [DEFAULT_BOX]);
+  await slide("Width", 50);
+  await slide("Left", 35);
+  assert.deepEqual(boxes(), [[35, 20, 50, 60]]);
+  assert.ok(outlines(view.screen)[0].ignoresInput, "the outline must not intercept input");
+  assert.deepEqual(
+    [...new Set(view.layers)],
+    [1],
+    "only the notification layer leaves input alone",
+  );
+  for (const tick of ticks) tick();
+  await settle();
+  const reads = ["available", "catalog", "profile"];
+  assert.deepEqual(
+    view.calls.filter((method) => !reads.includes(method)),
+    [],
+    "editing must not start, poll or capture",
+  );
+});
+
+test("the crop editor keeps fixed coordinates readable at both limits", async (t) => {
+  const { edit, slide, field, boxes } = await editing(t);
+  await edit();
+  await slide("Left", 0);
+  await slide("Width", 100);
+  assert.equal(field("Left"), undefined);
+  assert.ok(field("Left · 0%"));
+  await slide("Width", 5);
+  await slide("Left", 95);
+  assert.equal(field("Width"), undefined);
+  assert.ok(field("Width · 5%"));
+  await slide("Left", 0);
+  assert.equal(field("Width").max, 100);
+  assert.deepEqual(boxes(), [[0, 20, 5, 60]]);
+});
+
+test("the outline goes away with the edit and does not come back", async (t) => {
+  const endings = {
+    cancel: ({ press }) => press("Cancel"),
+    confirm: ({ press }) => press("Confirm area"),
+    "panel closed": ({ view }) => (view.visible = false),
+    "panel unmounted": ({ view }) => (view.mounted = false),
+    "another game": ({ switchGame }) => switchGame(456),
+    "game closed": ({ switchGame }) => switchGame(null),
+  };
+  for (const [name, end] of Object.entries(endings))
+    await t.test(name, async (t) => {
+      const app = await editing(t);
+      await app.edit();
+      assert.deepEqual(app.boxes(), [DEFAULT_BOX]);
+      await end(app);
+      await app.render();
+      assert.deepEqual(app.boxes(), []);
+      app.view.visible = app.view.mounted = true;
+      await app.switchGame(123);
+      assert.deepEqual(app.boxes(), []);
+    });
+});
+
+test("changing language keeps the current game’s area edit", async (t) => {
+  const { field, edit, slide, render, boxes } = await editing(t);
+  await edit();
+  await slide("Top", 5);
+  field("Translate to").onChange({ data: "fr" });
+  await render();
+  assert.equal(field("Translate to").selectedOption, "fr");
+  assert.deepEqual(boxes(), [[10, 5, 80, 60]]);
+});
+
+test("a profile load error removes the guide when its controls disappear", async (t) => {
+  const { field, edit, render, boxes, view } = await editing(t);
+  await edit();
+  assert.deepEqual(boxes(), [DEFAULT_BOX]);
+  view.fail = "profile";
+  field("Translate to").onChange({ data: "fr" });
+  await render();
+  assert.equal(field("Area to read"), undefined);
+  assert.deepEqual(boxes(), []);
+});
+
+test("a temporary catalog outage during an install leaves the area editable", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { edit, render, boxes, view } = await editing(t, { busy: true });
+  await edit();
+  view.fail = "catalog";
+  t.mock.timers.tick(500);
+  await render();
+  assert.ok(view.calls.includes("catalog"));
+  assert.deepEqual(boxes(), [DEFAULT_BOX]);
+});
+
+test("focus change clears the guide before the panel’s next game poll", async (t) => {
+  const { edit, render, boxes, view } = await editing(t);
+  await edit();
+  assert.deepEqual(boxes(), [DEFAULT_BOX]);
+  DFL.Router.MainRunningApp = { appid: 456, display_name: "B" };
+  view.focusEvent({ focusedApp: DFL.Router.MainRunningApp });
+  await render();
+  assert.deepEqual(boxes(), []);
+});
+
+test("neither a confirmed area nor a draft reaches another game", async (t) => {
+  const { edit, field, press, slide, switchGame, boxes } = await editing(t);
+  await edit();
+  await slide("Height", 40);
+  await press("Confirm area");
+  await press("Edit area");
+  await slide("Top", 5);
+  assert.deepEqual(boxes(), [[10, 5, 80, 40]]);
+  await switchGame(456);
+  assert.equal(field("Area to read").selectedOption, "whole");
+  await edit();
+  assert.deepEqual(boxes(), [DEFAULT_BOX]);
+  await switchGame(123);
+  await press("Edit area");
+  assert.deepEqual(boxes(), [[10, 20, 80, 40]], "only the confirmed area survives");
 });

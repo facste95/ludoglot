@@ -3,7 +3,7 @@ import { findModuleExport, Router } from "@decky/ui";
 
 export function currentGame() {
   const app = Router.MainRunningApp;
-  return { id: app?.appid ?? null, name: app?.display_name || "Nessun gioco" };
+  return { id: app?.appid ?? null, name: app?.display_name || "No game" };
 }
 
 export function menuAvailable(): boolean {
@@ -17,7 +17,7 @@ export function menuVisible(): boolean {
 }
 
 // Steam exposes no stable composition hook. Only request the notification layer,
-// which leaves controller input with the game. Missing support blocks Avvia.
+// which leaves controller input with the game. Missing support blocks Start.
 export function compositionHook(): ((level: number) => void) | undefined {
   try {
     return findModuleExport((value: unknown) => {
@@ -30,7 +30,7 @@ export function compositionHook(): ((level: number) => void) | undefined {
       );
     });
   } catch (error) {
-    report("composizione Steam", error);
+    report("Steam composition", error);
     return undefined;
   }
 }

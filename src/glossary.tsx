@@ -11,15 +11,31 @@ import { useState } from "react";
 import { editRule, type Rules } from "./preferences";
 import { currentGame } from "./steam";
 
+const groups = ["mine", "model", "proposals"] as const;
+type Group = (typeof groups)[number];
+
 type Props = {
+  automatic?: string[];
   gameId?: number;
   picks?: Rules;
   id: number;
   target: string;
   initial: Rules;
   onSave: () => void;
+  onAccept: (name: string) => void;
 };
-export function Glossary({ id, gameId, picks, target, initial, onSave }: Props) {
+export function Glossary({
+  id,
+  gameId,
+  picks,
+  target,
+  initial,
+  automatic,
+  onSave,
+  onAccept,
+}: Props) {
+  const [learned, setLearned] = useState(automatic ?? []);
+  const [group, setGroup] = useState<Group>("mine");
   const [rules, setRules] = useState(initial);
   const [previous, setPrevious] = useState("");
   const [term, setTerm] = useState("");
@@ -27,11 +43,24 @@ export function Glossary({ id, gameId, picks, target, initial, onSave }: Props) 
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  function choose(name: string) {
+  const known = new Set(Object.keys(rules).map((k) => k.toLowerCase()));
+  const names = Object.keys(rules).sort();
+  const lists = {
+    mine: names.filter((k) => !learned.includes(k)),
+    model: names.filter((k) => learned.includes(k)),
+    proposals: Object.keys(picks ?? {})
+      .filter((k) => !known.has(k.toLowerCase()))
+      .sort(),
+  };
+  const labels = { mine: "My rules", model: "Added by the model", proposals: "Suggestions" };
+  const groupLabel = (key: Group) => `${labels[key]} · ${lists[key].length}`;
+  function choose(name: string, list = group) {
+    const translation = list === "proposals" ? picks?.[name] : rules[name];
+    setGroup(list);
     setPrevious(name);
     setTerm(name);
-    setKeep(!name || name === rules[name]);
-    setValue(name ? rules[name] : "");
+    setKeep(!name || name === translation);
+    setValue(translation ?? "");
     setMessage("");
   }
   async function save(remove: boolean) {
@@ -42,68 +71,76 @@ export function Glossary({ id, gameId, picks, target, initial, onSave }: Props) 
       try {
         next = editRule(rules, previous || null, term, keep ? null : value);
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : "Controlla la regola.");
+        setMessage(error instanceof Error ? error.message : "Check the rule.");
         return;
       }
     }
     onSave();
     setBusy(true);
     try {
-      if (!(await rpc("save_rules", id, target, next))) throw Error();
+      const remaining = learned.filter((name) => name !== previous);
+      if (!(await rpc("save_rules", id, target, next, remaining))) throw Error();
+      // A manually entered rule can also accept a pending proposal.
+      const saved = new Set([previous, ...Object.keys(next)].map((k) => k.toLowerCase()));
+      for (const key of Object.keys(picks ?? {})) {
+        if (saved.has(key.toLowerCase())) onAccept(key);
+      }
+      setLearned(remaining);
       setRules(next);
-      choose("");
-      setMessage(remove ? "Regola eliminata" : "Regola salvata");
+      choose("", "mine");
+      setMessage(remove ? "Rule deleted" : "Rule saved");
     } catch {
-      setMessage("Salvataggio non riuscito. Controlla le voci e il limite di 100 regole.");
+      setMessage("Could not save. Check the entries and the limit of 100 rules.");
     } finally {
       setBusy(false);
     }
   }
   return (
-    <PanelSection title={"Glossario · " + target.toUpperCase()}>
-      {Object.entries(picks ?? {})
-        .filter(([k]) => !Object.keys(rules).includes(k))
-        .map(([k, v]) => (
-          <Row key={k}>
-            <ButtonItem
-              onClick={() => {
-                setPrevious("");
-                setTerm(k);
-                setValue(v);
-                setKeep(k === v);
-              }}
-            >
-              Proposta · {k} → {v}
-            </ButtonItem>
-          </Row>
-        ))}
+    <PanelSection title={`Glossary · ${target.toUpperCase()}`}>
       <Row>
         <DropdownItem
-          label="Regola"
+          label="List"
+          description={groups
+            .filter((key) => key !== group && lists[key].length > 0)
+            .map(groupLabel)
+            .join("   /   ")}
+          disabled={busy}
+          selectedOption={group}
+          rgOptions={groups
+            .filter((key) => key === "mine" || lists[key].length > 0)
+            .map((key) => ({ data: key, label: groupLabel(key) }))}
+          onChange={({ data }: { data: Group }) =>
+            choose(data === "mine" ? "" : lists[data][0], data)
+          }
+        />
+      </Row>
+      <Row>
+        <DropdownItem
+          label="Rule"
           disabled={busy}
           selectedOption={previous}
           rgOptions={[
-            { data: "", label: "Nuova voce" },
-            ...Object.keys(rules).map((key) => ({ data: key, label: key })),
+            ...(group === "mine" ? [{ data: "", label: "New entry" }] : []),
+            ...lists[group].map((key) => ({ data: key, label: key })),
           ]}
           onChange={(choice) => choose(choice.data)}
         />
       </Row>
       <Row>
         <TextField
-          label="Testo inglese"
+          label="English text"
           disabled={busy}
           value={term}
           onChange={(e) => setTerm(e.target.value)}
         />
       </Row>
       <Row>
-        <ToggleField label="Conserva originale" disabled={busy} checked={keep} onChange={setKeep} />
+        <ToggleField label="Keep original" disabled={busy} checked={keep} onChange={setKeep} />
       </Row>
       {!keep && (
         <Row>
           <TextField
-            label="Traduzione fissa"
+            label="Fixed translation"
             disabled={busy}
             value={value}
             onChange={(e) => setValue(e.target.value)}
@@ -117,13 +154,13 @@ export function Glossary({ id, gameId, picks, target, initial, onSave }: Props) 
           disabled={busy || !term.trim()}
           onClick={() => void save(false)}
         >
-          Salva regola
+          {group === "mine" ? "Save rule" : "Save as my rule"}
         </ButtonItem>
       </Row>
-      {previous && (
+      {previous && group !== "proposals" && (
         <Row>
           <ButtonItem layout="below" disabled={busy} onClick={() => void save(true)}>
-            Elimina regola
+            Delete rule
           </ButtonItem>
         </Row>
       )}

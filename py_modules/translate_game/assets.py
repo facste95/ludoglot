@@ -34,7 +34,7 @@ def _weights(model: str) -> tuple[Artifact, ...]:
     if model == catalog.VISION_MODEL:
         return catalog.VISION
     if not isinstance(model, str) or model not in catalog.MODELS:
-        raise ValueError("Modello sconosciuto")
+        raise ValueError("Unknown model")
     return (catalog.MODELS[model],)
 
 
@@ -64,9 +64,13 @@ class Assets:
         items = _items(model, extra)
         if self._bundled_server is not None:
             if model == catalog.OCR_ONLY:
-                raise ValueError("OCR nativo")
+                raise ValueError("OCR is built in")
             return tuple(item for item in items if item not in catalog.COMMON)
         return items
+
+    def _removable(self, item: Artifact) -> bool:
+        path = self.root / item.name
+        return not path.is_symlink() and path.is_file()
 
     def _present(self, item: Artifact) -> bool:
         path = self.root / item.name
@@ -96,10 +100,12 @@ class Assets:
             "sources": catalog.SOURCES,
             "targets": catalog.TARGETS,
             "models": {
-                key: {**_info(item), **self._status(key)} for key, item in catalog.MODELS.items()
+                key: {**_info(item), "present": self._removable(item), **self._status(key)}
+                for key, item in catalog.MODELS.items()
             },
             "vision": {
                 **_info(catalog.PROJECTOR),
+                "present": self._removable(catalog.PROJECTOR),
                 "size": sum(i.size for i in catalog.VISION),
                 **self._status(catalog.VISION_MODEL),
             },
@@ -110,13 +116,25 @@ class Assets:
             "common": [_info(item) for item in catalog.COMMON],
         }
 
+    def uninstall(self, model: str) -> None:
+        if self._busy or self._preparing:
+            raise RuntimeError("An operation is already in progress")
+        # Removing vision frees just the projector. The text weights have their own entry.
+        item = _weights(model)[-1]
+        path = self.root / item.name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("File unavailable")
+        path.unlink()
+        self._invalid.discard(item)
+        self._message = "Model removed"
+
     def install(self, model: str) -> None:
         items = self._items(model)
         if self._busy or self._preparing:
-            raise RuntimeError("Operazione già in corso")
+            raise RuntimeError("An operation is already in progress")
         self._cancel.clear()
         self._busy = model
-        self._message = "Verifica e installazione…"
+        self._message = "Verifying and installing…"
         self._progress = 0
         self._job = asyncio.create_task(self._run(items))
 
@@ -155,15 +173,15 @@ class Assets:
         try:
             await asyncio.to_thread(self._install, items)
             self._progress = 1
-            self._message = "Installazione completata"
+            self._message = "Installation complete"
         except InterruptedError:
-            self._message = "Download annullato"
+            self._message = "Download canceled"
         except InsufficientSpace:
-            self._message = "Spazio su disco insufficiente"
+            self._message = "Not enough disk space"
         except ValueError:
-            self._message = "File non valido. Riprova il download."
+            self._message = "Invalid file. Try downloading it again."
         except OSError:
-            self._message = "Download interrotto. Verifica rete, permessi e spazio."
+            self._message = "Download interrupted. Check the network, permissions and disk space."
         finally:
             self._busy = ""
 
@@ -178,7 +196,7 @@ class Assets:
     async def prepare(self, model: str, cancel: Event, extra: tuple[str, ...] = ()) -> Paths:
         items = self._items(model, extra)
         if self._busy or self._preparing:
-            raise RuntimeError("Attendi la fine dell’installazione")
+            raise RuntimeError("Wait for the installation to finish")
         self._preparing = True
         worker = asyncio.create_task(asyncio.to_thread(self._prepare, model, extra, items, cancel))
         try:
@@ -203,7 +221,7 @@ class Assets:
         for item in items:
             if not self._installer.verified(item, cancel):
                 self._invalid.add(item)
-                raise ValueError("Installa o ripara il modello")
+                raise ValueError("Install or repair the model")
             self._invalid.discard(item)
         self._clear_runtime()
         first = None if model == catalog.OCR_ONLY else self._text_model(model)

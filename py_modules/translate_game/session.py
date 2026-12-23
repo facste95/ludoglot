@@ -20,11 +20,11 @@ class Session:
 
     def start(self, app_id: int, offline: bool, delay: int, now: float) -> None:
         if self.active:
-            raise RuntimeError("Sessione già avviata")
+            raise RuntimeError("The session has already started")
         if not valid_game(app_id) or offline is not True:
-            raise ValueError("Seleziona un gioco offline supportato")
+            raise ValueError("Select a supported offline game")
         if type(delay) is not int or delay not in (0, 5):
-            raise ValueError("Ritardo non valido")
+            raise ValueError("Invalid delay")
         self._app = app_id
         self._deadline = now + delay
         self.generation += 1

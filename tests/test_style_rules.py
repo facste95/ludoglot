@@ -7,8 +7,16 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
-from translate_game.styles import MAX_LAYOUTS, Styles, corrected, read_styles, write_styles
+from translate_game.styles import (
+    MAX_LAYOUTS,
+    Styles,
+    corrected,
+    read_styles,
+    style_profile,
+    write_styles,
+)
 
 BOX = [0.1, 0.2, 0.5, 0.25]
 FIELDS = ["areas", "types", "color", "reuse"]
@@ -210,14 +218,273 @@ class StylesTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("old-0", saved)
         self.assertIn("new", saved)
 
+    async def test_failed_edit_is_not_applied_or_saved_by_the_next_analysis(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        styles.offer(b"name", "a")
+        await settle()
+        with (
+            patch("translate_game.styles.save_private", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            styles.replace([{"kind": "choice", "box": BOX}])
+        self.assertEqual(self.kinds(styles), ["name"])
+        styles.offer(b"tooltip", "b")
+        await settle()
+        self.assertEqual(read_styles(self.path)["a"][0]["kind"], "name")
+
     async def test_unreadable_file_does_not_block_the_session(self) -> None:
         self.path.parent.mkdir()
-        self.path.write_text("{", encoding="utf-8")
-        styles = self.styles("auto", "save", path=self.path)
+        for raw in ("{", "[" * 200_000):
+            with self.subTest(length=len(raw)):
+                self.path.write_text(raw)
+                styles = self.styles("auto", "save", path=self.path)
+                self.assertTrue(styles.warning)
+                styles.offer(b"name", "a")
+                await settle()
+                self.assertEqual(self.kinds(styles), ["name"])
+                self.assertEqual(self.path.read_text(), raw)
+                self.assertTrue(styles.warning)
+
+    async def test_removing_a_region_does_not_confirm_uncertain_neighbours(self) -> None:
+        items = corrected(
+            [
+                {"kind": "name", "box": BOX, "confidence": 0.3},
+                {"kind": "choice", "box": BOX, "confidence": 0.2},
+                {"kind": "description", "box": BOX, "confidence": 0.1},
+            ]
+        )
+        write_styles(self.path, {"a": items})
+        styles = self.styles("save", path=self.path)
+        styles.offer(b"", "a")
+        styles.replace([{**items[1], "size": 37}, items[2]])
+        self.assertEqual([r["confidence"] for r in read_styles(self.path)["a"]], [1, 0.1])
+
+    async def test_independent_visual_estimates_do_not_invalidate_each_other(self) -> None:
+        styles = self.styles("auto", "save", "size", path=self.path)
+        self.model.answer = json.dumps(
+            {
+                "regions": [
+                    {"box": BOX, "kind": "menu", "confidence": 0.84},
+                    {"box": BOX, "kind": "description", "size": 5},
+                    {"box": [0.8, 0.2, 0.4, 0.2], "kind": "choice"},
+                    {"box": BOX, "kind": "name", "color": "invalid"},
+                    {"box": BOX, "kind": "tooltip", "text": "not stored", "confidence": 0.95},
+                ]
+            }
+        )
+        styles.offer(b"screen", "a")
+        await settle()
+        self.assertEqual(self.kinds(styles), ["menu", "tooltip"])
+        self.assertEqual(read_styles(self.path)["a"], styles.regions)
+        self.assertNotIn("not stored", self.path.read_text())
+        self.model.answer = json.dumps({"regions": [{"box": BOX, "size": 4}]})
+        styles.request()
+        styles.offer(b"invalid", "a")
+        await settle()
         self.assertTrue(styles.warning)
+        self.assertEqual(self.kinds(styles), ["menu", "tooltip"])
+        self.assertEqual(read_styles(self.path)["a"], styles.regions)
+
+    async def test_visual_model_one_region_over_limit_keeps_the_first_valid_regions(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        self.model.answer = json.dumps(
+            {
+                "regions": [
+                    *(
+                        {"kind": "menu", "confidence": 0.88, "box": [0, i / 40, 0.5, 0.02]}
+                        for i in range(32)
+                    ),
+                    {"kind": "tooltip", "box": BOX},
+                ]
+            }
+        )
+        styles.offer(b"screen", "a")
+        await settle()
+        self.assertEqual(self.kinds(styles), ["menu"] * 32)
+        saved = read_styles(self.path)["a"]
+        self.assertEqual(saved, styles.regions)
+        with self.assertRaises(ValueError):
+            styles.replace(saved + [saved[0]])
+
+    async def test_disk_failure_keeps_estimates_in_memory_for_reuse(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        with patch("translate_game.styles.save_private", side_effect=OSError):
+            for layout in ("a", "b", "a", "b"):
+                styles.offer(b"name", layout)
+                await settle()
+                self.assertEqual(self.kinds(styles), ["name"])
+        self.assertEqual(len(self.model.calls), 2)
+        self.assertTrue(styles.warning)
+
+    async def test_new_estimates_without_reuse_do_not_erase_a_saved_correction(self) -> None:
+        styles = Styles(
+            ["auto", "save", "types", "areas"], "replace", 0, TIMEOUT, self.model, self.path
+        )
+        self.addAsyncCleanup(styles.close)
+        styles.offer(b"name", "a")
+        await settle()
+        styles.replace([{"kind": "menu", "box": BOX}])
+        for layout in ("b", "a"):
+            styles.offer(b"choice", layout)
+            await settle()
+            self.assertEqual(self.kinds(styles), ["choice"])
+        self.assertEqual(read_styles(self.path)["a"][0]["kind"], "menu")
+        self.assertEqual(read_styles(self.path)["b"][0]["kind"], "choice")
+
+    async def test_edit_from_previous_analysis_cannot_replace_the_new_regions(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+
+        def estimates(v: float) -> str:
+            return json.dumps(
+                {"regions": [{"kind": k, "box": BOX, "confidence": v} for k in ("menu", "name")]}
+            )
+
+        self.model.answer = estimates(0.3)
+        styles.offer(b"first", "a")
+        await settle()
+        original = styles.regions.copy()
+        self.model.answer = estimates(0.4)
+        styles.request()
+        styles.offer(b"second", "a")
+        await settle()
+        with self.assertRaises(ValueError):
+            styles.replace([{**original[0], "font": "mono"}, original[1]], previous=original)
+        self.assertEqual([r["confidence"] for r in read_styles(self.path)["a"]], [0.4, 0.4])
+
+    async def test_partial_analysis_cannot_replace_a_complete_layout(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        styles.offer(b"name", "a")
+        await settle()
+        styles.replace([{"kind": "menu", "box": BOX}])
+        self.model.answer = json.dumps(
+            {"regions": [{"kind": "name", "box": BOX, "confidence": 0.1}, {"box": [0, 0, 2, 2]}]}
+        )
+        styles.request()
+        styles.offer(b"second", "a")
+        await settle()
+        self.assertTrue(styles.warning)
+        self.assertEqual(self.kinds(styles), ["menu"])
+        self.assertEqual(read_styles(self.path)["a"], styles.regions)
+
+    async def test_cancelled_automatic_analysis_does_not_schedule_a_manual_overwrite(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        styles.offer(b"menu", "b")
+        await settle()
+        styles.replace([{"kind": "choice", "box": BOX}])
+
+        async def interrupted(prompt: str, image: bytes) -> str:
+            raise asyncio.CancelledError
+
+        with patch.object(Model, "__call__", side_effect=interrupted):
+            styles.offer(b"name", "a")
+            await settle()
+        self.assertFalse(styles.manual)
+        styles.offer(b"name", "b")
+        await settle()
+        self.assertEqual(self.kinds(styles), ["choice"])
+        self.assertEqual(read_styles(self.path)["b"], styles.regions)
+
+        with patch.object(Model, "__call__", side_effect=interrupted):
+            styles.request()
+            styles.offer(b"name", "b")
+            await settle()
+        self.assertTrue(styles.manual)
+
+    async def test_edit_cancels_pending_request_and_protects_partial_estimate(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        partial = json.loads(reply("menu"))["regions"] + [{"box": [2, 0, 1, 1]}]
+        self.model.answer = json.dumps({"regions": partial})
+        styles.offer(b"name", "a")
+        await settle()
+        styles.request()
+        styles.replace([{"kind": "name", "box": BOX}])
+        self.assertFalse(styles.manual)
+        styles.offer(b"name", "a")
+        await settle()
+        self.assertEqual(len(self.model.calls), 1)
+        self.model.answer = json.dumps({"regions": partial + [{"kind": "check", "box": BOX}]})
+        styles.request()
         styles.offer(b"name", "a")
         await settle()
         self.assertEqual(self.kinds(styles), ["name"])
+        self.assertEqual(read_styles(self.path)["a"], styles.regions)
+
+    async def test_new_partial_estimate_can_be_completed_with_reuse_off(self) -> None:
+        styles = Styles(
+            ["auto", "save", "types", "areas"], "replace", 0, TIMEOUT, self.model, self.path
+        )
+        self.addAsyncCleanup(styles.close)
+        menu = json.loads(reply("menu"))["regions"]
+        for extra in [{"box": [2, 0, 1, 1]}, {"kind": "check", "box": BOX}]:
+            self.model.answer = json.dumps({"regions": menu + [extra]})
+            styles.request()
+            styles.offer(b"screen", "a")
+            await settle()
+            self.assertEqual(read_styles(self.path)["a"], styles.regions)
+        self.assertEqual(self.kinds(styles), ["menu", "check"])
+        self.assertFalse(styles.warning)
+
+    async def test_partial_estimates_recover_and_preserve_saved_styles_without_reuse(self) -> None:
+        partial = json.loads(reply("menu"))["regions"] + [{"box": [2, 0, 1, 1]}]
+        self.model.answer = json.dumps({"regions": partial})
+        styles = self.styles("auto", "save", path=self.path)
+        styles.offer(b"name", "a")
+        await settle()
+        self.assertEqual(self.kinds(styles), ["menu"])
+        self.model.answer = json.dumps({"regions": partial + [{"kind": "check", "box": BOX}]})
+        styles.request()
+        styles.offer(b"name", "a")
+        await settle()
+        self.assertEqual(self.kinds(styles), ["menu", "check"])
+        styles.replace([{"kind": "dialogue", "box": BOX}])
+        fresh = Styles(
+            ["auto", "save", "types", "areas"], "replace", 0, TIMEOUT, self.model, self.path
+        )
+        self.addAsyncCleanup(fresh.close)
+        fresh.offer(b"name", "a")
+        await settle()
+        self.assertEqual(self.kinds(fresh), ["menu", "check"])
+        self.assertEqual(read_styles(self.path)["a"][0]["kind"], "dialogue")
+
+    async def test_empty_reply_is_not_stored_and_only_a_request_retries(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        self.model.answer = json.dumps({"regions": []})
+        for _ in range(2):
+            styles.offer(b"name", "a")
+            await settle()
+        self.assertEqual(self.model.calls, ["name"])
+        self.assertTrue(styles.warning)
+        self.assertFalse(self.path.exists())
+        self.model.answer = ""
+        later = self.styles("auto", "save", path=self.path)
+        for session in (styles, later):
+            session.request()
+            session.offer(b"menu", "a")
+            await settle()
+            self.assertEqual(self.kinds(session), ["menu"])
+
+    async def test_empty_reply_keeps_the_previous_correction(self) -> None:
+        styles = self.styles("auto", "save", path=self.path)
+        styles.offer(b"name", "a")
+        await settle()
+        styles.replace([{"kind": "check", "box": BOX}])
+        self.model.answer = json.dumps({"regions": []})
+        styles.request()
+        styles.offer(b"name", "a")
+        await settle()
+        self.assertEqual(len(self.model.calls), 2)
+        self.assertEqual(self.kinds(styles), ["check"])
+        self.assertEqual(read_styles(self.path)["a"], styles.regions)
+
+    async def test_stored_empty_layout_is_analyzed_again(self) -> None:
+        write_styles(self.path, {"a": [], "b": corrected([{"kind": "check", "box": BOX}])})
+        styles = self.styles("auto", "save", path=self.path)
+        for layout, kind in (("a", "name"), ("b", "check")):
+            styles.offer(b"name", layout)
+            await settle()
+            self.assertEqual(self.kinds(styles), [kind])
+        self.assertEqual(self.model.calls, ["name"])
+        self.assertEqual(read_styles(self.path).keys(), {"a", "b"})
 
     async def test_malformed_layout_is_rejected(self) -> None:
         styles = self.styles("auto")
@@ -255,3 +522,25 @@ class StoredStylesTest(unittest.TestCase):
                 with self.subTest(layouts=layouts), self.assertRaises(ValueError):
                     write_styles(path, layouts)
             self.assertEqual(read_styles(path), valid)
+
+    def test_profile_hides_stored_empty_layouts_without_rewriting_the_file(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "styles.json"
+            valid = corrected([{"box": BOX}])
+            write_styles(path, {"a": [], "b": valid})
+            stored = path.read_bytes()
+            self.assertEqual(style_profile(Path(root)), {"styles": {"b": valid}})
+            self.assertEqual(path.read_bytes(), stored)
+
+    def test_stored_empty_layouts_are_still_validated(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "12.json"
+            invalid: list[dict[str, object]] = [
+                {"Hello there": []},
+                {"a": {}},
+                {f"l{index}": [] for index in range(MAX_LAYOUTS + 1)},
+            ]
+            for layouts in invalid:
+                with self.subTest(count=len(layouts)), self.assertRaises(ValueError):
+                    path.write_text(json.dumps(layouts))
+                    read_styles(path)

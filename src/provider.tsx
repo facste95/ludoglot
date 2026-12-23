@@ -43,7 +43,7 @@ export function Provider({ analysis, graphics, allowJoint, value, change, catalo
   const localOptions = Object.keys(catalog.models).filter((id) => !analysis || id !== "hy-mt3");
   return (
     <PanelSection
-      title={graphics ? "Analisi grafica" : analysis ? "Analisi del contesto" : "Traduzione"}
+      title={graphics ? "Graphics analysis" : analysis ? "Context analysis" : "Translation"}
     >
       <Row>
         <DropdownItem
@@ -53,10 +53,10 @@ export function Provider({ analysis, graphics, allowJoint, value, change, catalo
           onChange={(o) => select(o.data)}
         />
       </Row>
-      {value.provider === "local" && (analysis || graphics) && (
+      {value.provider === "local" && (
         <Row>
           <DropdownItem
-            label={graphics ? "Modello visivo" : "Modello di analisi"}
+            label={graphics ? "Vision model" : analysis ? "Context model" : "Local model"}
             selectedOption={value.model}
             rgOptions={(graphics ? ["gemma4-e2b"] : localOptions).map((data) => ({
               data,
@@ -91,10 +91,10 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
       .then((list) => {
         if (stale) return;
         setModels(list);
-        setMessage(list.length ? "" : "Nessun modello. Verifica l’accesso o inserisci l’ID.");
+        setMessage(list.length ? "" : "No models available. Check access or enter a model ID.");
       })
       .catch(() => {
-        if (!stale) setMessage("Elenco non disponibile. Inserisci l’ID.");
+        if (!stale) setMessage("List unavailable. Enter a model ID.");
       })
       .finally(() => {
         if (!stale) {
@@ -113,10 +113,10 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
       {custom && (
         <Row>
           <TextField
-            label="Indirizzo API"
+            label="API endpoint"
             disabled={busy}
             placeholder="http://192.168.1.20:11434/v1"
-            description="HTTP solo in rete locale senza token. Usa HTTPS per cifrare il testo."
+            description="HTTP is only available on a local network without a token. Use HTTPS to encrypt the text."
             value={value.base}
             onChange={(e) =>
               change({
@@ -132,11 +132,11 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
       {cli ? (
         <Row>
           <DropdownItem
-            label="Ragionamento"
+            label="Reasoning effort"
             selectedOption={value.effort || ""}
             rgOptions={["", "low", "medium", "high", "xhigh"].map((data) => ({
               data,
-              label: data || "Predefinito",
+              label: data || "Default",
             }))}
             onChange={(o) => change({ ...value, effort: o.data })}
           />
@@ -144,12 +144,12 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
       ) : (
         <Row>
           <TextField
-            label={custom ? "Token facoltativo" : "Chiave API"}
+            label={custom ? "Optional token" : "API key"}
             bIsPassword
             disabled={busy}
             bShowCopyAction={false}
             bShowClearAction
-            description="Solo in memoria. Svuota il campo per rimuoverla."
+            description="Kept in memory only. Clear the field to remove it."
             value={value.token}
             onChange={(e) => change({ ...value, token: e.target.value.trim() })}
           />
@@ -161,19 +161,19 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
           description={
             message ||
             (cli
-              ? "Richiede la CLI installata e autenticata. Usa la rete e la quota dell’account."
-              : "Contatta il provider senza inviare dialoghi.")
+              ? "Install the CLI and sign in first. Requests use the network and your account quota."
+              : "Contacts the service without sending dialogue.")
           }
           disabled={busy || !connectionOk(value)}
           onClick={() => setRequest(true)}
         >
-          {busy ? "Caricamento…" : "Carica modelli"}
+          {busy ? "Loading…" : "Load models"}
         </ButtonItem>
       </Row>
       {models.length > 0 && (
         <Row>
           <DropdownItem
-            label="Modello"
+            label="Model"
             disabled={busy}
             selectedOption={value.model}
             rgOptions={models.map((data) => ({ data, label: data }))}
@@ -183,8 +183,8 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
       )}
       <Row>
         <TextField
-          label="ID modello"
-          placeholder="Scegli dall’elenco o scrivi l’ID"
+          label="Model ID"
+          placeholder="Select a model or type its ID"
           disabled={busy}
           value={value.model}
           onChange={(e) => change({ ...value, model: e.target.value.trim() })}

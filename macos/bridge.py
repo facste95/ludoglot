@@ -6,6 +6,7 @@ import hashlib
 import json
 import signal
 import sys
+from functools import partial
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -15,11 +16,13 @@ if __name__ == "__main__":
 
 from translate_game.assets import Assets, Paths
 from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
-from translate_game.glossary import Glossary
+from translate_game.cli import Cli, CliError
+from translate_game.glossary import Entries, Glossary
 from translate_game.live import Live
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
 from translate_game.scene import Scene
+from translate_game.styles import save_styles, style_profile
 
 Message = dict[str, Any]
 
@@ -48,14 +51,14 @@ class Bridge:
     def _folder(self, msg: Message) -> Path | None:
         name = msg["profile"]
         if not isinstance(name, str) or len(name) > 500:
-            raise ValueError("Profilo non valido")
+            raise ValueError("Invalid profile")
         return (
             self.root / "profiles" / hashlib.sha256(name.encode()).hexdigest()
             if name.strip()
             else None
         )
 
-    def _profile(self, msg: Message, save: bool = False) -> dict[str, str]:
+    def _profile(self, msg: Message, save: bool = False) -> Entries:
         folder = self._folder(msg)
         target = msg["target"]
         if target not in TARGETS:
@@ -63,11 +66,11 @@ class Bridge:
         if folder is None:
             if save:
                 raise ValueError
-            return {}
+            return {"rules": {}}
         glossary = Glossary(folder)
         if save:
-            glossary.replace(1, target, msg["rules"])
-        return glossary.read(1, target)
+            glossary.replace(1, target, msg["rules"], msg.get("automatic"))
+        return glossary.profile(1, target)
 
     async def _prepare(self, roles: Roles) -> None:
         if self.scene:
@@ -78,20 +81,24 @@ class Bridge:
             raise ValueError
         if "ai" in msg and not isinstance(msg["ai"], dict):
             raise ValueError
-        rules = self._profile(msg)
-        roles = Roles(msg.get("ai"), msg["model"], TARGETS[msg["target"]], rules)
+        entries = self._profile(msg)
+        roles = Roles(msg.get("ai"), msg["model"], TARGETS[msg["target"]], entries["rules"])
+        if isinstance(roles.translation.remote, Cli):
+            roles.translation.remote.check_installed()
         folder = self._folder(msg)
         ai = msg.get("ai", {})
         if "graphics" in ai and folder:
-            remember(folder / "options.json", ai)
+            options = msg.get("options", ai)
+            if not isinstance(options, dict):
+                raise ValueError
+            remember(folder / "options.json", options)
         target = msg["target"]
 
-        def save(terms: dict[str, str]) -> None:
-            if folder:
-                Glossary(folder).replace(1, target, terms)
-
         self.scene = Scene(
-            roles, folder / "styles.json" if folder else None, save if folder else None
+            roles,
+            folder / "styles.json" if folder else None,
+            partial(Glossary(folder).learn, 1, target) if folder else None,
+            entries.get("automatic"),
         )
         self.cancel.clear()
         self.roles = roles
@@ -118,16 +125,22 @@ class Bridge:
 
     async def handle(self, msg: Message) -> Message:
         if self.roles and msg.get("cmd") == "start":
-            return {"ok": False, "message": "Sessione già attiva"}
+            return {"ok": False, "message": "A session is already active"}
         try:
             return {"ok": True, **await self._command(msg)}
-        except (ValueError, TypeError, LookupError, RuntimeError, OSError):
+        except (ValueError, TypeError, LookupError, RuntimeError, OSError) as error:
             if msg.get("cmd") in ("status", "feed", "start"):
                 await self._stop()
             return {
                 "ok": False,
-                "message": "Operazione non riuscita. Controlla profilo, modello e connessione.",
+                "message": str(error)
+                if isinstance(error, CliError)
+                else "Operation failed. Check the profile, model and connection.",
             }
+
+    @staticmethod
+    def _picture(msg: Message) -> bytes:
+        return base64.b64decode(msg.get("image", ""), validate=True)
 
     async def _command(self, msg: Message) -> Message:
         op = msg["cmd"]
@@ -140,6 +153,9 @@ class Bridge:
         ):
             self.assets.install(msg["model"])
             return self._catalog()
+        if op == "uninstall" and not self.roles:
+            self.assets.uninstall(msg["model"])
+            return self._catalog()
         if op == "cancel":
             self.assets.cancel()
             return {}
@@ -147,11 +163,27 @@ class Bridge:
             async with asyncio.timeout(18):
                 return {"models": await connection(msg["choice"]).models()}
         if op == "profile" or (op == "save" and not self.roles):
-            rules = self._profile(msg, op == "save")
+            entries = self._profile(msg, op == "save")
             folder = self._folder(msg)
-            return {"rules": rules, "options": recall(folder / "options.json" if folder else None)}
+            return {
+                **entries,
+                "options": recall(folder / "options.json" if folder else None),
+                **(style_profile(folder) if op == "profile" else {}),
+            }
+        if op == "save_styles" and not self.roles:
+            folder = self._folder(msg)
+            if folder is None:
+                raise ValueError("Choose a profile")
+            save_styles(folder, msg["layout"], msg["regions"], msg.get("previous"))
+            return style_profile(folder)
         if op == "stop":
-            changes = {"rules": self.roles.rules} if self.roles and self.roles.story.added else {}
+            changes: Message = {}
+            if self.scene and self.roles and self.roles.story.added:
+                self.scene.sync(refresh=True)
+                changes = {
+                    "rules": self.roles.rules,
+                    "automatic": sorted(self.scene.automatic),
+                }
             await self._stop()
             return changes
         if (
@@ -164,13 +196,21 @@ class Bridge:
             self.scene.styles.request()
             return {}
         if op == "correct" and self.scene and self.scene.styles.layout == msg.get("layout"):
-            self.scene.styles.replace(msg["regions"])
+            self.scene.styles.replace(msg["regions"], msg.get("previous"))
             return {}
         if op == "start":
             await self._start(msg)
         elif op == "pause" and self.roles and self.live:
             if self.scene:
                 self.scene.pause()
+        elif op == "feed" and self.scene and isinstance(msg.get("blocks"), list):
+            if not self.load or self.load.done():
+                self.scene.page(
+                    msg["blocks"],
+                    msg["area"],
+                    lambda: self._picture(msg),
+                    snapshot=msg.get("snapshot") is True,
+                )
         elif op == "feed" and self.live and isinstance(msg.get("text"), str):
             if not self.load or self.load.done():
                 try:
@@ -178,14 +218,14 @@ class Bridge:
                         self.scene.frame(
                             msg.get("band", "whole"),
                             msg.get("box", []),
-                            lambda: base64.b64decode(msg.get("image", ""), validate=True),
+                            lambda: self._picture(msg),
                         )
                     self.live.feed(msg["text"])
                 except ValueError:
                     return {
                         "active": True,
                         "text": "",
-                        "message": "Troppo testo. Seleziona una fascia più piccola.",
+                        "message": "Too much text. Select a smaller area.",
                     }
         elif op != "status":
             raise ValueError
@@ -195,7 +235,7 @@ class Bridge:
                     "active": True,
                     "loading": True,
                     "text": "",
-                    "message": "Caricamento del modello…",
+                    "message": "Loading the model…",
                 }
             await self.load
             self.load = None
@@ -247,7 +287,13 @@ async def run() -> None:
                 listing = asyncio.create_task(respond(msg))
             elif msg.get("cmd") == "models":
                 print(
-                    json.dumps({"id": msg["id"], "ok": False, "message": "Richiesta già in corso"}),
+                    json.dumps(
+                        {
+                            "id": msg["id"],
+                            "ok": False,
+                            "message": "A request is already in progress",
+                        }
+                    ),
                     flush=True,
                 )
             else:
@@ -255,9 +301,7 @@ async def run() -> None:
                     listing.cancel()
                     await asyncio.gather(listing, return_exceptions=True)
                     print(
-                        json.dumps(
-                            {"id": listing_id, "ok": False, "message": "Richiesta annullata"}
-                        ),
+                        json.dumps({"id": listing_id, "ok": False, "message": "Request canceled"}),
                         flush=True,
                     )
                 await respond(msg)

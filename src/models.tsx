@@ -1,8 +1,9 @@
+import { localNames } from "./ai";
 import { rpc } from "./rpc";
-import { ButtonItem, DropdownItem, PanelSectionRow as Row } from "@decky/ui";
+import { ButtonItem, PanelSectionRow as Row } from "@decky/ui";
 import { useEffect, useState } from "react";
 
-type Artifact = { name: string; url: string; size: number };
+type Artifact = { present?: boolean; name: string; url: string; size: number };
 export type Catalog = {
   profiles?: number[];
   vision?: Artifact & { installed: boolean; needed: number };
@@ -18,11 +19,9 @@ export type Catalog = {
 };
 
 export const names: Record<string, string> = {
-  "ocr-only": "OCR inglese",
-  "hy-mt3": "Hy-MT3 1.8B",
-  "gemma-vision": "Gemma 4 E2B + visione",
-  qwen3: "Qwen3 0.6B",
-  "gemma4-e2b": "Gemma 4 E2B · sperimentale",
+  "ocr-only": "English OCR",
+  "gemma-vision": "Gemma 4 E2B + vision",
+  ...localNames,
 };
 const size = (n: number) => Math.ceil(n / 1e6) + " MB";
 
@@ -45,7 +44,7 @@ export function useCatalog(visible: boolean) {
       } catch {
         if (!stale) {
           timer = setTimeout(read, POLL_MS);
-          setFailure("Riconnessione al catalogo…");
+          setFailure("Reconnecting to catalog…");
         }
       }
     }
@@ -61,29 +60,33 @@ export function useCatalog(visible: boolean) {
 type Props = {
   catalog: Catalog;
   model: string;
-  allowOcr: boolean;
-  change?: (model: string) => void;
   refresh: () => void;
 };
-export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
+export function Models({ catalog, model, refresh }: Props) {
   const [pending, setPending] = useState<"sending" | "refresh" | null>(null);
   const [error, setError] = useState("");
+  const [confirm, setConfirm] = useState("");
   const ocrOnly = model === "ocr-only";
-  const item =
-    model === "gemma-vision" ? catalog.vision : ocrOnly ? catalog.ocr : catalog.models[model];
+  const artifact = model === "gemma-vision" ? catalog.vision : catalog.models[model];
+  const item = ocrOnly ? catalog.ocr : artifact;
   const busy = catalog.busy;
   useEffect(() => {
     setPending((state) => (state === "refresh" ? null : state));
     if (catalog.busy) setError("");
   }, [catalog]);
-  async function action() {
+  async function action(remove = false) {
     if (pending) return;
     setPending("sending");
     try {
-      const ok = busy ? await rpc("cancel_install") : await rpc("install", model);
-      setError(ok ? "" : "Comando non disponibile.");
+      setConfirm("");
+      const ok = remove
+        ? await rpc("uninstall", model)
+        : busy
+          ? await rpc("cancel_install")
+          : await rpc("install", model);
+      setError(ok ? "" : "Command unavailable.");
     } catch {
-      setError("Controlla la connessione a Decky.");
+      setError("Check the connection to Decky.");
     } finally {
       setPending("refresh");
       refresh();
@@ -91,23 +94,6 @@ export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
   }
   return (
     <>
-      {change && (
-        <Row>
-          <DropdownItem
-            label="Modello locale"
-            disabled={!!pending || !!busy}
-            selectedOption={model}
-            rgOptions={[
-              ...(allowOcr ? [{ data: "ocr-only", label: "Solo OCR" }] : []),
-              ...Object.entries(catalog.models).map(([id, m]) => ({
-                data: id,
-                label: (names[id] || m.name) + (m.installed ? " ✓" : ""),
-              })),
-            ]}
-            onChange={(choice) => change(choice.data)}
-          />
-        </Row>
-      )}
       {item && (
         <Row>
           <div
@@ -117,30 +103,45 @@ export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
               overflowWrap: "anywhere",
             }}
           >
-            {ocrOnly ? (
+            {ocrOnly || !artifact ? (
               <>
-                Solo OCR inglese · GitHub / DanielMYT, tesseract-ocr · {size(item.size)}
-                {item.installed ? " · installato" : ""}
+                English OCR only · GitHub / DanielMYT, tesseract-ocr · {size(item.size)}
+                {item.installed ? " · installed" : ""}
               </>
             ) : (
               <>
                 <strong>{names[model] ?? model}</strong>
                 <br />
-                {item.installed ? "Installato" : "Pesi"} · {size(item.size)} · Hugging Face /{" "}
-                {
-                  new URL(
-                    model === "gemma-vision" ? catalog.vision!.url : catalog.models[model].url,
-                  ).pathname.split("/")[1]
-                }
+                {item.installed ? "Installed" : "Model weights"} · {size(item.size)} · Hugging Face
+                / {new URL(artifact.url).pathname.split("/")[1]}
                 <br />
-                Motore e OCR · GitHub /{" "}
+                Engine and OCR · GitHub /{" "}
                 {catalog.common.map((a) => new URL(a.url).pathname.split("/")[1]).join(", ")} ·{" "}
                 {size(catalog.common.reduce((n, a) => n + a.size, 0))}
               </>
             )}
             <br />
-            Spazio richiesto {size(item.needed)} · libero {size(catalog.free)}
+            Space required {size(item.needed)} · free {size(catalog.free)}
           </div>
+        </Row>
+      )}
+      {item && "present" in item && item.present && !busy && (
+        <Row>
+          <ButtonItem
+            disabled={!!pending}
+            onClick={() => (confirm === model ? void action(true) : setConfirm(model))}
+          >
+            {confirm === model
+              ? "Confirm removal · " + names[model]
+              : model === "gemma-vision"
+                ? "Remove vision component only"
+                : "Remove model"}
+          </ButtonItem>
+        </Row>
+      )}
+      {confirm === model && (
+        <Row>
+          <ButtonItem onClick={() => setConfirm("")}>Cancel removal</ButtonItem>
         </Row>
       )}
       <Row>
@@ -152,15 +153,15 @@ export function Models({ catalog, model, change, refresh, allowOcr }: Props) {
             error ||
             catalog.message ||
             (item && item.needed > catalog.free
-              ? "Spazio insufficiente"
-              : "Scarica solo i file mancanti o danneggiati.")
+              ? "Not enough space"
+              : "Downloads only missing or damaged files.")
           }
         >
           {busy
-            ? "Annulla · " + Math.floor(catalog.progress * 100) + "%"
+            ? "Cancel · " + Math.floor(catalog.progress * 100) + "%"
             : item?.installed
-              ? "Verifica e ripara"
-              : "Scarica e installa"}
+              ? "Verify and repair"
+              : "Download and install"}
         </ButtonItem>
       </Row>
     </>

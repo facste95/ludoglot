@@ -7,9 +7,10 @@ import asyncio
 import getpass
 import json
 import os
+import re
 import signal
 import sys
-from asyncio.subprocess import DEVNULL, PIPE, Process
+from asyncio.subprocess import PIPE, Process
 from base64 import b64encode
 from contextlib import suppress
 from pathlib import Path
@@ -37,6 +38,7 @@ TIMEOUT = 180  # A high effort can reason for minutes before a short answer.
 EXIT_TIMEOUT = 1.5
 MAX_PROMPT = 256 * 1024
 MAX_IMAGE = 4 * 1024 * 1024
+MAX_DIAGNOSTIC = 8 * 1024
 READ_SIZE = 64 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -46,7 +48,7 @@ CODEX_FLAGS = [
     # An unknown name here is an error: better no answer than an answer with a shell.
     *("--disable", "shell_tool", "--disable", "unified_exec"),
     *("-c", "features.hooks=false", "-c", "features.plugins=false", "-c", "features.apps=false"),
-    *("-c", 'web_search="disabled"', "-c", "tools.view_image=false"),
+    *("-c", 'web_search="disabled"', "--disable", "view_image", "--disable", "image_generation"),
     *("-c", "project_doc_max_bytes=0"),
 ]
 CLAUDE_FLAGS = [
@@ -57,12 +59,64 @@ CLAUDE_FLAGS = [
 ]
 
 
+class CliError(RuntimeError):
+    """Only locally defined messages are safe to show in the UI."""
+
+
+def _failure(raw: bytes) -> CliError:
+    lines = raw.strip().lower().split(b"\n")
+    data = next((line for line in reversed(lines) if line.startswith(b"error:")), lines[-1])
+    data = re.sub(rb"\b429\b", b"rate limit", data)
+    data = re.sub(rb"\b401\b", b"unauthorized", data)
+    for markers, message in (
+        (
+            (
+                b"unknown configuration",
+                b"unexpected argument",
+                b"unknown option",
+                b"unknown feature",
+            ),
+            "Unsupported CLI version. Update the program.",
+        ),
+        (
+            (b"rate limit", b"usage limit", b"quota"),
+            "Usage limit reached. Try again later.",
+        ),
+        (
+            (b"login", b"log in", b"unauthorized", b"not authenticated"),
+            "Sign in to the CLI from the terminal and try again.",
+        ),
+        (
+            (
+                b"model not found",
+                b"unknown model",
+                b"invalid model",
+                b"model is not supported",
+                b"model does not exist",
+            ),
+            "Check the model and your account permissions.",
+        ),
+    ):
+        if any(marker in data for marker in markers):
+            return CliError(message)
+    return CliError("Request failed. Check your sign-in and connection.")
+
+
+async def _diagnostic(stream: asyncio.StreamReader | None, tail: bytearray) -> None:
+    # Drain continuously even for a verbose client. Never log the prompt or raw stderr.
+    if stream is None:
+        return
+    while chunk := await stream.read(READ_SIZE):
+        tail.extend(chunk)
+        del tail[:-MAX_DIAGNOSTIC]
+
+
 def _program(name: str) -> Path:
     for folder in FOLDERS:
         path = folder / name
         if path.is_file() and os.access(path, os.X_OK):
             return path
-    raise RuntimeError(f"Programma {name} non trovato. Installalo ed esegui l'accesso")
+    raise CliError(f"Program {name} was not found. Install it and sign in")
 
 
 def _env(folder: Path) -> dict[str, str]:
@@ -110,9 +164,11 @@ def _claude_answer(reply: bytes) -> str:
         text, failed = result["result"], result["is_error"]
     except (ValueError, LookupError, TypeError, StopIteration):
         # The decoding error carries the reply, which is private game text.
-        raise RuntimeError("Risposta dell'assistente illeggibile") from None
+        raise CliError("Unreadable assistant response") from None
+    if failed and isinstance(text, str):
+        raise _failure(text.encode())
     if failed or not isinstance(text, str):
-        raise RuntimeError("Richiesta rifiutata dall'assistente")
+        raise CliError("The assistant rejected the request")
     return text
 
 
@@ -138,7 +194,7 @@ async def _stop(process: Process) -> None:
 
 async def _exchange(process: Process, payload: bytes) -> bytes:
     if process.stdin is None or process.stdout is None:
-        raise RuntimeError("Comunicazione con l'assistente assente")
+        raise CliError("No communication with the assistant")
     # The transport sends the bounded payload in the background, then closes the pipe.
     process.stdin.write(payload)
     process.stdin.close()
@@ -146,9 +202,10 @@ async def _exchange(process: Process, payload: bytes) -> bytes:
     while chunk := await process.stdout.read(READ_SIZE):
         reply += chunk
         if len(reply) > MAX_REPLY:
-            raise RuntimeError("Risposta dell'assistente troppo grande")
-    if await process.wait():
-        raise RuntimeError("Richiesta non riuscita. Verifica accesso, modello e limiti d'uso")
+            raise CliError("The assistant response is too large")
+    # wait() also waits for inherited pipe descriptors in helper processes.
+    while process.returncode is None:
+        await asyncio.sleep(0.02)
     return bytes(reply)
 
 
@@ -163,12 +220,22 @@ async def _run(command: list[str], payload: bytes, folder: Path) -> bytes:
             env=_env(folder),
             stdin=PIPE,
             stdout=PIPE,
-            stderr=DEVNULL,
+            stderr=PIPE,
             start_new_session=True,
         )
+        tail = bytearray()
+        diagnostic = asyncio.create_task(_diagnostic(process.stderr, tail))
         try:
-            return await _exchange(process, payload)
+            reply = await _exchange(process, payload)
+            if process.returncode:
+                await asyncio.wait({diagnostic}, timeout=0.15)
+                if Path(command[0]).name == "claude" and b'"is_error"' in reply:
+                    _claude_answer(reply)
+                raise _failure(bytes(tail))
+            return reply
         finally:
+            diagnostic.cancel()
+            await asyncio.gather(diagnostic, return_exceptions=True)
             await _stop(process)
 
 
@@ -177,11 +244,14 @@ class Cli:
 
     def __init__(self, provider: str, effort: str = "") -> None:
         if provider not in PROGRAMS:
-            raise ValueError("Assistente sconosciuto")
+            raise ValueError("Unknown assistant")
         if effort not in EFFORTS:
-            raise ValueError("Livello di ragionamento non valido")
+            raise ValueError("Invalid reasoning level")
         self._provider = provider
         self._effort = effort
+
+    def check_installed(self) -> None:
+        _program(PROGRAMS[self._provider])
 
     async def models(self) -> list[str]:
         return MODELS[self._provider].copy()
@@ -191,26 +261,28 @@ class Cli:
 
     async def generate(self, model: str, prompt: str, image: bytes | None = None) -> str:
         if not self.accepts(model):
-            raise ValueError("Modello non valido")
+            raise ValueError("Invalid model")
         if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("Testo mancante")
+            raise ValueError("Missing text")
         if len(prompt) > MAX_PROMPT:
-            raise ValueError("Testo troppo lungo")
+            raise ValueError("The text is too long")
         if image is not None and (
             not isinstance(image, bytes)
             or not image.startswith(PNG_SIGNATURE)
             or len(image) > MAX_IMAGE
         ):
-            raise ValueError("Immagine non valida")
+            raise ValueError("Invalid image")
         try:
             # Only this user can enter the folder. A leftover file must not hide the answer.
             with TemporaryDirectory(ignore_cleanup_errors=True) as name:
                 text = await self._ask(model, prompt, image, Path(name))
+        except TimeoutError:
+            raise CliError("Request timed out. Increase the timeout.") from None
         except OSError:
             # The original error can quote local paths.
-            raise RuntimeError("Assistente non avviato o senza risposta") from None
+            raise CliError("The assistant did not start or respond") from None
         if not text.strip():
-            raise RuntimeError("Risposta dell'assistente vuota")
+            raise CliError("Empty assistant response")
         return text.strip()
 
     async def _ask(self, model: str, prompt: str, image: bytes | None, folder: Path) -> str:

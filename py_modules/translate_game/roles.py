@@ -27,7 +27,7 @@ def connection(choice: dict[str, str], timeout: int | None = None) -> Remote | C
     if not isinstance(choice, dict) or not all(
         isinstance(choice.get(k, ""), str) for k in ("provider", "token", "base", "effort")
     ):
-        raise ValueError("Connessione non valida")
+        raise ValueError("Invalid connection")
     provider, token, base = (
         choice.get("provider", ""),
         choice.get("token", ""),
@@ -35,7 +35,7 @@ def connection(choice: dict[str, str], timeout: int | None = None) -> Remote | C
     )
     if provider in PROGRAMS:
         if token or base:
-            raise ValueError("Usa l'accesso della CLI")
+            raise ValueError("Use the CLI sign-in")
         return Cli(provider, choice.get("effort", ""))
     if timeout:
         return Remote(provider, token, base, timeout=timeout)
@@ -44,12 +44,12 @@ def connection(choice: dict[str, str], timeout: int | None = None) -> Remote | C
 
 def _role(choice: dict[str, str], consent: bool, kind: str, timeout: int | None) -> Role:
     if not isinstance(choice, dict) or not isinstance(choice.get("model"), str):
-        raise ValueError("Ruolo non valido")  # noqa: TRY004
+        raise ValueError("Invalid role")  # noqa: TRY004
     model = choice["model"]
     provider = choice.get("provider")
     if provider in ("off", "local", "joint"):
         if choice.get("token") or choice.get("base"):
-            raise ValueError("Connessione inattesa")
+            raise ValueError("Unexpected connection")
         if provider == "off" and kind != "translation" and not model:
             return Role("")
         if provider == "joint" and kind == "analysis" and not model:
@@ -60,13 +60,13 @@ def _role(choice: dict[str, str], consent: bool, kind: str, timeout: int | None)
             or (kind == "analysis" and model == "hy-mt3")
             or (kind == "graphics" and model != "gemma4-e2b")
         ):
-            raise ValueError("Modello locale non valido")
+            raise ValueError("Invalid local model")
         return Role(model)
     if consent is not True:
-        raise ValueError("Invio non autorizzato")
+        raise ValueError("Sending is not authorized")
     remote = connection(choice, timeout)
     if not remote.accepts(model):
-        raise ValueError("Modello remoto non valido")
+        raise ValueError("Invalid remote model")
     return Role(model, remote)
 
 
@@ -82,12 +82,12 @@ class Roles:
                 "consent": False,
             }
         if not isinstance(config, dict) or type(config.get("consent")) is not bool:
-            raise ValueError("Configurazione AI non valida")
+            raise ValueError("Invalid AI configuration")
         self.timing = limits(config.get("timing", {}))
         self.visual = flags(config.get("visual", []), VISUAL)
         self.display = config.get("display", "classic")
         if self.display not in MODES:
-            raise ValueError("Modalità non valida")
+            raise ValueError("Invalid mode")
 
         def select(kind: str) -> Role:
             consent = config.get("imageConsent") if kind == "graphics" else config["consent"]
@@ -103,7 +103,7 @@ class Roles:
         self.graphics = select("graphics")
         self.joint = config["analysis"].get("provider") == "joint"
         if self.joint and not self.translation.remote and self.translation.model == "hy-mt3":
-            raise ValueError("Il traduttore non supporta l'analisi unita")
+            raise ValueError("The translation model cannot also run the analysis")
         local = list(
             dict.fromkeys(
                 r.model
@@ -112,7 +112,7 @@ class Roles:
             )
         )
         if len(local) > 1 and "graphics" not in config:
-            raise ValueError("Aggiorna il pannello per usare più modelli")
+            raise ValueError("Update the panel to use multiple models")
         if self.graphics.model and not self.graphics.remote:
             local = [VISION_MODEL if v == "gemma4-e2b" else v for v in local]
         self.managed = local[0] if local else OCR_ONLY
@@ -140,16 +140,16 @@ class Roles:
     async def start(self, paths: Paths) -> None:
         if self.managed != OCR_ONLY:
             if paths.server is None or paths.model is None:
-                raise ValueError("Manca il modello locale")
+                raise ValueError("The local model is missing")
             if self.extra and set(paths.extra or {}) != set(self.extra):
-                raise ValueError("Mancano i modelli aggiuntivi")
+                raise ValueError("The additional models are missing")
             for name, path in {
                 self.managed: paths.model,
                 **((paths.extra or {}) if self.extra else {}),
             }.items():
                 if name == VISION_MODEL:
                     if not paths.projector:
-                        raise ValueError("Proiettore assente")
+                        raise ValueError("Missing projector")
                     runtime = LocalRuntime(paths.server, path, name, paths.projector)
                     self.runtimes["gemma4-e2b"] = runtime
                 else:
@@ -161,7 +161,7 @@ class Roles:
     async def image(self, instruction: str, image: bytes) -> str:
         role = self.graphics
         if not self._ready or not role.model:
-            raise RuntimeError("Analisi grafica inattiva")
+            raise RuntimeError("Graphics analysis is off")
         if role.remote:
             return await role.remote.generate(role.model, instruction, image)
         self._image = asyncio.create_task(self.runtimes[role.model].generate(instruction, image))
@@ -174,7 +174,7 @@ class Roles:
 
     async def translate(self, text: str) -> str:
         if not self._ready:
-            raise RuntimeError("Sessione non attiva")
+            raise RuntimeError("No active session")
         if self.graphics == self.translation and self._image:
             self._image.cancel()
         if self.analysis == self.translation and self._analysis:
@@ -244,7 +244,7 @@ class Roles:
                 self.story.summary = " ".join(answer.split())[:SUMMARY_LIMIT]
         except (RuntimeError, ValueError, OSError):
             if generation == self._generation:
-                self.warning = "Analisi sospesa. Verifica il modello e riavvia la sessione."
+                self.warning = "Analysis paused. Check the model and restart the session."
 
     def pause(self) -> None:
         self._generation += 1

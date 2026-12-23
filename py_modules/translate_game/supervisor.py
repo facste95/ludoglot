@@ -7,21 +7,25 @@ from threading import Event
 from typing import Any
 
 from .assets import Assets, Paths
-from .capture import HEADER, TOP, Capture
+from .capture import HEADER, TOP, Capture, rectangle
 from .catalog import validate
-from .live import recognize
-from .region import geometry, picture
+from .cli import CliError
+from .live import ReadingTimeout, recognize
+from .region import geometry, lines, picture
 from .roles import Roles
 from .scene import Scene
 from .session import Session
 
 HEARTBEAT_LIMIT = 2.0
 FRAME_TIMEOUT = 8.0
+SHOW_SECONDS = 3.6
+PAGE_OCR_TIMEOUT = 8
+MAX_TIMEOUTS = 3
 DEFAULTS: dict[str, Any] = {
     "source": "en",
     "target": "it",
     "model": "hy-mt3",
-    "band": "bottom",
+    "band": "whole",
     "position": "top",
     "delay": 5,
 }
@@ -34,7 +38,21 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
     values = {key: config[key] for key in DEFAULTS}
     validate(values["source"], values["target"], values["model"])
     band = values["band"]
-    if band not in TOP or values["position"] not in ("top", "bottom"):
+    if "manual" in config:
+        if type(config["manual"]) is not bool or band not in ("whole", "custom"):
+            raise ValueError("Invalid mode")
+        values["manual"] = config["manual"]
+        if "shortcut" in config:
+            if config["shortcut"] not in ("upper", "lower", "panel"):
+                raise ValueError("Invalid shortcut")
+            values["shortcut"] = config["shortcut"]
+    if band == "custom":
+        area = config.get("area")
+        if not isinstance(area, list):
+            raise ValueError("Invalid area")
+        rectangle("custom", area)
+        values["area"] = area
+    if band not in (*TOP, "whole", "custom") or values["position"] not in ("top", "bottom"):
         raise ValueError
     if values["position"] == band:
         values["position"] = "bottom" if band == "top" else "top"
@@ -52,10 +70,18 @@ class Running:
         self.roles = roles
         self.band = config["band"]
         self.scene = scene
-        self.capture = (
-            Capture(self.band, color=True)
-            if roles.graphics.model and roles.display != "classic"
-            else Capture(self.band)
+        self.area = config.get("area", [0, 0, 1, 1])
+        self.full = self.band in ("whole", "custom")
+        self.manual = config.get("manual", False)
+        self.can_snap = False
+        self.requested = False
+        self.scanned = False
+        self.awaiting_clear = False
+        self.capture_epoch = 0
+        self.capture = Capture(
+            self.band,
+            area=config.get("area"),
+            color=bool(roles.graphics.model) and roles.display != "classic",
         )
         self.live = scene.live
         self.replace_until = 0.0
@@ -66,81 +92,174 @@ class Running:
         self.cancel = Event()
         self.last = time.monotonic()
         self.warning = ""
-        self.message = "Verifica dei file…"
+        self.message = "Checking files…"
         self.worker = asyncio.create_task(self.run())
         self.watchdog = asyncio.create_task(self.watch())
         self.closing: asyncio.Task[None] | None = None
 
     async def run(self) -> None:
-        failure = "Installa o ripara i file locali"
+        failure = "Install or repair the local files"
         try:
             paths = await self.scene.prepare(self.assets, self.cancel)
-            self.message = "Caricamento del modello…"
-            failure = "Caricamento non riuscito. Controlla il modello."
+            self.message = "Loading the model…"
+            failure = "Loading failed. Check the model."
             await self.roles.start(paths)
             self.ready = True
-            failure = "Lettura interrotta. Verifica Gamescope, GStreamer e OCR."
+            failure = "Reading interrupted. Check Gamescope, GStreamer and OCR."
             await self.loop(paths)
         except (RuntimeError, OSError, ValueError) as error:
             if isinstance(error, OSError) and error.errno == errno.ENOSPC:
-                failure = "Spazio su disco insufficiente"
+                failure = "Not enough disk space"
             self.finish(f"{failure} ({type(error).__name__})")
+
+    @property
+    def _frame_id(self) -> tuple[int, int]:
+        return self.session.generation, self.capture_epoch
+
+    async def _read_page(
+        self, paths: Paths, frame: bytes, token: tuple[int, int], timeout: int
+    ) -> None:
+        table = await recognize(paths.ocr, paths.data, frame, timeout=timeout, tsv=True)
+        if token != self._frame_id or not self.enabled.is_set():
+            return
+        size = self.capture.size
+        detected = lines(table, *size)
+        found = self.scene.page(
+            detected,
+            self.area,
+            lambda: picture(self.capture.rgb, *size),
+            snapshot=self.manual,
+        )
+        self.scanned = found
+        self.warning = ""
+        if self.manual:
+            self.enabled.clear()
+            if not detected:
+                self.warning = "No text detected."
+            await self.capture.pause()
+
+    async def _read_band(self, paths: Paths, frame: bytes, token: tuple[int, int]) -> None:
+        """Compatibility with explicit band requests from previous RPC clients."""
+        timing = self.roles.timing.get("ocr")
+        if timing:
+            line = await recognize(paths.ocr, paths.data, frame, timeout=timing[1])
+        else:
+            line = await recognize(paths.ocr, paths.data, frame)
+        if token != self._frame_id or self.replace_until:
+            return
+        try:
+            box = geometry(frame[len(HEADER) :]) if self.roles.display != "classic" and line else []
+            self.scene.frame(self.band, box, lambda: picture(self.capture.rgb))
+            self.live.feed(line)
+            self.warning = ""
+        except ValueError:
+            self.warning = "Too much text in the selected area"
 
     async def loop(self, paths: Paths) -> None:
         timing = self.roles.timing.get("ocr")
         next_read = 0.0
+        timeouts = 0
         while self.session.active:
             await self.enabled.wait()
-            if timing:
+            if timing and not self.manual:
                 await asyncio.sleep(max(0, next_read - time.monotonic()))
                 next_read = time.monotonic() + timing[0] / 1000
-            # A second heartbeat may have opened a menu before this task resumed.
             if not self.enabled.is_set():
                 continue
-            generation = self.session.generation
+            token = self._frame_id
             try:
                 async with asyncio.timeout(FRAME_TIMEOUT):
                     frame = await self.capture.read()
-                if generation != self.session.generation or self.replace_until:
+                if token != self._frame_id or self.replace_until:
                     continue
-                if timing:
-                    line = await recognize(paths.ocr, paths.data, frame, timeout=timing[1])
-                else:
-                    line = await recognize(paths.ocr, paths.data, frame)
-            except RuntimeError:
-                if generation != self.session.generation or self.replace_until:
-                    continue
-                raise
-            if generation == self.session.generation and not self.replace_until:
-                try:
-                    box = (
-                        geometry(frame[len(HEADER) :])
-                        if self.roles.display != "classic" and line
-                        else []
+                if self.full:
+                    await self._read_page(
+                        paths, frame, token, timing[1] if timing else PAGE_OCR_TIMEOUT
                     )
-                    self.scene.frame(self.band, box, lambda: picture(self.capture.rgb))
-                    self.live.feed(line)
-                    self.warning = ""
-                except ValueError:
-                    self.warning = "Troppo testo nella fascia selezionata"
+                    timeouts = 0
+                else:
+                    await self._read_band(paths, frame, token)
+            except ReadingTimeout:
+                if token != self._frame_id:
+                    continue
+                if self.manual:
+                    self.enabled.clear()
+                    self.warning = "OCR is slow. Try again with a longer timeout."
+                    await self.capture.pause()
+                    continue
+                timeouts += 1
+                if not self.full or timeouts >= MAX_TIMEOUTS:
+                    self.finish("OCR is too slow. Increase the reading timeout.")
+                    return
+                self.warning = "OCR is slow. Retrying…"
+            except RuntimeError:
+                if token == self._frame_id and not self.replace_until:
+                    raise
 
     async def watch(self) -> None:
         while self.session.active:
             remaining = HEARTBEAT_LIMIT - (time.monotonic() - self.last)
             if remaining <= 0:
-                self.finish("Connessione a Decky interrotta")
+                self.finish("Connection to Decky lost")
                 return
             await asyncio.sleep(remaining)
 
-    async def beat(self, app: int | None, hidden: bool) -> str:
+    async def _refresh(self, now: float, clear: bool) -> None:
+        # Capture stays paused until React has removed all labels for two paints.
+        if self.replace_until:
+            if now < self.replace_until:
+                return
+            self.replace_until = 0
+            self.awaiting_clear = True
+            return
+        if self.awaiting_clear:
+            if clear is not True:
+                return
+            self.awaiting_clear = False
+            self.scanned = False
+        if self.scanned and self.scene.blocks.items:
+            self.enabled.clear()
+            self.replace_until = now + SHOW_SECONDS
+            self.capture_epoch += 1
+            await self.capture.pause()
+        else:
+            self.enabled.set()
+
+    async def _manual(self, trigger: bool, clear: bool) -> None:
+        self.can_snap = True
+        if trigger is True:
+            if self.scanned or self.enabled.is_set() or self.requested:
+                self.requested = self.scanned = False
+                self.capture_epoch += 1
+                self.enabled.clear()
+                self.scene.pause()
+                await self.capture.pause()
+            else:
+                self.requested = True
+        if self.requested and clear is True:
+            self.requested = False
+            self.warning = ""
+            self.enabled.set()
+        if not self.scanned and not self.enabled.is_set():
+            self.message = "Waiting for the shortcut"
+
+    async def beat(
+        self, app: int | None, hidden: bool, clear: bool = False, snapshot: bool = False
+    ) -> str:
         now = time.monotonic()
         if now - self.last >= HEARTBEAT_LIMIT:
-            self.finish("Connessione a Decky interrotta")
+            self.finish("Connection to Decky lost")
             return ""
         self.last = now
         if self.session.update(app, hidden, self.ready, now):
-            self.message = "Traduzione attiva"
+            self.message = "Translation active"
             try:
+                if self.manual:
+                    await self._manual(snapshot, clear)
+                    return ""
+                if self.full:
+                    await self._refresh(now, clear)
+                    return ""
                 text = self.live.text
                 if self.replace_until:
                     if now < self.replace_until:
@@ -157,22 +276,34 @@ class Running:
                     if self.roles.display == "replace" and self._fits(text):
                         self.last_replaced = text
                         self.cleared_at = 0.0
-                        self.replace_until = now + 3.6
+                        self.replace_until = now + SHOW_SECONDS
                         self.enabled.clear()
                         await self.capture.pause()
                         return text
                 self.enabled.set()
                 return text
-            except RuntimeError:
-                self.finish("Traduzione interrotta. Verifica provider, modello o connessione.")
+            except CliError as error:
+                self.finish(str(error))
+            except (RuntimeError, OSError):
+                self.finish("Translation interrupted. Check the provider, model or connection.")
         elif not self.session.active:
-            self.finish("Gioco cambiato")
+            self.finish("Game changed")
         elif self.ready:
+            if self.manual:
+                self.can_snap = self.requested = False
+                if self.scanned:
+                    self.scene.pause()
+            if self.full:
+                self.scanned = False
+                if self.awaiting_clear or self.replace_until:
+                    self.awaiting_clear = True
+                    self.replace_until = 0
+                    self.scene.pause()
             if self.replace_until:
                 self.replace_until = 0
                 self.scene.pause()
             self.message = (
-                "Chiudi i menu Steam" if hidden is not False else "Attesa prima di leggere…"
+                "Close the Steam menus" if hidden is not False else "Waiting before reading…"
             )
             if self.enabled.is_set():
                 self.enabled.clear()
@@ -181,7 +312,7 @@ class Running:
                 try:
                     await self.capture.pause()
                 except (RuntimeError, OSError):
-                    self.finish("Cattura interrotta")
+                    self.finish("Capture interrupted")
         return ""
 
     def _fits(self, text: str) -> bool:

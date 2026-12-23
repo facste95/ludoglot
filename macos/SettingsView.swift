@@ -2,580 +2,698 @@ import SwiftUI
 
 private let startDelay = 5
 private let providerNames = [
-    "joint":"Unisci alla traduzione","codex":"Codex CLI","claude-code":"Claude Code CLI",
-    "local": "Su questo Mac",
-    "gemini": "Google Gemini",
-    "claude": "Anthropic Claude",
-    "openai": "OpenAI",
-    "compatible": "Compatibile OpenAI",
-    "off": "Disattivata",
+  "joint": "Combine with translation", "codex": "Codex CLI", "claude-code": "Claude Code CLI",
+  "local": "On this Mac",
+  "gemini": "Google Gemini",
+  "claude": "Anthropic Claude",
+  "openai": "OpenAI",
+  "compatible": "OpenAI-compatible",
+  "off": "Off",
 ]
 
 @MainActor
 struct SettingsView: View {
-    @ObservedObject var state: MacState
-    @State private var pane = Pane.game
+  @ObservedObject var state: MacState
+  @State var pane = Pane.game
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                List(Pane.allCases, selection: $pane) { pane in
-                    Label(pane.title, systemImage: pane.symbol)
-                }
-                .listStyle(.sidebar)
-                .frame(width: 170)
-                Divider()
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            Divider()
-            SessionBar(state: state)
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 0) {
+        List(Pane.allCases, selection: $pane) { pane in
+          Label(pane.title, systemImage: pane.symbol)
         }
-        .frame(minWidth: 760, idealWidth: 840, minHeight: 590, idealHeight: 660)
-        .onChange(of: state.active) { _, active in
-            if !active { state.offline = false }
-        }
+        .listStyle(.sidebar)
+        .frame(width: 170)
+        Divider()
+        content
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      Divider()
+      SessionBar(state: state)
     }
+    .frame(minWidth: 760, idealWidth: 840, minHeight: 590, idealHeight: 660)
+    .onChange(of: state.active) { _, active in
+      if !active { state.offline = false }
+    }
+  }
 
-    @ViewBuilder private var content: some View {
-        switch pane {
-        case .game: GamePane(state: state)
-        case .models: ModelsPane(state: state)
-        case .story: AdvancedPane(state:state,graphics:false)
-        case .graphics: AdvancedPane(state:state,graphics:true)
-        case .glossary: GlossaryPane(state: state)
-        }
+  @ViewBuilder private var content: some View {
+    switch pane {
+    case .game: GamePane(state: state)
+    case .modes: ModesPane(state: state)
+    case .glossary: GlossaryPane(state: state)
     }
+  }
 }
 
-private enum Pane: CaseIterable, Identifiable {
-    case game, models, story, graphics, glossary
+enum Pane: CaseIterable, Identifiable {
+  case game, modes, glossary
 
-    var id: Self { self }
+  var id: Self { self }
 
-    var title: String {
-        switch self {
-        case .game: "Finestra"
-        case .models: "Modelli"
-        case .story:"Analisi e tempi"
-        case .graphics:"Grafica"
-        case .glossary: "Glossario"
-        }
+  var title: String {
+    switch self {
+    case .game: "Window"
+    case .modes: "Modes"
+    case .glossary: "Glossary"
     }
+  }
 
-    var symbol: String {
-        switch self {
-        case .game: "gamecontroller"
-        case .models: "cpu"
-        case .story:"slider.horizontal.3"
-        case .graphics:"text.viewfinder"
-        case .glossary: "character.book.closed"
-        }
+  var symbol: String {
+    switch self {
+    case .game: "gamecontroller"
+    case .modes: "slider.horizontal.3"
+    case .glossary: "character.book.closed"
     }
+  }
 }
 
-// MARK: - Sessione
+// MARK: - Session
 
 /// Always visible, so the confirmations sit next to the button they unlock.
 @MainActor
 private struct SessionBar: View {
-    @ObservedObject var state: MacState
+  @ObservedObject var state: MacState
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if state.active {
-                Text("Per cambiare le impostazioni, ferma la traduzione.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                Toggle("Autorizzo la lettura della finestra scelta. Per i giochi, confermo la partita offline.", isOn: $state.offline)
-                    .disabled(state.selected == 0)
-                if state.needsConsent { consent }
-                if state.needsImages {
-                  Toggle("Autorizzo per questa sessione l’invio di immagini dell’area selezionata a "+destination(state.graphics)+". Possono esserci costi.",isOn:$state.imageConsent)
-                }
-            }
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.title2)
-                    .foregroundStyle(state.active ? Color.green : Color.secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    if !state.status.isEmpty {
-                        Text(state.status)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .help(state.status)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 12)
-                if !state.shortcut.isEmpty {
-                    Text("Scorciatoia \(state.shortcut)")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-                action
-            }
-        }
-        .toggleStyle(.checkbox)
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.bar)
-    }
-
-    private var consent: some View {
-        Toggle(isOn: $state.consent) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Autorizzo l’invio del testo per questa sessione")
-                Group {
-                    Text(verbatim: "Traduzione: \(destination(state.translation))")
-                    Text(verbatim: "Analisi: \(destination(state.analysis))")
-                }
-                .lineLimit(2)
-                .truncationMode(.middle)
-                Text("I servizi esterni ricevono dialoghi, glossario e contesto. Le API possono avere costi.")
-                    .foregroundStyle(.secondary)
-            }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if state.active {
+        if state.lastOutcome.isEmpty {
+          Text("Stop translation to change settings.")
             .font(.callout)
+            .foregroundStyle(.secondary)
+        } else {
+          Label(state.lastOutcome, systemImage: "text.viewfinder")
+            .font(.callout.weight(.medium))
+            .accessibilityLabel("Last scan. " + state.lastOutcome)
         }
-    }
-
-    private var action: some View {
-        Button {
-            if state.active { state.stop() } else { state.start() }
-        } label: {
-            Label(
-                state.active ? "Ferma" : "Avvia",
-                systemImage: state.active ? "stop.fill" : "play.fill"
-            )
-            .frame(minWidth: 90)
+      } else {
+        Toggle(
+          "Allow reading · \(state.band == "whole" ? "Entire window" : "Selected area") · Offline game",
+          isOn: $state.offline
+        )
+        .disabled(state.selected == 0)
+        if state.needsConsent { consent }
+        if state.needsImages {
+          Toggle(
+            "Send images to " + destination(state.effectiveGraphics)
+              + " · This session only. Charges may apply.", isOn: $state.imageConsent)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(state.active ? .red : .accentColor)
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!state.active && !state.canStart)
-    }
-
-    private var title: String {
-        if state.active { return "Traduzione attiva" }
-        return state.busy ? "Download in corso" : "Traduzione ferma"
-    }
-
-    private var symbol: String {
-        if state.active { return "captions.bubble.fill" }
-        return state.busy ? "arrow.down.circle" : "captions.bubble"
-    }
-
-    private func destination(_ choice: MacChoice) -> String {
-        guard choice.provider == "compatible" else {
-            return providerNames[choice.provider] ?? choice.provider
+      }
+      HStack(spacing: 12) {
+        Image(systemName: symbol)
+          .font(.title2)
+          .foregroundStyle(state.active ? Color.green : Color.secondary)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title).font(.headline)
+          let message =
+            (!state.active && !state.busy && state.game != nil ? state.configurationIssue : nil)
+            ?? state.status
+          if !message.isEmpty {
+            Text(message)
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .lineLimit(2)
+              .help(message)
+          }
         }
-        return choice.base.isEmpty ? "indirizzo API da inserire" : choice.base
+        .accessibilityElement(children: .combine)
+        Spacer(minLength: 12)
+        if !state.shortcut.isEmpty {
+          Text(
+            "Shortcut \(state.shortcut)"
+              + (state.manual ? " · Scan \(state.readKey.label)" : "")
+          )
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize()
+        }
+        action
+      }
     }
+    .toggleStyle(.checkbox)
+    .padding(16)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(.bar)
+  }
+
+  private var consent: some View {
+    Toggle(isOn: $state.consent) {
+      let services = [state.translation, state.effectiveAnalysis].filter { $0.remote }.map(
+        destination)
+      Text(
+        "Send text, glossary and context to "
+          + Array(Set(services)).sorted().joined(separator: ", ")
+          + " · This session only. Charges may apply.")
+    }
+  }
+
+  private var action: some View {
+    Button {
+      if state.active { state.stop() } else { state.start() }
+    } label: {
+      Label(
+        state.active ? "Stop" : "Start",
+        systemImage: state.active ? "stop.fill" : "play.fill"
+      )
+      .frame(minWidth: 90)
+    }
+    .buttonStyle(.borderedProminent)
+    .controlSize(.large)
+    .tint(state.active ? .red : .accentColor)
+    .keyboardShortcut(.return, modifiers: .command)
+    .disabled(!state.active && !state.canStart)
+  }
+
+  private var title: String {
+    if state.active { return "Translation active" }
+    return state.busy ? "Downloading" : "Translation stopped"
+  }
+
+  private var symbol: String {
+    if state.active { return "captions.bubble.fill" }
+    return state.busy ? "arrow.down.circle" : "captions.bubble"
+  }
+
+  private func destination(_ choice: MacChoice) -> String {
+    guard choice.provider == "compatible" else {
+      return providerNames[choice.provider] ?? choice.provider
+    }
+    return choice.base.isEmpty ? "enter an API endpoint" : choice.base
+  }
 }
 
-// MARK: - Gioco
+// MARK: - Window
 
 @MainActor
 private struct GamePane: View {
-    @ObservedObject var state: MacState
+  @ObservedObject var state: MacState
 
-    var body: some View {
-        Form {
-            Group {
-                if !state.permission { permission }
-                Section("Finestra") {
-                    Picker("Finestra o gioco", selection: $state.selected) {
-                        Text("Scegli una finestra").tag(UInt32(0))
-                        ForEach(state.windows) { Text($0.label).tag($0.id) }
-                    }
-                    LabeledContent("Finestra assente?") {
-                        Button("Aggiorna elenco", systemImage: "arrow.clockwise") { state.refresh() }
-                    }
-                }
-                Section("Profilo del glossario") {
-                    Picker("Profilo",selection:$state.mode) {
-                        Text("Senza profilo").tag("none")
-                        if let game = state.game, !game.automatic.isEmpty { Text("Automatico · " + game.owner).tag("auto") }
-                        Text("Scegli per nome").tag("manual")
-                    }
-                    if state.mode == "manual" {
-                        if !state.savedProfiles.isEmpty {
-                            Menu("Profili salvati") {
-                                ForEach(state.savedProfiles, id: \.self) { name in
-                                    Button(name) { state.profileName = name }
-                                }
-                            }
-                        }
-                        TextField("Nome profilo",text:$state.profileName,prompt:Text("Riusa lo stesso nome per ritrovarlo"))
-                    }
-                    if state.profile.isEmpty { Text("Traduci anche una pagina senza salvare i testi.").foregroundStyle(.secondary) }
-                }
-                Section("Lingue") {
-                    Picker("Lingua di partenza", selection: .constant("en")) { Text("Inglese").tag("en") }
-                    Picker("Traduci in", selection: $state.target) {
-                        ForEach(languages, id: \.key) { Text($0.value).tag($0.key) }
-                    }
-                }
-                subtitles
+  var body: some View {
+    Form {
+      Group {
+        if !state.permission { permission }
+        Section("Window") {
+          HStack {
+            Picker("Game or video preview", selection: $state.selected) {
+              Text("Choose a window").tag(UInt32(0))
+              ForEach(state.windows) { Text($0.label).tag($0.id) }
             }
-            .disabled(state.active)
+            .help(state.game?.label ?? "Choose a window")
+            Button("Refresh list", systemImage: "arrow.clockwise") { state.refresh() }
+              .labelStyle(.iconOnly)
+              .help("Refresh list")
+          }
+          area
         }
-        .formStyle(.grouped)
-    }
-
-    private var permission: some View {
-        Section {
-            LabeledContent {
-                Button("Richiedi permesso") { state.requestPermission() }
-            } label: {
-                Label("Serve il permesso di registrazione", systemImage: "lock.shield")
-                Text("macOS lo richiede per leggere i sottotitoli. Viene letta solo la finestra scelta.")
-            }
+        reading
+        Section("Languages") {
+          LabeledContent("Source language", value: "English")
+          Picker("Translate to", selection: $state.target) {
+            ForEach(languages, id: \.key) { Text($0.value).tag($0.key) }
+          }
         }
-    }
-
-    private var subtitles: some View {
-        Section("Sottotitoli") {
-            Picker("Area da leggere", selection: $state.band) {
-                Text("In alto").tag("top")
-                Text("Al centro").tag("middle")
-                Text("In basso").tag("bottom")
-                Text("Intera finestra").tag("whole")
+        Section("Glossary and styles") {
+          Picker("Profile", selection: $state.mode) {
+            Text("No profile").tag("none")
+            if let game = state.game, !game.automatic.isEmpty {
+              Text("Automatic · " + game.owner).tag("auto")
             }
-            .pickerStyle(.segmented)
-            Picker(selection: $state.position) {
-                Text("In alto").tag("top")
-                Text("In basso").tag("bottom")
-            } label: {
-                Text("Mostra traduzione")
-                if state.band == state.position {
-                    Text("Può coprire i sottotitoli originali.")
+            Text("Choose by name").tag("manual")
+          }
+          if state.mode == "manual" {
+            if !state.savedProfiles.isEmpty {
+              Menu("Saved profiles") {
+                ForEach(state.savedProfiles, id: \.self) { name in
+                  Button(name) { state.profileName = name }
                 }
+              }
             }
-            .pickerStyle(.segmented)
-            Toggle(isOn: delayed) {
-                Text("Attendi \(startDelay) secondi")
-                Text("Il tempo per tornare al gioco dopo l’avvio.")
-            }
+            TextField(
+              "Profile name", text: $state.profileName,
+              prompt: Text("Use the same name to reopen it"))
+          }
+          if state.profile.isEmpty {
+            Text("Without a profile, the glossary and styles are temporary.").foregroundStyle(.secondary)
+          }
         }
+      }
+      .disabled(state.active || state.syncingTerms || state.savingStyles)
     }
+    .formStyle(.grouped)
+  }
 
-    private var languages: [(key: String, value: String)] {
-        state.languages.sorted { $0.value < $1.value }
+  private var permission: some View {
+    Section {
+      LabeledContent {
+        Button("Request permission") { state.requestPermission() }
+      } label: {
+        Label("Screen Recording permission required", systemImage: "lock.shield")
+        Text("macOS requires this to read text. Only the selected window is captured.")
+      }
     }
+  }
 
-    private var delayed: Binding<Bool> {
-        Binding(
-            get: { state.delay == startDelay },
-            set: { state.delay = $0 ? startDelay : 0 }
-        )
+  @ViewBuilder private var area: some View {
+    Picker("Area to read", selection: custom) {
+      Text("Entire window").tag(false)
+      Text("Custom").tag(true)
     }
+    .pickerStyle(.segmented)
+    .disabled(!state.permission || state.game == nil)
+    if custom.wrappedValue {
+      LabeledContent {
+        Button("Edit area…", systemImage: "crop") { state.selectArea() }
+          .disabled(!state.permission)
+      } label: {
+        let w = Int((state.area.width * 100).rounded())
+        let h = Int((state.area.height * 100).rounded())
+        Text("Selected area · \(w)% × \(h)%")
+      }
+    }
+  }
+
+  private var custom: Binding<Bool> {
+    Binding(
+      get: { state.band == "custom" },
+      set: { custom in
+        if custom {
+          state.selectArea()
+        } else {
+          state.area = Selection.unit
+          state.band = "whole"
+        }
+      })
+  }
+
+  private var reading: some View {
+    Section("Reading") {
+      Picker("When to read", selection: $state.manual) {
+        Text("Automatic").tag(false)
+        Text("Manual").tag(true)
+      }.pickerStyle(.segmented)
+      if state.manual {
+        Picker(selection: $state.readKey) {
+          ForEach(HotKey.reading) { Text($0.label).tag($0) }
+        } label: {
+          Text("Shortcut")
+          Text("After Start, press once to translate and again to hide the translation.")
+        }
+      }
+      Toggle(isOn: delayed) {
+        Text("Wait \(startDelay) seconds")
+        Text("Time to return to the game after starting.")
+      }
+    }
+  }
+
+  private var languages: [(key: String, value: String)] {
+    state.languages.sorted { $0.value < $1.value }
+  }
+
+  private var delayed: Binding<Bool> {
+    Binding(
+      get: { state.delay == startDelay },
+      set: { state.delay = $0 ? startDelay : 0 }
+    )
+  }
 }
 
-// MARK: - Modelli
+// MARK: - Modes
 
 @MainActor
-private struct ModelsPane: View {
-    @ObservedObject var state: MacState
+private struct ModesPane: View {
+  @State private var removing: MacModel?
+  @ObservedObject var state: MacState
 
-    var body: some View {
-        Form {
-            Group {
-                Section("Traduzione") {
-                    RoleFields(
-                        choice: $state.translation,
-                        providers: ["local", "gemini", "claude", "openai", "compatible","codex","claude-code"],
-                        local: state.models.filter{$0.id != "gemma-vision"},
-                        busy: state.busy
-                    ) { state.loadModels(analysis: false) }
-                }
-                Section {
-                    RoleFields(
-                        choice: $state.analysis,
-                        providers: ["off", "local", "gemini", "claude", "openai", "compatible","codex","claude-code"] + (state.canJoin ? ["joint"]:[]),
-                        local: state.models.filter { $0.id != "hy-mt3" && $0.id != "gemma-vision" },
-                        busy: state.busy
-                    ) { state.loadModels(analysis: true) }
-                } header: {
-                    Text("Analisi del contesto")
-                } footer: {
-                    Text(analysisNote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                installation
-            }
-            .disabled(state.active)
+  var body: some View {
+    Form {
+      Group {
+        Section("Translation") {
+          RoleFields(
+            choice: $state.translation,
+            providers: [
+              "local", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
+            ],
+            local: state.models.filter { $0.id != "gemma-vision" },
+            busy: state.busy
+          ) { state.loadModels(analysis: false) }
+          if state.canLink {
+            Toggle("Use this model for context and graphics too", isOn: $state.linked)
+          }
         }
-        .formStyle(.grouped)
-    }
-
-    private var analysisNote: String {
-        if state.translation.provider == "local", state.analysis.provider == "local" {
-            return "Modelli locali diversi richiedono più memoria."
+        if !state.linked {
+          Section {
+            RoleFields(
+              choice: $state.analysis,
+              providers: [
+                "off", "local", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
+              ] + (state.canJoin || state.analysis.provider == "joint" ? ["joint"] : []),
+              local: state.models.filter { $0.id != "hy-mt3" && $0.id != "gemma-vision" },
+              busy: state.busy
+            ) { state.loadModels(analysis: true) }
+          } header: {
+            Text("Context analysis")
+          } footer: {
+            Text(analysisNote)
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
         }
-        return "Facoltativa. Riassume la scena per aiutare le traduzioni successive."
+      }
+      .disabled(state.active)
+      ModeOptions(state: state)
+      installation.disabled(state.active)
     }
+    .formStyle(.grouped)
+  }
 
-    @ViewBuilder private var installation: some View {
-        if state.busy {
-            Section("Installazione su questo Mac") {
-                ProgressView(value: state.progress) {
-                    Text("Download in corso")
-                } currentValueLabel: {
-                    Text(state.progress, format: .percent.precision(.fractionLength(0)))
-                }
-                LabeledContent("I file incompleti non vengono usati.") {
-                    Button("Annulla download", role: .cancel) { state.cancelInstall() }
-                }
-            }
-        } else { ForEach(state.models.filter { state.required.contains($0.id) }) { model in
-            Section("Installazione su questo Mac") {
-                LabeledContent {
-                    Button(model.installed ? "Verifica e ripara" : "Scarica e installa") {
-                        state.install(model.id)
-                    }
-                } label: {
-                    Label(
-                        model.name,
-                        systemImage: model.installed ? "checkmark.circle.fill" : "arrow.down.circle"
-                    )
-                    Text("\(model.installed ? "Installato" : "Da scaricare") · \(size(model))")
-                }
-            }
+  private var analysisNote: String {
+    if state.translation.provider == "local", state.analysis.provider == "local" {
+      return "Different local models need more memory."
+    }
+    return "Optional. Summarizes the scene to guide future translations."
+  }
+
+  @ViewBuilder private var installation: some View {
+    if state.busy {
+      Section("Installation on this Mac") {
+        ProgressView(value: state.progress) {
+          Text("Downloading")
+        } currentValueLabel: {
+          Text(state.progress, format: .percent.precision(.fractionLength(0)))
         }
+        LabeledContent("Incomplete files are never used.") {
+          Button("Cancel download", role: .cancel) { state.cancelInstall() }
+        }
+      }
+    } else {
+      Section("Models on this Mac") {
+        ForEach(state.models) { model in
+          let roles = uses(model.id)
+          LabeledContent {
+            if model.present {
+              Button("Remove", role: .destructive) { removing = model }
+            }
+            Button(model.installed ? "Verify" : "Install") { state.install(model.id) }
+          } label: {
+            Text(model.name)
+            Text(
+              (model.installed ? "Installed" : "Download") + " · " + size(model) + " · "
+                + source(model.id))
+            if !roles.isEmpty { Text(roles).foregroundStyle(Color.accentColor) }
+          }
+        }
+      }.alert(
+        "Remove this model?",
+        isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        presenting: removing
+      ) { model in
+        Button("Remove", role: .destructive) { state.uninstall(model.id) }
+        Button("Cancel", role: .cancel) {}
+      } message: { model in
+        Text(
+          model.id == "gemma-vision"
+            ? "Only the Gemma vision component will be removed."
+            : model.name + " · To use it again, reinstall it.")
+      }
     }
+  }
 
-    }
-    private func size(_ model: MacModel) -> String {
-        Int64(model.size).formatted(.byteCount(style: .file).locale(Locale(identifier: "it")))
-    }
+  private func source(_ id: String) -> String {
+    if id.hasPrefix("gemma") { return "Google" }
+    return id == "hy-mt3" ? "Tencent" : "Qwen"
+  }
+  private func uses(_ id: String) -> String {
+    let assignments = [
+      ("Translation", state.translation), ("Context", state.effectiveAnalysis),
+      ("Graphics", state.effectiveGraphics),
+    ]
+    return assignments.compactMap { name, choice in
+      guard choice.provider == "local" else { return nil }
+      return choice.model == id || (name == "Graphics" && id == "gemma-vision") ? name : nil
+    }.joined(separator: " · ")
+  }
+
+  private func size(_ model: MacModel) -> String {
+    Int64(model.size).formatted(.byteCount(style: .file).locale(Locale(identifier: "en")))
+  }
 }
 
 @MainActor
 struct RoleFields: View {
-    @Binding var choice: MacChoice
-    let providers: [String]
-    let local: [MacModel]
-    let busy: Bool
-    let load: () -> Void
+  @Binding var choice: MacChoice
+  let providers: [String]
+  let local: [MacModel]
+  let busy: Bool
+  let load: () -> Void
 
-    var body: some View {
-        Picker("Servizio", selection: $choice.provider) {
-            ForEach(providers, id: \.self) { Text(providerNames[$0] ?? $0).tag($0) }
-        }
-        switch choice.provider {
-        case "off","joint":
-            EmptyView()
-        case "codex","claude-code":
-            Text("Richiede la CLI installata e l’accesso. Può usare la rete e la quota del tuo account.").font(.callout)
-            ModelPicker(selection:$choice.model,options:choice.models.map{($0,$0)})
-            TextField("ID modello",text:$choice.model)
-            Picker("Ragionamento",selection:$choice.effort){
-              Text("Predefinito").tag("")
-              ForEach(["low","medium","high","xhigh"],id:\.self){Text($0).tag($0)}
-            }
-        case "local":
-            ModelPicker(
-                selection: $choice.model,
-                options: local.map { ($0.id, $0.installed ? "\($0.name) · installato" : $0.name) }
-            )
-            .disabled(busy)
-        default:
-            remote
-        }
+  var body: some View {
+    Picker("Service", selection: $choice.provider) {
+      ForEach(providers, id: \.self) { Text(providerNames[$0] ?? $0).tag($0) }
     }
-
-    @ViewBuilder private var remote: some View {
-        if custom {
-            TextField(text: $choice.base, prompt: Text(verbatim: "http://192.168.1.20:11434/v1")) {
-                Text("Indirizzo API")
-                Text("HTTP solo in rete locale e senza token.")
-            }
-        }
-        SecureField(text: $choice.token, prompt: Text(custom ? "Facoltativo" : "Obbligatoria")) {
-            Text(custom ? "Token" : "Chiave API")
-            Text("Resta solo in memoria. Svuota il campo per rimuoverla.")
-        }
-        LabeledContent {
-            Button("Carica modelli", action: load)
-                .disabled(custom ? choice.base.isEmpty : choice.token.isEmpty)
-        } label: {
-            Text("Elenco modelli")
-            Text("Contatta il servizio senza inviare dialoghi.")
-        }
-        if !choice.models.isEmpty {
-            ModelPicker(selection: $choice.model, options: choice.models.map { ($0, $0) })
-        }
-        TextField("ID modello", text: $choice.model, prompt: Text("Scegli dall’elenco o scrivi l’ID"))
+    switch choice.provider {
+    case "off", "joint":
+      EmptyView()
+    case "codex", "claude-code":
+      Text("Install the CLI and sign in first. Requests may use the network and your account quota.")
+        .font(.callout)
+      ModelPicker(selection: $choice.model, options: choice.models.map { ($0, $0) })
+      TextField("Model ID", text: $choice.model)
+      Picker("Reasoning effort", selection: $choice.effort) {
+        Text("Default").tag("")
+        ForEach(["low", "medium", "high", "xhigh"], id: \.self) { Text($0).tag($0) }
+      }
+    case "local":
+      ModelPicker(
+        selection: $choice.model,
+        options: local.map { ($0.id, $0.installed ? "\($0.name) · installed" : $0.name) }
+      )
+      .disabled(busy)
+    default:
+      remote
     }
+  }
 
-    private var custom: Bool { choice.provider == "compatible" }
+  @ViewBuilder private var remote: some View {
+    if custom {
+      TextField(text: $choice.base, prompt: Text(verbatim: "http://192.168.1.20:11434/v1")) {
+        Text("API endpoint")
+        Text("HTTP is only available on a local network without a token.")
+      }
+    }
+    SecureField(text: $choice.token, prompt: Text(custom ? "Optional" : "Required")) {
+      Text(custom ? "Token" : "API key")
+      Text("Kept in memory only. Clear the field to remove it.")
+    }
+    LabeledContent {
+      Button("Load models", action: load)
+        .disabled(custom ? choice.base.isEmpty : choice.token.isEmpty)
+    } label: {
+      Text("Model list")
+      Text("Contacts the service without sending dialogue.")
+    }
+    if !choice.models.isEmpty {
+      ModelPicker(selection: $choice.model, options: choice.models.map { ($0, $0) })
+    }
+    TextField("Model ID", text: $choice.model, prompt: Text("Select a model or type its ID"))
+  }
+
+  private var custom: Bool { choice.provider == "compatible" }
 }
 
 @MainActor
 private struct ModelPicker: View {
-    @Binding var selection: String
-    let options: [(id: String, label: String)]
+  @Binding var selection: String
+  let options: [(id: String, label: String)]
 
-    var body: some View {
-        Picker("Modello", selection: $selection) {
-            // A picker needs a tag for every value, including an empty or hand-written ID.
-            if !options.contains(where: { $0.id == selection }) {
-                Text(selection.isEmpty ? "Scegli un modello" : selection).tag(selection)
-            }
-            ForEach(options, id: \.id) { Text($0.label).tag($0.id) }
-        }
+  var body: some View {
+    Picker("Model", selection: $selection) {
+      // A picker needs a tag for every value, including an empty or hand-written ID.
+      if !options.contains(where: { $0.id == selection }) {
+        Text(selection.isEmpty ? "Choose a model" : selection).tag(selection)
+      }
+      ForEach(options, id: \.id) { Text($0.label).tag($0.id) }
     }
+  }
 }
 
-// MARK: - Glossario
+// MARK: - Glossary
 
 @MainActor
 private struct GlossaryPane: View {
-    @ObservedObject var state: MacState
-    @FocusState private var focused: UUID?
+  @ObservedObject var state: MacState
+  @FocusState private var focused: UUID?
+  @State private var replacing = false
 
-    var body: some View {
-        if state.selected == 0 || state.profile.isEmpty {
-            ContentUnavailableView(
-                "Nessun profilo selezionato",
-                systemImage: "gamecontroller",
-                description: Text("Scegli un profilo nella scheda Finestra per usare il glossario.")
-            )
-        } else {
-            ScrollViewReader { scroll in
-                VStack(spacing: 0) {
-                    header(scroll)
-                    if !state.active && !state.suggestions.isEmpty {
-                      Menu("Aggiungi dai suggerimenti") {
-                        ForEach(state.suggestions.keys.sorted(),id:\.self){k in
-                          Button(k+" → "+(state.suggestions[k] ?? "")){
-                            if !state.terms.contains(where:{$0.source.lowercased()==k.lowercased()}){
-                              state.terms.append(Term(source:k,target:state.suggestions[k] ?? ""))
-                            }
-                            state.suggestions.removeValue(forKey:k)
-                          }
-                        }
-                      }.padding(.horizontal)
-                    }
-                    Divider()
-                    if state.terms.isEmpty { empty } else { rows }
-                }
-            }
+  var body: some View {
+    if state.selected == 0 || state.profile.isEmpty {
+      ContentUnavailableView(
+        "No profile selected",
+        systemImage: "gamecontroller",
+        description: Text("Select a profile in Window to use the glossary.")
+      )
+    } else {
+      ScrollViewReader { scroll in
+        VStack(spacing: 0) {
+          header(scroll)
+          Divider()
+          if state.terms.isEmpty { empty } else { rows }
         }
+      }
     }
+  }
 
-    private func header(_ scroll: ScrollViewProxy) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(scope).font(.headline).lineLimit(1).help(scope)
-                Text("Salva prima di avviare o cambiare gioco e lingua.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+  private func header(_ scroll: ScrollViewProxy) -> some View {
+    HStack(spacing: 8) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(scope).font(.headline).lineLimit(1).help(scope)
+        Text("Save before you start or change the game or language.")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 12)
+      let proposals = state.proposals
+      if !proposals.isEmpty {
+        Menu("Suggestions · \(proposals.count)") {
+          ForEach(proposals.keys.sorted(), id: \.self) { key in
+            let value = proposals[key] ?? ""
+            Button(key + " → " + value) {
+              add(scroll, term: Term(source: key, target: value))
+              state.suggestions.removeValue(forKey: key)
             }
-            Spacer(minLength: 12)
-            Button("Aggiungi", systemImage: "plus") { add(scroll) }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("Salva") { state.saveTerms() }
-                .keyboardShortcut("s", modifiers: .command)
+          }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .disabled(state.active)
+        .fixedSize()
+        .help("Choose a suggestion to add to your rules, then save.")
+      }
+      Button("Add", systemImage: "plus") { add(scroll) }
+        .keyboardShortcut("n", modifiers: [.command, .shift])
+      if state.glossaryAccess == .repair {
+        Button("Replace…") { replacing = true }
+          .disabled(state.terms.isEmpty)
+          .confirmationDialog("Replace the unreadable glossary?", isPresented: $replacing) {
+            Button("Replace", role: .destructive) { state.saveTerms(replace: true) }
+            Button("Cancel", role: .cancel) {}
+          } message: {
+            Text("The new entries will replace every entry for the selected profile and language.")
+          }
+      } else {
+        Button("Save") { state.saveTerms() }
+          .keyboardShortcut("s", modifiers: .command)
+      }
     }
+    .padding(.horizontal, 20)
+    .padding(.vertical, 12)
+    .disabled(state.editingLocked)
+  }
 
-    private var empty: some View {
-        ContentUnavailableView(
-            "Nessun termine",
-            systemImage: "character.book.closed",
-            description: Text("Aggiungi nomi da lasciare in inglese o da tradurre sempre allo stesso modo.")
-        )
+  private var empty: some View {
+    ContentUnavailableView(
+      "No terms yet",
+      systemImage: "character.book.closed",
+      description: Text(
+        "Add names to keep in English or translate consistently.")
+    )
+  }
+
+  private var rows: some View {
+    Form {
+      group("My rules", automatic: false)
+      group("Added by the model", automatic: true)
     }
+    .formStyle(.grouped)
+    .disabled(state.editingLocked)
+  }
 
-    private var rows: some View {
-        Form {
-            ForEach(state.terms) { term in
-                TermRow(term: binding(term), focused: $focused) {
-                    state.terms.removeAll { $0.id == term.id }
-                }
-                .id(term.id)
-                .disabled(state.active)
-            }
+  @ViewBuilder private func group(_ title: String, automatic: Bool) -> some View {
+    let items = state.terms.filter { $0.automatic == automatic }
+    if !items.isEmpty {
+      Section {
+        ForEach(items) { term in
+          TermRow(term: binding(term), focused: $focused) {
+            state.terms.removeAll { $0.id == term.id }
+          }
+          .id(term.id)
         }
-        .formStyle(.grouped)
-    }
-
-    private var scope: String {
-        let game = state.mode == "manual" ? state.profileName : state.game?.label ?? ""
-        return "\(game) · \(state.languages[state.target] ?? state.target)"
-    }
-
-    private func add(_ scroll: ScrollViewProxy) {
-        let term = Term(source: "", target: "")
-        state.terms.append(term)
-        // The row can take focus only after SwiftUI has inserted it.
-        Task {
-            scroll.scrollTo(term.id)
-            focused = term.id
+      } header: {
+        Text("\(title) · \(items.count)")
+      } footer: {
+        if automatic {
+          Text("Edit a term or select Pin, then save to make it your own.")
         }
+      }
     }
+  }
 
-    /// Looks terms up by ID: an index binding can outlive its row and crash while a field is focused.
-    private func binding(_ term: Term) -> Binding<Term> {
-        Binding(
-            get: { state.terms.first { $0.id == term.id } ?? term },
-            set: { value in
-                guard let index = state.terms.firstIndex(where: { $0.id == term.id }) else { return }
-                state.terms[index] = value
-            }
-        )
+  private var scope: String {
+    let game = state.mode == "manual" ? state.profileName : state.game?.label ?? ""
+    return "\(game) · \(state.languages[state.target] ?? state.target)"
+  }
+
+  private func add(_ scroll: ScrollViewProxy, term: Term = Term(source: "", target: "")) {
+    state.terms.append(term)
+    // The row can take focus only after SwiftUI has inserted it.
+    Task {
+      scroll.scrollTo(term.id)
+      focused = term.id
     }
+  }
+
+  /// Looks terms up by ID: an index binding can outlive its row and crash while a field is focused.
+  private func binding(_ term: Term) -> Binding<Term> {
+    Binding(
+      get: { state.terms.first { $0.id == term.id } ?? term },
+      set: { value in
+        guard let index = state.terms.firstIndex(where: { $0.id == term.id }) else { return }
+        state.terms[index] = value
+      }
+    )
+  }
 }
 
 @MainActor
 private struct TermRow: View {
-    @Binding var term: Term
-    /// Kept apart from the text, which can match the original for a moment while typing.
-    @State private var keep: Bool
-    let focused: FocusState<UUID?>.Binding
-    let remove: () -> Void
+  @Binding var term: Term
+  /// Kept apart from the text, which can match the original for a moment while typing.
+  @State private var keep: Bool
+  let focused: FocusState<UUID?>.Binding
+  let remove: () -> Void
 
-    init(term: Binding<Term>, focused: FocusState<UUID?>.Binding, remove: @escaping () -> Void) {
-        _term = term
-        _keep = State(initialValue: term.wrappedValue.source == term.wrappedValue.target)
-        self.focused = focused
-        self.remove = remove
-    }
+  init(term: Binding<Term>, focused: FocusState<UUID?>.Binding, remove: @escaping () -> Void) {
+    _term = term
+    _keep = State(initialValue: term.wrappedValue.source == term.wrappedValue.target)
+    self.focused = focused
+    self.remove = remove
+  }
 
-    var body: some View {
-        HStack(spacing: 10) {
-            TextField("Testo inglese", text: $term.source, prompt: Text("Testo inglese"))
-                .labelsHidden()
-                .focused(focused, equals: term.id)
-            Toggle("Conserva originale", isOn: $keep)
-                .toggleStyle(.checkbox)
-                .fixedSize()
-            TextField("Traduzione fissa", text: $term.target, prompt: Text("Traduzione fissa"))
-                .labelsHidden()
-                .disabled(keep)
-            Button("Elimina termine", systemImage: "trash", role: .destructive, action: remove)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Elimina termine")
-        }
-        .textFieldStyle(.roundedBorder)
-        .onChange(of: term.source) { _, source in
-            if keep { term.target = source }
-        }
-        .onChange(of: keep) { _, keep in
-            term.target = keep ? term.source : ""
-        }
+  var body: some View {
+    HStack(spacing: 10) {
+      TextField("English text", text: $term.source, prompt: Text("English text"))
+        .labelsHidden()
+        .focused(focused, equals: term.id)
+      Toggle("Keep original", isOn: $keep)
+        .toggleStyle(.checkbox)
+        .fixedSize()
+      TextField("Fixed translation", text: $term.target, prompt: Text("Fixed translation"))
+        .labelsHidden()
+        .disabled(keep)
+      if term.automatic {
+        Button("Pin") { term.automatic = false }
+          .help("Move to my rules")
+      }
+      Button("Delete term", systemImage: "trash", role: .destructive, action: remove)
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .help("Delete term")
     }
+    .textFieldStyle(.roundedBorder)
+    .onChange(of: term.source) { _, source in
+      if keep { term.target = source }
+    }
+    .onChange(of: keep) { _, keep in
+      term.target = keep ? term.source : ""
+    }
+  }
 }

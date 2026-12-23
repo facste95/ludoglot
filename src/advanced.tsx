@@ -1,41 +1,35 @@
-import {
-  ButtonItem,
-  DropdownItem,
-  PanelSection,
-  PanelSectionRow as Row,
-  ToggleField,
-  TextField,
-} from "@decky/ui";
-import { useState, useEffect } from "react";
-import type { AI } from "./ai";
-import type { Status } from "./session";
-import { rpc } from "./rpc";
+import { DropdownItem, PanelSection, PanelSectionRow as Row, ToggleField } from "@decky/ui";
+import { useState, type ReactNode } from "react";
+import { type AI, BALANCED, PRESETS, pace } from "./ai";
 
 const story = {
-  characters: "Personaggi",
-  setting: "Ambientazione",
-  context: "Aggiorna il contesto",
-  glossary: "Analizza il glossario",
-  suggest: "Suggerisci termini",
-  autoAdd: "Aggiungi automaticamente",
-  consistency: "Coerenza terminologica",
-  tone: "Tono",
-  review: "Revisione",
+  characters: "Characters",
+  setting: "Setting",
+  context: "Update context",
+  glossary: "Analyze glossary",
+  suggest: "Suggest terms",
+  autoAdd: "Add suggestions automatically",
+  consistency: "Consistent terminology",
+  tone: "Tone",
+  review: "Review",
 };
 const visual = {
-  auto: "Analisi automatica dei nuovi layout",
-  areas: "Aree",
-  types: "Tipi di testo",
-  font: "Carattere simile",
-  size: "Dimensione",
-  color: "Colore",
-  align: "Allineamento",
-  position: "Posizione",
-  background: "Sfondo",
-  save: "Salva stili nel profilo",
-  reuse: "Riusa stili",
+  auto: "Analyze new layouts automatically",
+  areas: "Text regions",
+  types: "Text types",
+  font: "Match font family",
+  size: "Size",
+  color: "Text color",
+  align: "Alignment",
+  position: "Position",
+  background: "Background",
+  save: "Save styles to profile",
+  reuse: "Reuse styles",
 };
 export const defaultVisual = [
+  "auto",
+  "font",
+  "save",
   "areas",
   "types",
   "size",
@@ -45,87 +39,126 @@ export const defaultVisual = [
   "background",
   "reuse",
 ];
+function timingOptions(value: number, timeout: boolean) {
+  const values = timeout
+    ? [1, 2, 4, 8, 15, 25, 30, 45, 60, 90, 120, 180]
+    : [0, 250, 500, 1000, 1500, 2000, 3000, 5000, 10000, 15000, 30000, 60000, 90000, 120000];
+  if (!values.includes(value)) values.push(value);
+  return values.sort((a, b) => a - b).map((data) => ({ data, label: String(data) }));
+}
+
 export function Options({
   ai,
   change,
   anonymous,
+  manual,
+  graphicsProvider,
 }: {
   ai: AI;
+  manual: boolean;
+  graphicsProvider: ReactNode;
   change: (patch: Partial<AI>) => void;
   anonymous: boolean;
 }) {
+  const separateAnalysis =
+    !["off", "joint"].includes(ai.analysis.provider) && ai.story?.some((key) => key !== "autoAdd");
   const [expanded, setExpanded] = useState(false);
+  const [narrative, setNarrative] = useState(false);
+  const [appearance, setAppearance] = useState(false);
+  const rows = [
+    { key: "ocr", title: "OCR", fields: manual ? [1] : [0, 1] },
+    { key: "translation", title: "Translation", fields: [0, 1] },
+    ...(separateAnalysis ? [{ key: "analysis", title: "Narrative", fields: [0, 1] }] : []),
+    ...(ai.graphics?.provider !== "off"
+      ? [{ key: "graphics", title: "Graphics", fields: [0, 1] }]
+      : []),
+  ];
+  const matches = PRESETS.map((o) => o.data).filter((ms) => {
+    const defaults: Record<string, number[]> = pace(ms, ai.translation.provider === "local");
+    return rows.every(({ key, fields }) =>
+      fields.every((i) => ai.timing?.[key]?.[i] === defaults[key][i]),
+    );
+  });
+  const preset =
+    matches.find((ms) => ms === ai.timing?.ocr[0]) ??
+    (matches.includes(BALANCED) ? BALANCED : matches[0]);
   const checks = (key: "story" | "visual", labels: Record<string, string>) => {
     const selected = ai[key] ?? [];
-    return Object.entries(labels).map(([id, label]) => (
-      <Row key={key + id}>
-        <ToggleField
-          label={label}
-          checked={selected.includes(id)}
-          disabled={
-            (id === "autoAdd" && !selected.includes("suggest")) || (id === "save" && anonymous)
-          }
-          onChange={(on) =>
-            change({
-              [key]: on
-                ? [...selected, id]
-                : selected.filter((v) => v !== id && (id !== "suggest" || v !== "autoAdd")),
-            })
-          }
-        />
-      </Row>
-    ));
+    return Object.entries(labels)
+      .filter(([id]) => !ai.linked || id !== "auto")
+      .map(([id, label]) => {
+        const unavailable = id === "save" && anonymous;
+        return (
+          <Row key={key + id}>
+            <ToggleField
+              label={label}
+              checked={selected.includes(id) && !unavailable}
+              disabled={(id === "autoAdd" && !selected.includes("suggest")) || unavailable}
+              onChange={(on) =>
+                change({
+                  [key]: on
+                    ? [...selected, id]
+                    : selected.filter((v) => v !== id && (id !== "suggest" || v !== "autoAdd")),
+                })
+              }
+            />
+          </Row>
+        );
+      });
   };
   return (
     <>
       {ai.analysis.provider !== "off" && (
-        <PanelSection title="Narrativa">{checks("story", story)}</PanelSection>
+        <PanelSection title="Narrative analysis">
+          <Row>
+            <ToggleField
+              label="Narrative options"
+              checked={narrative}
+              description={
+                ai.analysis.provider === "joint"
+                  ? "Uses the translation model and its timing."
+                  : undefined
+              }
+              onChange={setNarrative}
+            />
+          </Row>
+          {narrative && checks("story", story)}
+        </PanelSection>
       )}
-      <PanelSection title="Aspetto">
+      {graphicsProvider}
+      {ai.graphics?.provider !== "off" && (
+        <PanelSection title={ai.linked ? "Graphics analysis" : "Appearance"}>
+          <Row>
+            <ToggleField label="Style options" checked={appearance} onChange={setAppearance} />
+          </Row>
+          {appearance && checks("visual", visual)}
+        </PanelSection>
+      )}
+      <PanelSection title="Timing">
         <Row>
           <DropdownItem
-            label="Visualizzazione"
-            selectedOption={ai.display}
-            rgOptions={[
-              { data: "classic", label: "Sottotitoli" },
-              { data: "adaptive", label: "Overlay adattivo" },
-              { data: "replace", label: "Sostituzione se affidabile" },
-            ]}
-            onChange={(o) => change({ display: o.data })}
+            label="Reading preset"
+            description="This also changes timing for inactive models."
+            selectedOption={preset ?? -1}
+            rgOptions={[...(!preset ? [{ data: -1, label: "Custom" }] : []), ...PRESETS]}
+            onChange={({ data }) => {
+              if (data > 0) change({ timing: pace(data, ai.translation.provider === "local") });
+            }}
           />
         </Row>
-        {ai.display !== "classic" && checks("visual", visual)}
-      </PanelSection>
-      <PanelSection title="Tempi">
         <Row>
-          <ToggleField
-            label="Regola frequenza e timeout"
-            checked={expanded}
-            onChange={setExpanded}
-          />
+          <ToggleField label="Frequency and timeouts" checked={expanded} onChange={setExpanded} />
         </Row>
         {expanded &&
-          Object.entries({
-            ocr: "OCR",
-            translation: "Traduzione",
-            analysis: "Narrativa",
-            graphics: "Grafica",
-          }).map(([key, title]) => {
-            if (
-              (key === "analysis" && ["off", "joint"].includes(ai.analysis.provider)) ||
-              (key === "graphics" && ai.graphics?.provider === "off")
-            )
-              return null;
-            const pair = ai.timing![key];
-            return [0, 1].map((i) => (
+          rows.map(({ key, title, fields }) => {
+            const pair = ai.timing?.[key];
+            if (!pair) return null;
+            return fields.map((i) => (
               <Row key={key + i}>
                 <DropdownItem
-                  label={title + (i ? " · massimo (s)" : " · intervallo (ms)")}
+                  label={title + (i ? " · timeout (s)" : " · interval (ms)")}
                   selectedOption={pair[i]}
-                  rgOptions={(i
-                    ? [1, 2, 4, 8, 15, 25, 30, 45, 60, 90, 120, 180]
-                    : [0, 250, 500, 1000, 2000, 3000, 5000, 10000, 30000, 60000, 120000]
-                  ).map((data) => ({ data, label: String(data) }))}
+                  rgOptions={timingOptions(pair[i], i === 1)}
                   onChange={(o) =>
                     change({
                       timing: {
@@ -140,113 +173,5 @@ export function Options({
           })}
       </PanelSection>
     </>
-  );
-}
-export function VisualTools({ session }: { session: Status }) {
-  const [feedback, setFeedback] = useState("");
-  const [index, setIndex] = useState(0);
-  const regions = session.regions ?? [];
-  const current = regions[index];
-  const version = JSON.stringify(regions);
-  const [draft, setDraft] = useState<Record<string, unknown>>({});
-  useEffect(() => {
-    setIndex(0);
-    setDraft({});
-  }, [version, session.layout]);
-  async function apply(reset: boolean) {
-    const size = Number(draft.size ?? current.size);
-    if (!reset && (!Number.isFinite(size) || size < 8 || size > 160)) {
-      setFeedback("Scegli una dimensione tra 8 e 160.");
-      return;
-    }
-    try {
-      const ok = await rpc(
-        "correct",
-        session.layout ?? "",
-        reset ? [] : regions.map((r, i) => (i === index ? { ...r, ...draft, size } : r)),
-      );
-      setFeedback(ok ? "Stili aggiornati" : "Controlla i valori");
-      if (ok) setDraft({});
-    } catch {
-      setFeedback("Modifica non riuscita");
-    }
-  }
-  return (
-    <PanelSection title="Stili della partita">
-      <Row>
-        <ButtonItem
-          description={feedback || "Chiudi il menu per riprendere la lettura."}
-          onClick={() =>
-            void rpc("analyze").then(
-              (ok) => setFeedback(ok ? "Analisi richiesta" : "Scegli un modello visivo"),
-              () => setFeedback("Comando non riuscito"),
-            )
-          }
-        >
-          Analizza schermata adesso
-        </ButtonItem>
-      </Row>
-      {current && (
-        <>
-          <Row>
-            <DropdownItem
-              label="Regione"
-              selectedOption={index}
-              rgOptions={regions.map((r, data) => ({
-                data,
-                label: String(data + 1) + " · " + r.kind,
-              }))}
-              onChange={(o) => {
-                setIndex(o.data);
-                setDraft({});
-              }}
-            />
-          </Row>
-          {Object.entries({
-            align: {
-              label: "Allineamento",
-              items: { left: "Sinistra", center: "Centro", right: "Destra" },
-            },
-            font: {
-              label: "Carattere",
-              items: { sans: "Lineare", serif: "Con grazie", mono: "Monospazio" },
-            },
-          }).map(([key, { label, items }]) => (
-            <Row key={key}>
-              <DropdownItem
-                label={label}
-                selectedOption={String(draft[key] ?? current[key])}
-                rgOptions={Object.entries(items).map(([data, label]) => ({ data, label }))}
-                onChange={(option) => setDraft({ ...draft, [key]: option.data })}
-              />
-            </Row>
-          ))}
-          {Object.entries({
-            color: "Colore #RRGGBB",
-            background: "Sfondo #RRGGBB",
-            size: "Dimensione",
-          }).map(([key, label]) => (
-            <Row key={key}>
-              <TextField
-                label={label}
-                value={String(draft[key] ?? current[key])}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    [key]: e.target.value,
-                  })
-                }
-              />
-            </Row>
-          ))}
-          <Row>
-            <ButtonItem onClick={() => void apply(false)}>Applica correzione</ButtonItem>
-          </Row>
-          <Row>
-            <ButtonItem onClick={() => void apply(true)}>Ripristina layout</ButtonItem>
-          </Row>
-        </>
-      )}
-    </PanelSection>
   );
 }
