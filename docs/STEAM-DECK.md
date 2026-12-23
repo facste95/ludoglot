@@ -34,11 +34,12 @@ If you already had `TranslateGame` installed, follow these steps.
 
 ## 3. Local installation from ZIP
 
-1. Take `Ludoglot.zip` from the [Releases](../../../releases) page and copy it to the Steam Deck, for example to `Downloads`. You can compare `shasum -a 256 Ludoglot.zip` with the line in `SHA256SUMS`. If you start from the source code, `npm ci && npm run check` builds the same package in `out/Ludoglot.zip`.
+1. Take the ZIP with `Decky-Loader` in its name from the [Releases](../../../releases) page and copy it to the Steam Deck, for example to `Downloads`. In 0.5.0 it is called `Ludoglot.zip`. You can compare the result of `shasum -a 256` on the file with its line in `SHA256SUMS`. If you start from the source code, `npm ci && npm run check` builds the same package in `out/Ludoglot.zip`.
 2. Switch to **Gaming Mode** and press the **Quick Access (`...`)** button.
 3. Open **Decky**, then its settings with the gear icon, and turn on developer mode (**Developer**).
-4. In the developer tab, choose **Install Plugin from ZIP** and select `Ludoglot.zip`.
-5. Open **Ludoglot** from the Decky plugin list.
+4. If an older version of **Ludoglot** is installed, uninstall it from Decky. Models, settings and glossaries are kept.
+5. In the developer tab, choose **Install Plugin from ZIP** and select the ZIP.
+6. Open **Ludoglot** from the Decky plugin list.
 
 With a game open, the panel title shows the game name followed by **Ludoglot 0.5.0**. If the version does not appear, you are using an earlier plugin.
 

@@ -31,8 +31,10 @@ Published packages are on the [Releases](../../releases) page. If it is empty, y
 
 | Device | File | Requirements |
 |---|---|---|
-| Mac | `Ludoglot-macOS-arm64.zip` | Apple Silicon, macOS 14 or later |
-| Steam Deck | `Ludoglot.zip` | [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) already installed |
+| Mac | `Ludoglot-<version>-Mac-Apple-Silicon.zip` | Apple Silicon, macOS 14 or later |
+| Steam Deck | `Ludoglot-<version>-Steam-Deck-Decky-Loader.zip` | [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) already installed |
+
+In 0.5.0 the two files are named `Ludoglot-macOS-arm64.zip` (Mac) and `Ludoglot.zip` (Decky Loader).
 
 `SHA256SUMS` contains the checksums of both archives. To check one, run `shasum -a 256 <file>` and compare the result.
 
@@ -49,8 +51,8 @@ If something goes wrong, the [Mac guide](docs/MACOS.md) covers permissions, shor
 
 ### Steam Deck
 
-1. Copy `Ludoglot.zip` to the Deck.
-2. In Gaming Mode, open Decky, turn on developer mode and choose **Install Plugin from ZIP**.
+1. Copy the Decky Loader ZIP to the Deck.
+2. In Gaming Mode, open Decky, turn on developer mode and choose **Install Plugin from ZIP**. If an older version is installed, uninstall it first. Models and glossaries are kept.
 3. Start an offline game and open **Ludoglot** from the Quick Access menu (`...`).
 4. In **Installation on this Deck**, install **Hy-MT3 1.8B**.
 5. Turn on **Confirm offline play**, press **Start** and close the menu.
@@ -62,11 +64,32 @@ Make sure you have no unsaved progress the first time you try it. On some SteamO
 - **Offline games only.** Continuous reading of online games is not supported, and *Path of Exile 2* is blocked.
 - **The game is left alone.** Ludoglot does not read the game's memory or files and sends it no input.
 - **Translations can be wrong.** Text recognition and models can get words, gender or tone wrong.
-- **Desktop Windows and Linux** are not available.
+- **Desktop Windows and Linux** are not available. See the [roadmap](#roadmap-windows-version) for Windows.
 
 ## Privacy
 
 With the local model, text and images stay on your device. Dialogue text and images are not saved, unless you turn on the translation cache on Mac, which keeps translated text only. If you choose an external service, Ludoglot shows who will receive the data and asks for separate consent for text and images. API keys stay in memory and are never written to profiles. See the [details](docs/FEATURES.md#privacy-consent-and-external-services).
+
+## Roadmap: Windows version
+
+A Windows app is planned for a future version. There is no release date yet.
+
+| Step | Status |
+|---|:---:|
+| Translation core shared between platforms | ✅ |
+| Glossary, game profiles and recognized screens | ✅ |
+| Google Translate, Gemini, Claude, OpenAI and compatible services | ✅ |
+| Catalog of downloadable local models | ✅ |
+| Core and local engine running on Windows | ❌ |
+| Game window selection and capture | ❌ |
+| Text recognition on Windows | ❌ |
+| Translations drawn over the game | ❌ |
+| Keyboard and controller shortcuts | ❌ |
+| App interface | ❌ |
+| Installer | ❌ |
+| Tests with real games | ❌ |
+
+✅ Already working on Mac and in the Steam Deck plugin, to be reused on Windows. ❌ Still to do.
 
 ## Development
 

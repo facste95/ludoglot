@@ -45,13 +45,17 @@ if grep -rlaF "$HOME" out/Ludoglot.app; then
 fi
 
 files=$root/out/release-$version
+mac=Ludoglot-$version-Mac-Apple-Silicon.zip
+deck=Ludoglot-$version-Steam-Deck-Decky-Loader.zip
 mkdir -p "$files"
-cp out/Ludoglot-macOS-arm64.zip out/Ludoglot.zip LICENSE THIRD_PARTY.md docs/LGPL-2.1.txt "$files/"
+cp out/Ludoglot-macOS-arm64.zip "$files/$mac"
+cp out/Ludoglot.zip "$files/$deck"
+cp LICENSE THIRD_PARTY.md docs/LGPL-2.1.txt "$files/"
 cd "$files"
-shasum -a 256 Ludoglot-macOS-arm64.zip Ludoglot.zip > SHA256SUMS
+shasum -a 256 "$mac" "$deck" > SHA256SUMS
 echo "Packages ready in $files"
 [[ $upload == yes ]] || exit 0
 
 cd "$root"
 gh release create "v$version" --draft --target "$commit" --title "Ludoglot $version" \
-    --notes-file "$temp/notes.md" "$files"/{Ludoglot-macOS-arm64.zip,Ludoglot.zip,SHA256SUMS,LICENSE,THIRD_PARTY.md,LGPL-2.1.txt}
+    --notes-file "$temp/notes.md" "$files"/{"$mac","$deck",SHA256SUMS,LICENSE,THIRD_PARTY.md,LGPL-2.1.txt}
