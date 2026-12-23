@@ -21,7 +21,9 @@ import SwiftUI
   @Published private(set) var cacheLimit = 0
   @Published private(set) var cacheCount = 0
   @Published private(set) var changingCache = false
-  @Published var savedProfiles = UserDefaults.standard.stringArray(forKey: "namedProfiles") ?? []
+  /// The checks replace it, so that they never touch the choices of who uses this Mac.
+  static var defaults = UserDefaults.standard
+  @Published var savedProfiles = defaults.stringArray(forKey: "namedProfiles") ?? []
   @Published var profileName = "" { didSet { reload() } }
   @Published var area = Selection.unit { didSet { revoke() } }
   @Published var band = "whole" { didSet { revoke() } }
@@ -212,7 +214,7 @@ import SwiftUI
   private func remember(_ name: String) {
     guard !name.isEmpty, !savedProfiles.contains(name) else { return }
     savedProfiles.append(name)
-    UserDefaults.standard.set(savedProfiles, forKey: "namedProfiles")
+    Self.defaults.set(savedProfiles, forKey: "namedProfiles")
   }
   var managed: String {
     if translation.provider == "local" { return translation.model }
@@ -395,7 +397,7 @@ import SwiftUI
       engine.failure?()
       return
     }
-    shortcuts = Shortcuts(saved: UserDefaults.standard.dictionary(forKey: "shortcuts"))
+    shortcuts = Shortcuts(saved: Self.defaults.dictionary(forKey: "shortcuts"))
     listening = true
     registerSession()
     pads.changed = { [weak self] in
@@ -492,7 +494,7 @@ import SwiftUI
   }
   private func saveShortcuts() {
     guard listening else { return }
-    UserDefaults.standard.set(shortcuts.saved, forKey: "shortcuts")
+    Self.defaults.set(shortcuts.saved, forKey: "shortcuts")
     registerSession()
   }
   func label(_ action: ShortcutAction) -> String {

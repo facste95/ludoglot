@@ -1,6 +1,6 @@
 # Ludoglot on Steam Deck (Decky Loader)
 
-> **Test status.** No physical test on a Steam Deck has been run yet. Plugin 0.5.0 was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area outline, the overlay with menus closed and the controller still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
+> **Test status.** No physical test on a Steam Deck has been run yet. The plugin was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area outline, the overlay with menus closed and the controller still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
 
 Use this guide to install the test ZIP `Ludoglot.zip` and check it in Gaming Mode, without modifying SteamOS and without root privileges.
 
@@ -40,7 +40,7 @@ If you already had `TranslateGame` installed, follow these steps.
 4. In the developer tab, choose **Install Plugin from ZIP** and select the ZIP.
 5. Open **Ludoglot** from the Decky plugin list.
 
-With a game open, the panel title shows the game name followed by **Ludoglot 0.5.0**. If the version does not appear, you are using an earlier plugin.
+With a game open, the panel title shows the game name followed by **Ludoglot** and the version you installed.
 
 ---
 
@@ -230,7 +230,7 @@ The model cannot replace one of your rules. Terms saved by earlier versions appe
 
 ---
 
-### Testing dialogue and menus in 0.5.0
+### Testing dialogue and menus
 
 1. Choose Hy-MT3, Italian and in-place replacement. Enter a conversation and advance by one line of dialogue. Check that the prefix `YOU` becomes `TU` and that recurring names stay recognizable. Also try with an entry in your glossary for the character.
 2. Go from the pause menu to the settings. If both show `SAVE GAME` and `LOAD GAME`, the translation of `QUICK SAVE` must always be `SALVATAGGIO RAPIDO`. Isolated entries outside these menus are left to the model.
@@ -255,7 +255,7 @@ This path has not been tested on a Deck or with a physical capture card.
 
 ### No translation after Start
 
-1. Check that the panel title shows **Ludoglot 0.5.0**.
+1. Check that the panel title shows **Ludoglot** and the version you installed.
 2. Close both Quick Access and the Steam menu, and wait the five seconds if the delay is on.
 3. Reopen the panel and read the result of the last reading at the top.
 
@@ -326,7 +326,7 @@ Follow the steps in order in an offline game session **without unsaved progress*
 
 ### B. Installation, offline use and in-place translation
 
-- [ ] `Ludoglot.zip` installed successfully. Panel title shows **Ludoglot 0.5.0**. Old `TranslateGame` removed, after a manual copy if needed.
+- [ ] `Ludoglot.zip` installed successfully. Panel title shows the installed version. Old `TranslateGame` removed, after a manual copy if needed.
 - [ ] Download `Hy-MT3 1.8B` from scratch. Check cancelling, a network interruption, a new attempt and confirmed removal of a test model without damaging valid installations.
 - [ ] **Truly offline.** Turn off Wi-Fi, open an offline game, leave **Entire screen** and `Italian`, press **Start** and close Quick Access.
 - [ ] **Several blocks and composition.** With the panel closed, several translations appear in their own places without a vision model. The controller still controls the game.

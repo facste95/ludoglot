@@ -39,7 +39,7 @@ None of these dependencies is distributed in the plugin ZIP.
 | `rollup` | `4.71.1` | `MIT` | Frontend bundler |
 | `typescript` | `5.9.3` | `Apache-2.0` | Compiler and type checker |
 | `@types/react` | `19.1.1` | `MIT` | React type definitions |
-| `@biomejs/biome` | `2.6.10` | `MIT OR Apache-2.0` | Frontend linter |
+| `@biomejs/biome` | `2.6.10` | `MIT OR Apache-2.0` | Frontend linter and formatter |
 | `tslib` | `2.9.1` | `0BSD` | TypeScript build helper |
 | `ruff` | `0.17.8` | `MIT` | Python linter/formatter via `uv` |
 | `mypy` | `2.5.0` | `MIT` | Python type checker via `uv` |
@@ -69,7 +69,7 @@ The plugin ZIP (`out/Ludoglot.zip`) contains no native binaries or model weights
 | `qwen3-1.7b` | `Qwen3-1.7B-Q8_0.gguf` | `Apache-2.0` | `1,834,426,016` bytes (~1.83 GB) | `061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a` | [Qwen/Qwen3-1.7B-GGUF](https://huggingface.co/Qwen/Qwen3-1.7B-GGUF) |
 | `qwen3-4b` | `Qwen3-4B-Q4_K_M.gguf` | `Apache-2.0` | `2,497,280,256` bytes (~2.50 GB) | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` | [Qwen/Qwen3-4B-GGUF](https://huggingface.co/Qwen/Qwen3-4B-GGUF) |
 | `gemma4-e2b` | `gemma-4-E2B_q4_0-it.gguf` | `Apache-2.0` | `3,349,516,256` bytes (~3.35 GB) | `fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634` | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
-| `gemma-vision` (projector) | `gemma-4-E2B-it-mmproj.gguf` | `Apache-2.0` | `986,833,664` bytes (~987 MB; `4.336.349.920` bytes with the text model) | `021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14` | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
+| `gemma-vision` (projector) | `gemma-4-E2B-it-mmproj.gguf` | `Apache-2.0` | `986,833,664` bytes (~987 MB; `4,336,349,920` bytes with the text model) | `021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14` | [google/gemma-4-E2B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) |
 
 > **Note on the additional models (`qwen3-1.7b` and `qwen3-4b`):** only the official metadata on Hugging Face was verified (source, `Apache-2.0` license, sizes and SHA-256). The weights are not included in the repository and were not downloaded or run during development.
 

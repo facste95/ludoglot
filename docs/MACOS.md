@@ -1,6 +1,6 @@
 # Ludoglot on macOS (Apple Silicon)
 
-Ludoglot 0.5.0 for **Apple Silicon Macs (`arm64`) with macOS 14 or later** is a local native app with an ad hoc signature. It uses the same Python core as the Steam Deck plugin, connected through private pipes. It captures only the window you choose with CoreGraphics, and reads the English text and its coordinates in memory with Apple Vision.
+Ludoglot for **Apple Silicon Macs (`arm64`) with macOS 14 or later** is a local native app with an ad hoc signature. It uses the same Python core as the Steam Deck plugin, connected through private pipes. It captures only the window you choose with CoreGraphics, and reads the English text and its coordinates in memory with Apple Vision.
 
 The interface is in English. This guide gives the names of the controls as they appear in the app. The default target language is Italian.
 
@@ -25,7 +25,7 @@ Published files are on the [Releases](../../../releases) page: the ZIP with `Mac
 
 For the first test, use a still screen with a simple English sentence and stay offline.
 
-1. Open `Ludoglot.app`. The window title must be **Ludoglot 0.5.0**. A title without a version means it is an earlier copy.
+1. Open `Ludoglot.app`. The window title shows the installed version.
 2. If **Screen Recording permission required** appears, follow section 2 and reopen the app.
 3. In **Window**, choose the window in **Game or video preview**. If you opened it after Ludoglot, press **Refresh list**.
 4. In **Area to read**, leave **Entire window**.
@@ -54,7 +54,7 @@ This version uses `CGWindowListCreateImage`, a CoreGraphics function deprecated 
 bash macos/build.sh
 ```
 
-The script compiles the SwiftUI and AppKit app and bundles standalone Python 3.12 from `uv` and the `llama-server` engine. It applies an **ad hoc** signature (`codesign --sign -`) without bypassing macOS protections. The first time, `macos/engine.sh` builds `llama-server` from the pinned `llama.cpp` **b13604** source and keeps it in `out/engine-b13604/`. It leaves out the web interface, HTTPS and the remote backend, which Ludoglot does not use.
+The script compiles the SwiftUI and AppKit app with optimizations, takes the version from `package.json`, and bundles standalone Python 3.12 from `uv` and the `llama-server` engine. It applies an **ad hoc** signature (`codesign --sign -`) without bypassing macOS protections. The first time, `macos/engine.sh` builds `llama-server` from the pinned `llama.cpp` **b13604** source and keeps it in `out/engine-b13604/`. It leaves out the web interface, HTTPS and the remote backend, which Ludoglot does not use.
 
 - `out/Ludoglot.app`
 - `out/Ludoglot-macOS-arm64.zip`
@@ -66,6 +66,7 @@ bash macos/test.sh
 ```
 
 - It needs `out/Ludoglot.app` already built and `Hy-MT3-1.8B-Q4_K_M.gguf` already installed in `~/Library/Application Support/TranslateGame/models/`. It does not download weights.
+- It runs five independent groups at the same time and takes about 25 seconds.
 - It reads only synthetic windows created by the test. One belongs to a second process and takes the foreground for a few seconds.
 - It checks the area and cropping, multi-block OCR, local translation with `Hy-MT3`, pause and resume, the result of the last reading, the block on a second copy, **Modes**, the glossary, profiles, **Deep analysis** and stopping.
 - The test has passed only if the last line is `STOP OK`.
@@ -256,7 +257,7 @@ Each profile and language has up to 100 rules of 160 characters per field. If th
 
 ---
 
-### Testing dialogue and menus in 0.5.0
+### Testing dialogue and menus
 
 1. Choose Hy-MT3, Italian and in-place replacement. Enter a conversation and advance by one line. Check that the prefix `YOU` becomes `TU` and that recurring names stay recognizable. Also try with an entry for the character in your glossary.
 2. Go from the pause menu to the settings. If both show `SAVE GAME` and `LOAD GAME`, the translation of `QUICK SAVE` must always be `SALVATAGGIO RAPIDO`. Isolated entries outside these menus are left to the model.
@@ -282,7 +283,7 @@ The translation appears on the Mac, over the preview window, and not on the TV. 
 
 ### No translation after Start
 
-1. Check that the window title is **Ludoglot 0.5.0**.
+1. Check that the window title is **Ludoglot** followed by the version you installed.
 2. Check that **Ludoglot** is enabled in **Screen & System Audio Recording**, then reopen the app.
 3. Bring the chosen window to the front and wait the five seconds, if that option is on.
 4. Read the status and the result of the last reading in the bar at the bottom.
@@ -345,34 +346,23 @@ Profiles do not save API keys, tokens, addresses or consents. `layout.json` cont
 
 For very small text, try **Accurate OCR for small text**. On a synthetic 1280 × 800 image with Helvetica at 14 points, fast mode confused “rn” with “m” in “Return” several times. Accurate mode read all 20 repetitions of the sentence correctly. Results depend on the font and background.
 
-With 0.5.0 I ran `macos/test.sh` through to `STOP OK`. I captured the *Disco Elysium* pause menu and the *Writ of Flight* Expansion screen again from the game windows. The test used Apple Vision, Hy-MT3 in Italian and AppKit drawing on a surface of 1,470 × 923 points. It showed all the selected blocks, 34 and 17 respectively. I separately checked a saved dialogue of 7 blocks.
+With 0.6.0 I ran `macos/test.sh` through to `STOP OK`, and used the released build on the open *Writ of Flight* Expansion screen with Hy-MT3 in Italian and **Accurate OCR for small text**.
 
-I repeated the readings of 16 screens with the same OCR data for each version. I measured the rectangles drawn by AppKit, including margins. Version 0.4.6 had an overlap between the margins of two panels in the pause menu. Version 0.5.0 showed the 377 selected blocks with no overlaps between backgrounds. In five consecutive dialogue screens, the player prefix became `TU` in all 14 occurrences. The name `Whirling-in-Rags` stayed unchanged in the three screens where it appeared. Some sentences are repeated, and the model can still get the meaning of a word wrong, for example “Brief” in the reply to Kim.
+- **Translation.** All 17 blocks were read and shown in place, the first ones in about 1.5 s. The abbreviation `0 AM`, a unit of the game, became `0 ORE`: a glossary entry fixes cases like this. Fast mode misread some words of this pixel font.
+- **Processor use of the app**, as a share of one core, on the still screen. About 7% with **Balanced**, 2–3% with **On input** and 1% or less when paused. Version 0.5.0 used about 14% in all three cases.
 
-For 0.4.6 I captured the *Disco Elysium* pause menu and the *Writ of Flight* Expansion screen from the two open windows. I applied Apple Vision, Hy-MT3 in Italian and the app's renderer to the captures, without external analysis. All the selected blocks were shown, 34 in the pause menu and 17 in Expansion. I also checked 7 blocks of a saved dialogue, with 6 lines of dialogue in the same panel and the button separate. For the local version of *Writ of Flight*, the automatic profile recognizes the app from its identifier.
+Earlier versions.
 
-The geometric check on the two new readings and on the 14 archived OCR readings found no overlaps between the maximum areas assigned to the panels and to the external labels. The test measures the assigned spaces. Reading errors, shadows around characters, names translated literally and lines partly visible in the game are still possible. For Google I simulated the service without a real key.
+- **0.5.0.** The readings of 16 screens, 15 of *Disco Elysium* and one of *Writ of Flight*, repeated with the same OCR data. The 377 selected blocks were shown with no overlaps between backgrounds. In five consecutive dialogue screens, the player prefix became `TU` in all 14 occurrences.
+- **0.4.0.** *Disco Elysium* in a full-size window, with `Hy-MT3 1.8B` and accurate reading. Dialogue, pause menu and options were learned from scratch with Codex CLI (`gpt-6-luna`, effort `low`) in 5–10 s each. Fourteen captures were then recognized with the saved screens in about 1 ms. **On input**, turning off and resuming, and the **Fast** preset on a custom area were used in the game.
+- **0.3.0.** One real **Deep analysis** request to Claude Code (Sonnet).
+- **0.2.0.** The direct Anthropic and OpenAI APIs.
 
-With 0.4.5 I repeated the test with synthetic windows and Hy-MT3, and read the 14 saved *Disco Elysium* captures again with Apple Vision. The local comparison told dialogue, pause menu and options apart using the three layouts learned earlier. This is not a measure of the accuracy of every word.
-
-With 0.4.0, on a Mac with *Disco Elysium* in English in a full-size window, `Hy-MT3 1.8B` and accurate reading.
-
-- **Screens.** Dialogue, pause menu and options learned from scratch with Codex CLI (`gpt-6-luna`, effort `low`), in 5–10 s each. Fourteen real captures recognized correctly with the saved screens, in about 1 ms.
-- **On input.** Advancing a dialogue from the keyboard, opening the menu, clicking an item, returning to the game.
-- **Turning off and resuming.** No reading while off, and a new page translated on resuming.
-- **Interval reading.** **Fast** preset on a custom area, with **Learn this screen** during an active session.
-- **Full test with synthetic windows.** Ended with `STOP OK`.
-
-With 0.3.0 only. One real **Deep analysis** request to Claude Code (Sonnet).
-
-With 0.2.0 only.
-
-- Synthetic windows of another process and the direct Anthropic and OpenAI APIs.
+Reading errors, names translated literally and wrong meanings of a single word are still possible.
 
 These tests do not cover the following.
 
 - A physical controller. Button recording is covered only by simulated tests.
-- The settings window used by hand from start to stop with 0.5.0.
 - A session with translation handled by an external service, from start to stop.
 - Other games and other *Disco Elysium* screens.
 - A physical HDMI card and OBS.
@@ -383,7 +373,7 @@ These tests do not cover the following.
 
 ## 8. Quick local test checklist
 
-- [ ] Title **Ludoglot 0.5.0** and no other copy open. With a second copy, **Another copy is open** appears.
+- [ ] Installed version in the title and no other copy open. With a second copy, **Another copy is open** appears.
 - [ ] **Screen Recording** permission on for **Ludoglot**. Earlier models and profiles visible.
 - [ ] If you build it, successful build with the `b13604` archive verified and `bash macos/test.sh` ending with `STOP OK`.
 - [ ] Offline test with `Hy-MT3 1.8B` on a still sentence. **Entire window**, several pieces of text translated in place, pause when the window changes, resume, **Stop** and `⌃⌥T`.

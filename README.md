@@ -14,7 +14,7 @@ Ludoglot reads the English text of an offline game, translates it and writes it 
 
 ## What it does
 
-- **Translates in place.** Dialogue, choices and menus stay where the game put them. The lines of one speech are translated together.
+- **Translates in place.** Dialogue, choices and menus stay where the game put them. The lines of one speech are translated together, and the local model also sees the previous dialogue.
 - **Works locally.** The default model, Hy-MT3 1.8B, is about 1.35 GB and needs no key or subscription.
 - **Reads when you want.** On command, after every button press, or at regular intervals.
 - **Recognizes screens.** With **Deep analysis**, a model learns the layout of a screen once. After that, your device recognizes it on its own.
@@ -107,7 +107,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs linting, type checks and tests, and leaves the plugin in `out/Ludoglot.zip`. The Mac app also needs the Xcode Command Line Tools and CMake. The first build compiles the `llama.cpp` engine, as explained in the [Mac guide](docs/MACOS.md#1-local-build-and-automated-test).
+`npm run check` runs linting, type checks and tests, and leaves the plugin in `out/Ludoglot.zip`. `npx biome check --write` and `npm run py -- ruff format` fix the formatting. The Mac app also needs the Xcode Command Line Tools and CMake. The first build compiles the `llama.cpp` engine, as explained in the [Mac guide](docs/MACOS.md#1-local-build-and-automated-test).
 
 ```bash
 bash macos/build.sh
@@ -115,13 +115,17 @@ bash macos/build.sh
 
 ### Publishing a version
 
-1. Update the number with `npm version <version> --no-git-tag-version`. Change it in `macos/build.sh` too, and increase `CFBundleVersion` there.
+1. Update the number with `npm version <version> --no-git-tag-version`. The Mac app and the plugin both take it from `package.json`.
 2. Add a `## <version>` section to `CHANGELOG.md`.
-3. Test the app on a Mac with `bash macos/test.sh`. This test uses the screen and the model.
+3. Test the app on a Mac with `bash macos/build.sh && bash macos/test.sh`. This test uses the screen and the model for about 25 seconds.
 4. Commit and push to `main`.
 5. On a Mac with Apple Silicon, run `bash scripts/release.sh`. It needs the [GitHub CLI](https://cli.github.com), signed in.
 
 The script takes a clean copy of `main` from GitHub, runs the checks, builds both packages and uploads them to a **draft** release. It becomes public only when you press **Publish release**. To build without uploading, add `--build-only`.
+
+## Problems and ideas
+
+Open an [issue](../../issues) with the version, the device and the game. Do not attach API keys or private text. For a security problem, follow the [security policy](SECURITY.md).
 
 ## License
 

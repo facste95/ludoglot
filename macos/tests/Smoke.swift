@@ -34,6 +34,7 @@ import SwiftUI
     }
     // Vision can block without honoring a cancellation.
     DispatchQueue.global().asyncAfter(deadline: .now() + 120) { fatalError("checks too slow") }
+    MacState.defaults = UserDefaults(suiteName: "it.translategame.checks")!
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     // The area chooser runs a nested modal loop. Keep the application loop alive

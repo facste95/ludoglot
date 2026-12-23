@@ -315,7 +315,9 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             env={**os.environ, "HOME": str(self.folder), "PYTHONPATH": "py_modules"},
         )
         async with asyncio.timeout(TIMEOUT):
-            reply, _ = await process.communicate(b" " * (13 * 1024 * 1024) + b"\n")
+            reply, _ = await process.communicate(
+                b" " * (13 * 1024 * 1024) + b'\n{"cmd":"status","id":1}\n'
+            )
         self.assertEqual((reply, process.returncode), (b"", 0))
 
     async def test_a_learned_page_and_a_repeated_command(self) -> None:

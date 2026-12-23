@@ -7,7 +7,7 @@ groups=("" "" "" "")
 timed=()
 i=0
 # From the largest file to the smallest, so that the groups take a similar time.
-for file in $(ls -S tests/test_*.py); do
+for file in $(ls -S tests/test*.py); do
     name=$(basename "$file" .py)
     if [[ $name == *_performance ]]; then
         timed+=("$name")

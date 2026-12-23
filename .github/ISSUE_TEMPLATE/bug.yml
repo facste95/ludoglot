@@ -1,0 +1,28 @@
+name: Problem
+description: Something does not work or a translation is wrong
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Ludoglot version
+      placeholder: 0.6.0
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      options: [Mac, Steam Deck]
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game, translation model and reading preset
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: Write the steps, the message you saw and what you expected. Do not include API keys or private text.
+    validations:
+      required: true

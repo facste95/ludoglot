@@ -85,6 +85,12 @@ typealias Message = [String: Any]
   func quit() {
     failure = nil
     let stream = input.fileHandleForWriting
-    writer.async { try? stream.close() }
+    let done = DispatchSemaphore(value: 0)
+    writer.async {
+      try? stream.close()
+      done.signal()
+    }
+    // The app is about to end. Let the last command, such as a save, reach the engine.
+    _ = done.wait(timeout: .now() + 2)
   }
 }
