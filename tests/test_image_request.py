@@ -145,9 +145,13 @@ async def server(delay: float) -> AsyncIterator[str]:
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await reader.readuntil(b"\r\n\r\n")
-        await asyncio.sleep(delay)
-        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
-        writer.close()
+        try:
+            # Stop waiting when the client aborts. Otherwise listener shutdown waits out the delay.
+            await asyncio.wait_for(reader.read(), delay)
+        except TimeoutError:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+        finally:
+            writer.close()
 
     listener = await asyncio.start_server(answer, "127.0.0.1", 0)
     async with listener:

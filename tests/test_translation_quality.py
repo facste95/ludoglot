@@ -207,7 +207,7 @@ class RuntimeQualityTest(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(runtime, "generate", side_effect=generate):
             with self.assertRaises(RuntimeError):
-                await runtime.translate("Gold 12 Coins", "Italian")
+                await asyncio.wait_for(runtime.translate("Gold 12 Coins", "Italian"), 5)
             self.assertTrue(stopped.is_set())
 
     async def test_never_returns_a_second_corrupt_number(self) -> None:

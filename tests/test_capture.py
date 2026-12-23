@@ -4,7 +4,7 @@ import struct
 import sys
 import time
 import unittest
-from asyncio.subprocess import DEVNULL, PIPE, Process
+from asyncio.subprocess import PIPE, Process
 from unittest import mock
 
 from translate_game.capture import FRAME_BYTES, Capture, gamescope_serial
@@ -19,15 +19,19 @@ while True:
     sys.stdout.buffer.flush()
     time.sleep(1 / 30)
 """
-# Stamps each frame when it starts, then takes 0.3 s to finish writing it.
+# Hold the second frame exactly halfway through, regardless of the test machine's speed.
 SLOW_SOURCE = f"""
-import struct, sys, time
-while True:
+import itertools, struct, sys, time
+for frame in itertools.count():
     half = struct.pack("d", time.monotonic()) * ({FRAME_BYTES} // 16)
-    for delay in (0.3, 0):
-        sys.stdout.buffer.write(half)
-        sys.stdout.buffer.flush()
-        time.sleep(delay)
+    sys.stdout.buffer.write(half)
+    sys.stdout.buffer.flush()
+    if frame == 1:
+        print("half", file=sys.stderr, flush=True)
+        sys.stdin.buffer.read(1)
+    sys.stdout.buffer.write(half)
+    sys.stdout.buffer.flush()
+    time.sleep(1 / 30)
 """
 
 
@@ -38,7 +42,13 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
 
         async def open_source(_: Capture) -> Process:
             child = await asyncio.create_subprocess_exec(
-                sys.executable, "-c", self.source, stdout=PIPE, stderr=DEVNULL, limit=FRAME_BYTES
+                sys.executable,
+                "-c",
+                self.source,
+                stdin=PIPE,
+                stdout=PIPE,
+                stderr=PIPE,
+                limit=FRAME_BYTES,
             )
             self.children.append(child)
             return child
@@ -85,9 +95,12 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
         capture = Capture("bottom")
         try:
             await asyncio.wait_for(capture.read(), TIMEOUT)
-            await asyncio.sleep(0.1)  # The next frame is now half written.
+            child = self.children[0]
+            assert child.stderr and child.stdin
+            self.assertEqual(await asyncio.wait_for(child.stderr.readline(), TIMEOUT), b"half\n")
             await capture.pause()
             resumed_at = time.monotonic()
+            child.stdin.write(b"1")
             frame = await asyncio.wait_for(capture.read(), TIMEOUT)
         finally:
             await asyncio.wait_for(capture.close(), TIMEOUT)
