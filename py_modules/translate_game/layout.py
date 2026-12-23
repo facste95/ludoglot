@@ -292,8 +292,8 @@ def instruction(lines: list[Line], known: tuple[str, ...] = ()) -> str:
     zone = {"name": "", "role": "", "unit": "", "align": "", "groups": [["line IDs"]]}
     shape = {"screen": "", "zones": [zone]}
     names = (
-        f"Screens already learned: {json.dumps(known, ensure_ascii=False)}. Use one of these names "
-        "only for the same screen.\n"
+        f"Screens already learned: {json.dumps(known, ensure_ascii=False)}. This screen is "
+        "not one of them, unless only its text differs. A different page needs another name.\n"
         if known
         else ""
     )
@@ -305,7 +305,8 @@ def instruction(lines: list[Line], known: tuple[str, ...] = ()) -> str:
         "screen: a generic English name of 1 to 3 words for this kind of screen, for example "
         "Story, Pause menu, Inventory or Settings. It must stay true when the text changes, so "
         "never use names of characters, places or quests. If a menu has opened a page beside it, "
-        "name both, for example 'Pause menu - Settings'.\n"
+        "name both, for example 'Pause menu - Settings'. Take the name of the page from its own "
+        "heading or content: a list of keys and actions is Controls, not Settings.\n"
         + names
         + "Divide the lines into the zones of the game interface, for example a dialogue column, "
         "its list of choices, a menu, or status readings.\n"

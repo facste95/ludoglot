@@ -28,10 +28,17 @@ import SwiftUI
   @Published var area = Selection.unit { didSet { revoke() } }
   @Published var band = "whole" { didSet { revoke() } }
   @Published var delay = 5 { didSet { revoke() } }
-  @Published var accurateOCR = false { didSet { revoke() } }
+  @Published var accurateOCR = false {
+    didSet {
+      revoke()
+      if accurateOCR { prepareReader() }
+    }
+  }
   @Published var manual = false { didSet { revoke() } }
   /// Reads after each key, click or controller button instead of at regular intervals.
   @Published var onInput = false { didSet { revoke() } }
+  /// Uses the zones of the screens already learned. Without them, only the general rules apply.
+  @Published var useScreens = true { didSet { if useScreens != oldValue { revoke() } } }
   /// Learns the zones of each new screen: what they are, how to group them and their colours.
   @Published var deep = false {
     didSet {
@@ -76,7 +83,7 @@ import SwiftUI
   var effectiveReader: MacChoice { linked ? translation : reader }
   var effectiveAnalysis: MacChoice { linked ? MacChoice(provider: "joint") : analysis }
   var canJoin: Bool { translation.provider != "google" && (translation.remote || translation.model != "hy-mt3") }
-  var deepActive: Bool { deep }
+  var deepActive: Bool { useScreens && deep }
   var needsImages: Bool { deepActive && effectiveReader.remote }
   var required: Set<String> {
     var models = Set(
@@ -109,7 +116,9 @@ import SwiftUI
       revoke()
     }
   }
-  @Published var terms: [Term] = [] { didSet { if !active { revoke() } } }
+  @Published var terms: [Term] = [] { didSet { if !active && !readingTerms { revoke() } } }
+  /// The glossary comes from the engine, so the user changed nothing that they had confirmed.
+  private var readingTerms = false
   @Published var models: [MacModel] = []
   @Published var active = false
   @Published var busy = false
@@ -163,6 +172,18 @@ import SwiftUI
   }
 
   let pageOverlay = PageOverlay()
+  let activity = ActivityLog()
+  let statusBadge = StatusBadge()
+  /// The symbol over the game. Like the list below, it is a choice for the whole app.
+  @Published var showStatus = defaults.object(forKey: "showStatus") as? Bool ?? true {
+    didSet {
+      Self.defaults.set(showStatus, forKey: "showStatus")
+      if !showStatus { statusBadge.hide() }
+    }
+  }
+  @Published var showActivity = defaults.bool(forKey: "showActivity") {
+    didSet { Self.defaults.set(showActivity, forKey: "showActivity") }
+  }
   private let pads = Controllers()
   /// False in the checks, which must not touch the shortcuts of the user.
   private var listening = false
@@ -196,6 +217,18 @@ import SwiftUI
   private var generation = 0
   // A cancelled read still occupies Vision until it returns, even across sessions.
   private var scanVersion: Int?
+  /// The accurate recognizer is loading. A scan would only wait for it.
+  private var warming = false
+  /// A press that still has to be served. It waits for the model or for Vision, and is never lost.
+  private var requested = false
+  /// Some blocks of the page in view are still being translated.
+  private var working = false
+  private var seen: (window: GameWindow, focused: Bool)?
+  private var busySince: Date?
+  private var greeted = false
+  private var missing = 0
+  private var began = Date()
+  private var told = ""
   // A local failure or pause can leave the engine with the previous page's counters.
   private var outcomeIsCurrent = false
   private var pending = false
@@ -244,10 +277,24 @@ import SwiftUI
     }
     return nil
   }
-  var canStart: Bool {
-    permission && game != nil && offline && !busy && !listing && !editingLocked
-      && (!needsConsent || consent) && (!needsImages || imageConsent) && configurationIssue == nil
+  /// What is still missing before a session can start.
+  var startIssue: String? {
+    if !permission { return "Allow Screen Recording to start." }
+    if game == nil { return "Choose a window to get started." }
+    if busy { return "Wait for the download to finish." }
+    if listing { return "Wait for the model list." }
+    if changingCache || loadingProfile || syncingTerms {
+      return "The profile is still being saved. Try again in a moment."
+    }
+    if let configurationIssue { return configurationIssue }
+    if !offline { return "Select Allow reading to start." }
+    if needsConsent && !consent { return "Allow the text to be sent to start." }
+    if needsImages && !imageConsent { return "Allow the pictures to be sent to start." }
+    return nil
   }
+  var canStart: Bool { !active && startIssue == nil }
+  /// The confirmations stay valid until Ludoglot quits, or until one of the choices they cover
+  /// changes. Otherwise the shortcut could start only one session.
   private func revoke() {
     imageConsent = false
     offline = false
@@ -303,6 +350,7 @@ import SwiftUI
 
   func learnAgain() {
     guard active, deepActive else { return }
+    activity.add("This screen will be learned again")
     engine.send("learn")
     if manual {
       showNotice("Press \(readLabel) to learn this screen again.")
@@ -369,6 +417,7 @@ import SwiftUI
     extras.restore(data)
     linked = data["linked"] as? Bool == true && canLink
     deep = data["deep"] as? Bool == true
+    useScreens = data["screens"] as? Bool ?? true
     let reading = data["reading"] as? Message ?? [:]
     manual = reading["manual"] as? Bool ?? manual
     onInput = !manual && reading["input"] as? Bool ?? (onInput && !manual)
@@ -391,7 +440,9 @@ import SwiftUI
       self.loadingProfile = false
       self.syncingTerms = false
       self.reset()
+      self.revoke()
       self.status = "Engine unavailable. Reopen Ludoglot."
+      self.activity.add(self.status, problem: true)
     }
     do { try engine.launch() } catch {
       engine.failure?()
@@ -417,15 +468,28 @@ import SwiftUI
 
   private func toggleSession() {
     if active {
+      let place = current()
       stop()
+      if showStatus, let (window, focused) = place, focused {
+        statusBadge.show(.note(status, problem: false), on: window.frame)
+      }
       return
     }
-    start()
-    if !active {
-      NSApp.activate(ignoringOtherApps: true)
-      NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+    guard !startingSoon else { return }
+    startingSoon = true
+    Task {
+      // The end of the previous session still updates the profile for a moment.
+      for _ in 0..<50 where syncingTerms || loadingProfile { try? await Task.sleep(for: .seconds(0.1)) }
+      startingSoon = false
+      guard !active else { return }
+      start()
+      if !active {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+      }
     }
   }
+  private var startingSoon = false
 
   private func registerSession() {
     hotkey = nil
@@ -601,6 +665,7 @@ import SwiftUI
     data["googleLimit"] = googleLimit
     data["linked"] = linked
     data["deep"] = deep
+    data["screens"] = useScreens
     var reading: Message = ["manual": manual, "accurate": accurateOCR, "input": onInput]
     if band == "custom" { reading["area"] = area.fractions }
     data["reading"] = reading
@@ -659,6 +724,8 @@ import SwiftUI
   private func applyTerms(_ reply: Message, afterStop: Bool = false) -> Bool {
     guard let rules = reply["rules"] as? [String: String] else { return false }
     let automatic = Set(reply["automatic"] as? [String] ?? [])
+    readingTerms = true
+    defer { readingTerms = false }
     // A failed start and a normal stop can both return an empty payload.
     // Refresh from disk, but preserve edits until the saved glossary actually changes.
     if afterStop && rules == lastRules && automatic == lastAutomatic { return true }
@@ -716,13 +783,20 @@ import SwiftUI
   }
 
   func start() {
-    guard checkCopies(), canStart, let game else { return }
+    guard checkCopies(), !active else { return }
+    if let startIssue {
+      status = startIssue
+      activity.add("Not started. " + startIssue, problem: true)
+      return
+    }
+    guard let game else { return }
     var keys: [Shortcut] = []
     for action in [ShortcutAction.translate, .overlay] {
       guard let key = shortcuts[action].key else { continue }
       let shortcut = Shortcut(key, exclusive: true) { [weak self] in self?.perform(action) }
       guard shortcut.registered else {
         status = "\(key.label) is in use. Choose another combination in Shortcuts."
+        activity.add("Not started. " + status, problem: true)
         return
       }
       keys.append(shortcut)
@@ -740,6 +814,7 @@ import SwiftUI
     if translation.provider == "google" { ai["googleLimit"] = googleLimit }
     ai["layout"] = effectiveReader.json
     ai["deep"] = deepActive
+    ai["screens"] = useScreens
     ai["imageConsent"] = imageConsent
     lastOutcome = ""
     nextRead = Date.distantPast
@@ -749,13 +824,25 @@ import SwiftUI
       "profile": profile, "offline": offline, "target": target,
       "options": options, "model": managed.isEmpty ? "hy-mt3" : managed, "ai": ai,
     ]
-    revoke()
     generation += 1
     let version = generation
     sessionWindow = game
-    deadline = Date().addingTimeInterval(Double(delay))
+    // A manual reading already waits for its own press.
+    deadline = Date().addingTimeInterval(manual ? 0 : Double(delay))
+    requested = false
+    working = false
+    greeted = false
+    missing = 0
+    busySince = nil
+    told = ""
+    lastMessage = ""
+    began = Date()
     active = true
     status = "Starting…"
+    activity.add(
+      "Started · \(translation.label) · "
+        + (manual ? "Manual" : onInput ? "On input" : "Automatic")
+        + (accurateOCR ? " · Accurate OCR" : ""))
     if accurateOCR { prepareReader() }
     engine.send("start", payload) { [self] reply in
       guard self.generation == version else { return }
@@ -763,25 +850,40 @@ import SwiftUI
       guard self.active else { return }
       if mode == "manual" { remember(typedName) }
       let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-        Task { @MainActor in self?.tick() }
+        Task { @MainActor in
+          self?.tick()
+          self?.signal()
+        }
       }
       self.timer = timer
       RunLoop.main.add(timer, forMode: .common)
     }
   }
 
-  /// The first accurate scan on a Mac can take many seconds. Spend them while the model loads.
+  /// The first accurate scan on a Mac can take many seconds. Spend them before the first press.
   private func prepareReader() {
     guard !warmed, scanVersion == nil else { return }
     warmed = true
-    scanVersion = generation
+    warming = true
     let warm = self.warm
+    let start = Date()
+    Task {
+      try? await Task.sleep(for: .seconds(25))
+      if warming {
+        say("Accurate OCR is not ready yet. If this goes on, turn it off in Modes and reopen Ludoglot.",
+          problem: true)
+      }
+    }
     Task {
       await Task.detached(priority: .userInitiated) { warm() }.value
-      scanVersion = nil
+      warming = false
+      let seconds = Date().timeIntervalSince(start)
+      if seconds > 1 { activity.add("Accurate OCR ready in " + Self.seconds(seconds)) }
       if status == Self.preparing { status = manual || onInput ? readPrompt : "" }
-      idleStatus = readPrompt
     }
+  }
+  private static func seconds(_ value: TimeInterval) -> String {
+    String(format: "%.1f s", locale: Locale(identifier: "en"), value)
   }
   private static let preparing = "Preparing accurate OCR…"
 
@@ -801,13 +903,21 @@ import SwiftUI
     ready = false
     sessionWindow = nil
     lastOutcome = ""
+    requested = false
+    working = false
+    seen = nil
     pageOverlay.hide()
-    revoke()
+    statusBadge.hide()
   }
-  func stop(_ message: String = "Translation stopped.") {
+  func stop(_ message: String = "Translation stopped.", problem: Bool = false) {
     let refresh = active && !profile.isEmpty
+    if active { activity.add(message, problem: problem) }
+    let place = problem && showStatus ? current() : nil
     reset()
     status = message
+    if let (window, focused) = place, focused {
+      statusBadge.show(.note(message, problem: true), on: window.frame)
+    }
     let version = profileVersion
     let run = generation
     syncingTerms = refresh
@@ -867,12 +977,76 @@ import SwiftUI
     default: return
     }
     update(\.lastOutcome, outcome)
+    if !interrupted { report(outcome, phase: diag["phase"] as? String ?? "", done: shown == kept, shown) }
+  }
+
+  /// Writes the end of a reading in the activity, once.
+  private func report(_ outcome: String, phase: String, done: Bool, _ shown: Int) {
+    if phase == "translating" { told = "" }
+    guard phase != "stabilizing", phase != "translating", phase != "ready" || done,
+      told != outcome
+    else { return }
+    told = outcome
+    if phase == "ready" {
+      activity.add(
+        (shown == 1 ? "1 block translated" : "\(shown) blocks translated")
+          + (manual ? " in " + Self.seconds(Date().timeIntervalSince(began)) : ""))
+      if manual || statusBadge.busy { badge(.done) }
+    } else if manual {
+      say(outcome, problem: true)
+    } else {
+      activity.add(outcome, problem: phase == "failed")
+    }
+  }
+
+  private func badge(_ content: StatusBadge.Content) {
+    guard showStatus, let seen, seen.focused || content != .done else { return }
+    statusBadge.show(content, on: seen.window.frame)
+  }
+  /// Tells the user something both in the activity and over the game.
+  private func say(_ text: String, problem: Bool = false) {
+    activity.add(text, problem: problem)
+    badge(.note(text, problem: problem))
+  }
+
+  /// What a new reading must wait for.
+  private var waitingFor: String? {
+    if !ready { return "Loading the model…" }
+    if warming { return Self.preparing }
+    return scanVersion == nil ? nil : "Finishing the previous scan…"
+  }
+
+  /// Keeps the symbol over the game while there is something to wait for.
+  private func signal() {
+    guard active, !suspended, let seen, seen.focused else {
+      busySince = nil
+      if statusBadge.busy { statusBadge.hide() }
+      return
+    }
+    let reading = !paused && (working || (manual && scanVersion == generation))
+    guard !ready || warming || requested || reading else {
+      busySince = nil
+      if statusBadge.busy { statusBadge.hide() }
+      if !greeted && deadline <= Date() {
+        greeted = true
+        if statusBadge.content == nil {
+          badge(.note(manual ? readPrompt : "Translating this window", problem: false))
+        }
+      }
+      return
+    }
+    let since = busySince ?? Date()
+    busySince = since
+    // Without a press, a quick translation needs no announcement.
+    if manual || Date().timeIntervalSince(since) > 0.3 {
+      badge(.busy(reading ? "" : waitingFor ?? ""))
+    }
   }
 
   private func handle(_ reply: Message, fed: Bool = false) {
     guard reply["ok"] as? Bool == true, reply["active"] as? Bool == true else {
       catalog()
-      stop(reply["message"] as? String ?? "Service stopped.")
+      stop(reply["message"] as? String ?? "Service stopped.", problem: true)
       return
     }
     if let usage = reply["googleUsage"] as? Message, let count = usage["characters"] as? Int {
@@ -888,23 +1062,52 @@ import SwiftUI
         if fed && changedSinceInput { looks = 0 }
         return
       }
+      if working {
+        activity.add("Same page · Still translating")
+        return
+      }
       idleStatus = readPrompt
+      say("Same page · Translation hidden")
       pause()
       return
     }
-    if fed { changedSinceInput = true }
+    if fed {
+      changedSinceInput = true
+      if manual { told = "" }
+    }
     if fed && onInput && looked < Self.mostLooks { looks = max(looks, 2) }
     if let layout = reply["layout"] as? Message {
+      let before = (layoutState, layoutScreen)
       update(\.layoutState, layout["state"] as? String ?? "")
       update(\.layoutCount, layout["count"] as? Int ?? 0)
       update(\.layoutScreen, layout["screen"] as? String ?? "")
+      if before != (layoutState, layoutScreen) {
+        switch layoutState {
+        case "learning": activity.add("Learning this screen…")
+        case "failed": activity.add("Could not learn this screen", problem: true)
+        case "ready" where !layoutScreen.isEmpty: activity.add("Screen · " + layoutScreen)
+        default: break
+        }
+      }
     }
     if reply["picture"] as? Bool == true { teach() }
     if let picks = reply["suggestions"] as? [String: String] { update(\.suggestions, picks) }
+    let wasReady = ready
     ready = reply["loading"] as? Bool != true
+    if ready && !wasReady {
+      activity.add("Model ready in " + Self.seconds(Date().timeIntervalSince(began)))
+    }
     let message = reply["message"] as? String ?? ""
     let blocks = reply["blocks"] as? [Message] ?? []
+    if ready && message != lastMessage {
+      lastMessage = message
+      if !message.isEmpty { say(message, problem: true) }
+    }
+    working = false
     if let diag = reply["diag"] as? Message {
+      let phase = diag["phase"] as? String
+      let partial = diag["shown"] as? Int ?? 0 < diag["kept"] as? Int ?? 0
+      working = partial && message.isEmpty && ["translating", "ready"].contains(phase)
       record(diag)
       if (manual || onInput) && !paused && blocks.isEmpty && diag["kept"] as? Int == 0 {
         status = message.isEmpty ? readPrompt : message
@@ -927,12 +1130,15 @@ import SwiftUI
     } else {
       status = "Reading the selected window."
     }
-    guard let (window, focused) = current(), focused, !paused else {
+    let place = current()
+    guard !paused, place?.1 != false else {
       pageOverlay.hide()
       return
     }
+    guard let (window, _) = place else { return }
     pageOverlay.show(blocks, panels: reply["panels"] as? [Message] ?? [], on: window.frame)
   }
+  private var lastMessage = ""
   private static let waitingForInput = "Reading after each key, click or controller button."
 
   /// Sends the page being translated, once, so the engine can learn its layout meanwhile.
@@ -968,6 +1174,7 @@ import SwiftUI
     outcomeIsCurrent = false
     pageOverlay.hide()
     paused = true
+    working = false
     generation += 1
     pending = false
     let version = generation
@@ -979,13 +1186,31 @@ import SwiftUI
     }
   }
 
-  /// Asks for a reading without waiting for the next input.
+  /// The press of the Translate shortcut. Whatever happens, the user is told.
   func translateNow() {
-    if manual {
-      toggleReading()
-    } else if active, ready, !suspended {
-      followNow()
+    guard active else { return }
+    if suspended {
+      say(suspendedStatus)
+      return
     }
+    seen = current().map { ($0.0, $0.1) }
+    guard seen?.focused == true else {
+      say("Bring the game to the front, then press \(readLabel) again.", problem: true)
+      return
+    }
+    guard manual else {
+      activity.add("\(readLabel) received")
+      followNow()
+      return
+    }
+    if requested || (!paused && scanVersion == generation) {
+      activity.add("\(readLabel) received · " + (requested ? "Already waiting" : "Already reading"))
+      return
+    }
+    requested = true
+    activity.add("\(readLabel) received" + (waitingFor.map { " · " + $0 } ?? ""))
+    serve()
+    signal()
   }
 
   private func followNow() {
@@ -1000,11 +1225,15 @@ import SwiftUI
   func toggleOverlay() {
     guard active else { return }
     suspended.toggle()
+    requested = false
+    seen = current().map { ($0.0, $0.1) }
     if suspended {
       pause("suspend")
       status = suspendedStatus
+      say(suspendedStatus)
       return
     }
+    say("Reading is on.")
     idleStatus = readPrompt
     status = readPrompt
     followNow()
@@ -1032,8 +1261,8 @@ import SwiftUI
       nextRead = now.addingTimeInterval(Self.delays[0])
       if !paused && now.timeIntervalSince(inputsSince) > Self.action { pause() }
     }
-    guard scanVersion == nil else {
-      if paused { status = Self.preparing }
+    guard scanVersion == nil, !warming else {
+      if paused { status = waitingFor ?? "" }
       return
     }
     if looks > 0 && now >= nextRead {
@@ -1056,22 +1285,14 @@ import SwiftUI
     }
   }
 
-  /// In manual mode a press asks for one reading. With a translation in view the next press reads
-  /// again: new text replaces it, and the same page only hides it.
-  private func toggleReading() {
-    guard active, ready, !suspended, deadline <= Date() else { return }
-    let again = !paused && outcomeIsCurrent && scanVersion == nil && pageOverlay.visible
-    guard paused || again else {
-      idleStatus = readPrompt
-      pause()
-      return
-    }
-    guard let (window, focused) = current(), focused else { return }
-    guard scanVersion == nil else {
-      idleStatus = "Finishing the previous scan. Press \(readLabel) again."
-      return
-    }
+  /// In manual mode a press asks for one reading. With a translation in view it reads again: new
+  /// text replaces it, and the same page only hides it.
+  private func serve() {
+    guard requested, active, !suspended, waitingFor == nil, let seen, seen.focused else { return }
+    requested = false
     idleStatus = readPrompt
+    began = Date()
+    let again = !paused && outcomeIsCurrent
     if again {
       // Replies about the old page must not count for the new reading.
       generation += 1
@@ -1080,15 +1301,19 @@ import SwiftUI
       paused = false
       status = "Recognizing text…"
     }
-    read(window, again: again)
+    read(seen.window, again: again)
   }
 
   private func tick() {
     guard active else { return }
     guard let (window, focused) = current() else {
-      stop("Window closed or hidden.")
+      // The list of windows can miss one for a moment. That must not end the session.
+      missing += 1
+      if missing >= 5 { stop("Window closed or hidden.", problem: true) }
       return
     }
+    missing = 0
+    seen = (window, focused)
     if !ready {
       if !pending { request("status") }
       return
@@ -1113,16 +1338,21 @@ import SwiftUI
       follow(window)
       return
     }
+    if manual && requested {
+      serve()
+      if requested { status = waitingFor ?? "" }
+      return
+    }
     if manual && paused {
-      status = scanVersion == generation ? Self.preparing : idleStatus
+      status = warming ? Self.preparing : idleStatus
+      return
+    }
+    if warming {
+      status = Self.preparing
       return
     }
     if let scanVersion {
-      if scanVersion != generation {
-        status = "Waiting for the previous scan to finish…"
-      } else if paused {
-        status = Self.preparing
-      }
+      if scanVersion != generation { status = waitingFor ?? "" }
       return
     }
     guard !pending else { return }
@@ -1167,19 +1397,26 @@ import SwiftUI
       watchdog.cancel()
       scanVersion = nil
       guard version == generation, active, !paused else { return }
-      guard current()?.1 == true else {
+      guard current()?.1 != false else {
         pause()
         return
       }
       guard let result else {
-        stop("Could not read the window. Check Screen Recording permission.")
+        stop("Could not read the window. Check Screen Recording permission.", problem: true)
         return
       }
       if result.timedOut {
         expired(after: timing[1])
         return
       }
+      if manual {
+        let count = result.lines.count
+        activity.add(
+          (count == 1 ? "1 line read" : "\(count) lines read") + " in "
+            + Self.seconds(Date().timeIntervalSince(began)))
+      }
       if again && result.lines.isEmpty {
+        if manual { say(Self.emptyReading, problem: true) }
         changedSinceInput = true
         idleStatus = readPrompt
         pause()
@@ -1187,6 +1424,7 @@ import SwiftUI
       }
       if snapshot && result.lines.isEmpty {
         lastOutcome = Self.emptyReading
+        if manual { say(Self.emptyReading, problem: true) }
         status = manual ? "Press \(readLabel) to try again." : readPrompt
         endReading()
         return
@@ -1197,6 +1435,7 @@ import SwiftUI
       if again { payload["again"] = true }
       if onInput { payload["exact"] = true }
       outcomeIsCurrent = true
+      if manual && !again { working = true }
       request("feed", payload)
     }
   }
@@ -1204,6 +1443,7 @@ import SwiftUI
   private func expired(after seconds: Int) {
     lastOutcome = "Text recognition timed out (\(seconds) s)."
     if accurateOCR { lastOutcome += " Turn off accurate OCR and reopen Ludoglot." }
+    say(lastOutcome, problem: true)
     status =
       manual || onInput
       ? readPrompt : (accurateOCR ? "Accurate OCR timed out." : "Slow OCR. Increase the timeout.")

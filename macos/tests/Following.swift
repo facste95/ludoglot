@@ -61,7 +61,8 @@ extension Check {
     engine.reading = ["blocks": [["text": "Nuova", "box": [0.1, 0.1, 0.3, 0.1]]]]
     inputs += 1
     try await expect("a click reads the new page", within: 3) {
-      shown().first?["text"] as? String == "Nuova"
+      // The scripted engine also gives the new text to a poll, before any reading of the page.
+      engine.feeds.count > 2 && shown().first?["text"] as? String == "Nuova"
     }
     engine.reading = ["unchanged": true]
     try await pause(2.5)

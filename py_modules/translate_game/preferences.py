@@ -134,6 +134,8 @@ def _public(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("linked", "deep"):
         if data.get(key) is True:
             safe[key] = True
+    if data.get("screens") is False:
+        safe["screens"] = False
     if choices := reading(data.get("reading")):
         safe["reading"] = choices
     if "timing" in data:

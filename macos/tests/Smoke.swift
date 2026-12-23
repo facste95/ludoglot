@@ -160,6 +160,7 @@ import SwiftUI
     precondition(state.configurationIssue == nil)
     checkCombinations()
     checkPanels()
+    checkActivity()
     try await checkScreens()
   }
 
@@ -184,6 +185,7 @@ import SwiftUI
     let window = try await sceneWindow()
     try await checkManual(window)
     try await checkSecondPress(window)
+    try await checkWaitingPress(window)
     try await checkLayoutPicture(window)
   }
 
@@ -414,20 +416,12 @@ import SwiftUI
     fire(readKey)
     try await pause(0.5)
     precondition(engine.feeds.isEmpty, "no reading while the model loads")
+    precondition(state.statusBadge.busy, "the press was received")
     engine.loading = false
+    try await expect("the press is served when the model is ready", within: 2) {
+      engine.feeds.count == 1 && overlay() != nil
+    }
     try await pause(0.6)
-    precondition(engine.feeds.isEmpty, "no reading before a press")
-    focused = false
-    fire(readKey)
-    try await pause(0.3)
-    focused = true
-    try await pause(0.6)
-    // A reading that had started would have been dropped with a pause.
-    precondition(
-      engine.feeds.isEmpty && engine.count("pause") == 0, "no reading out of focus")
-
-    fire(readKey)
-    try await pause(2)
     precondition(engine.feeds.count == 1, "one reading per press")
     let feed = engine.feeds[0]
     precondition(
@@ -454,12 +448,35 @@ import SwiftUI
     try await pause(0.6)
     precondition(engine.feeds.count == 3 && overlay() == nil, "idle when the focus returns")
 
+    focused = false
+    fire(readKey)
+    precondition(
+      state.statusBadge.content != nil && !state.statusBadge.busy, "the reason is over the game")
+    try await pause(0.3)
+    focused = true
+    try await pause(0.6)
+    precondition(engine.feeds.count == 3 && overlay() == nil, "no reading out of focus")
+
     fire(readKey)
     fire(readKey)
     try await pause(2)
-    precondition(engine.feeds.count == 3 && overlay() == nil, "cancelled reading")
+    precondition(engine.feeds.count == 4 && overlay() != nil, "a second press cancels nothing")
+    precondition(!state.activity.text.contains("Prova"), "no game text in the activity")
+
+    let find = state.locate
+    state.locate = { _ in nil }
+    try await pause(0.25)
+    state.locate = find
+    try await pause(0.6)
+    precondition(state.active && overlay() != nil, "the window was missing for a moment")
 
     state.stop()
+    precondition(state.canStart, "the same choices need no new confirmation")
+    state.start()
+    state.locate = { _ in nil }
+    try await expect("a closed window ends the session", within: 2) { !state.active }
+    precondition(state.status.contains("closed") && state.activity.text.contains("closed"))
+    state.locate = find
     precondition(Shortcut(readKey, exclusive: true) {}.registered, "released on stop")
   }
 
@@ -499,6 +516,56 @@ import SwiftUI
     state.stop()
   }
 
+  /// A press waits for the accurate recognizer, and the confirmations last until a choice changes.
+  @MainActor static func checkWaitingPress(_ window: NSWindow) async throws {
+    let (state, engine) = manualState(window) { true }
+    engine.loading = false
+    let release = DispatchSemaphore(value: 0)
+    state.warm = { _ = release.wait(timeout: .now() + 6) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+    state.accurateOCR = true
+    state.translation.provider = "codex"
+    state.delay = 5
+    state.offline = true
+    precondition(state.startIssue?.contains("text") == true, state.startIssue ?? "")
+    state.start()
+    precondition(!state.active && state.status == state.startIssue, "it says what is missing")
+    state.consent = true
+    state.start()
+    try await pause(0.3)
+    fire(readKey)
+    try await pause(0.3)
+    precondition(engine.feeds.isEmpty && state.statusBadge.busy, "waiting for Vision")
+    release.signal()
+    try await expect("served, without the delay of the other modes", within: 2) {
+      engine.feeds.count == 1 && overlay() != nil
+    }
+    try await expect("done", within: 1) { !state.statusBadge.busy }
+    state.stop()
+    precondition(state.statusBadge.content == nil && state.offline && state.consent)
+    engine.sent = []
+    state.start()
+    precondition(state.active, "started again with the same choices")
+    try await pause(0.3)
+    state.showStatus = false
+    fire(readKey)
+    try await expect("second session", within: 2) { overlay() != nil }
+    precondition(state.statusBadge.content == nil, "the symbol is off")
+    state.showStatus = true
+    state.stop()
+    state.translation.model = "gpt-6-luna"
+    precondition(!state.offline && !state.consent, "another model needs a new confirmation")
+  }
+
+  @MainActor static func checkActivity() {
+    let log = ActivityLog()
+    log.add("A")
+    log.add("A")
+    precondition(log.lines.count == 1 && log.text.hasSuffix("A ×2"))
+    for n in 0..<300 { log.add("\(n)") }
+    precondition(log.lines.count == ActivityLog.limit && log.lines.last?.text == "299")
+  }
+
   /// The engine receives one picture, only for a screen it does not know.
   @MainActor static func checkLayoutPicture(_ window: NSWindow) async throws {
     let (state, engine) = manualState(window) { true }
@@ -536,15 +603,18 @@ import SwiftUI
     precondition(engine.count("learn") == 1)
     state.stop()
 
-    state.deep = false
+    state.useScreens = false
+    precondition(!state.offline && !state.deepActive, "nothing is learned without the screens")
     state.offline = true
     state.scan = { _, _, picture, _, _, _, _ in
       precondition(!picture)
       return WindowOCR.Result(lines: [["text": "Test"]])
     }
     state.start()
-    precondition(
-      (engine.sent.last { $0.command == "start" }?.data["ai"] as? Message)?["deep"] as? Bool == false)
+    let off = engine.sent.last { $0.command == "start" }?.data
+    precondition((off?["ai"] as? Message)?["deep"] as? Bool == false)
+    precondition((off?["ai"] as? Message)?["screens"] as? Bool == false)
+    precondition((off?["options"] as? Message)?["screens"] as? Bool == false, "saved")
     state.stop()
   }
 
@@ -577,6 +647,8 @@ import SwiftUI
         try await pause(0.05)
       }
       precondition(shown().count == 4, "manual translation")
+      // The last block is written word by word. Until it ends, a press only confirms the reading.
+      try await expect("the end of the page", within: 5) { state.lastOutcome.hasSuffix("4 of 4") }
       print("manual OCR + overlay", shown().count, Date().timeIntervalSince(start))
       fire(readKey)
       while !shown().isEmpty && Date() < deadline { try await pause(0.05) }

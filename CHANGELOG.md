@@ -2,6 +2,22 @@
 
 Newest versions come first. Each section becomes the release notes on GitHub.
 
+## 0.7.0
+
+On Mac:
+
+- **No lost presses.** If you press `⌃⌥R` while the model or accurate reading is getting ready, the page is translated as soon as possible. A second press no longer cancels a translation in progress.
+- **Start again from the game.** `⌃⌥T` can stop and start more than once. Consents now last until you quit Ludoglot or change what they cover, and a missing one is named.
+- **Status over the game.** A small symbol at the top right shows that Ludoglot is reading or translating, or says why it is not. You can turn it off in **Window**.
+- **Activity.** A list you can show or hide says what Ludoglot is doing, with times and errors and without game text.
+- **Clearer settings.** Each reading mode says when it translates. **Deep analysis** moved to **Modes**, next to an explanation of what each analysis changes. Shortcuts are only in **Shortcuts**.
+- **Screens on or off.** **Use learned screens** ignores the saved screens without deleting them. The **Screens** tab is shorter and can forget every screen at once.
+
+On Mac and Steam Deck:
+
+- **Better screens.** Deep analysis names a page from its own content, so a list of keys is `Controls` and not `Settings`. Learn a screen again to correct an old name.
+- A choice that contains a stressed word, such as `*very* mysterious`, is no longer split in two.
+
 ## 0.6.0
 
 - **Dialogue in context.** Hy-MT3 receives the last translated lines together with the new one, so gender, pronouns and ambiguous words follow the conversation. Ludoglot also tells apart swapped menu entries and sentences still being written, and checks quantities more closely.

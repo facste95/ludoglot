@@ -21,7 +21,8 @@ SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]]*$")
 INNER_END = re.compile(r"[.!?…][\"'”’)\]]?\s+\S")
 OPEN_END = re.compile(r"[,;–—-]$")
 SPLIT_WORD = re.compile(r"\w-$")
-BULLET = re.compile(r"[•·*>▶►–—-]")
+# "*very* mysterious" is a stressed word, and only an asterisk before a space opens an item.
+BULLET = re.compile(r"[•·>▶►–—-]|\*(?=\s)")
 # "1. " or "2) ". The space keeps decimals such as "1.5 kg" out.
 NUMBERED = re.compile(r"\(?\d{1,2}[.):\]]\s*[–—-]?\s+(?=\S)")
 

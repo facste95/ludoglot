@@ -143,7 +143,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
   var detail: String {
     switch self {
     case .session: "Works even when Ludoglot is in the background."
-    case .translate: "Manual and On input modes. In Manual, press again to hide the translation."
+    case .translate: "In Manual, press again on a new page to translate it, or on the same page to hide the translation. In the other modes, reads right away."
     case .overlay: "Hides the translations and stops the text recognition, but keeps the model loaded."
     }
   }

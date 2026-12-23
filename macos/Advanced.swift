@@ -87,13 +87,14 @@ extension MacState {
     if !["off", "joint"].contains(effectiveAnalysis.provider),
       extras.story.contains(where: { $0 != "autoAdd" })
     {
-      rows.append(("analysis", "Narrative", true))
+      rows.append(("analysis", "Context", true))
     }
     return rows
   }
 }
 
-@MainActor struct ModeOptions: View {
+/// What the context model keeps track of.
+@MainActor struct ContextOptions: View {
   @ObservedObject var state: MacState
   private let narrative = [
     ("characters", "Character names and aliases"), ("setting", "Places and setting"),
@@ -104,28 +105,48 @@ extension MacState {
     ("autoAdd", "Add suggestions automatically"), ("consistency", "Consistent terminology"),
     ("tone", "Tone and register"), ("review", "Check numbers and negations"),
   ]
+
   var body: some View {
-    if state.effectiveAnalysis.provider != "off" {
-      Section {
-        DisclosureGroup("Narrative analysis") {
-          switches(narrative, $state.extras.story).disabled(state.active)
-          Text("Keep names and places consistent across lines. Scene notes last only for this session.")
-            .font(.callout).foregroundStyle(.secondary)
-          DisclosureGroup("Glossary and translation checks") {
-            switches(terminology, $state.extras.story).disabled(state.active)
-            Text("Your glossary rules always take priority.")
-              .font(.callout).foregroundStyle(.secondary)
-          }
-        }
-      } footer: {
-        if state.effectiveAnalysis.provider == "joint" {
-          Text("Uses the translation model and its timing.")
-        }
+    DisclosureGroup("What to keep track of") {
+      switches(narrative, $state.extras.story)
+      Text("Scene notes last only for this session.")
+        .font(.callout).foregroundStyle(.secondary)
+      DisclosureGroup("Glossary and translation checks") {
+        switches(terminology, $state.extras.story)
+        Text("Your glossary rules always take priority.")
+          .font(.callout).foregroundStyle(.secondary)
       }
     }
-    if state.deepActive {
-      DeepAnalysisModel(state: state)
+    if state.effectiveAnalysis.provider == "joint" && !state.linked {
+      Text("Uses the translation model and its timing.").foregroundStyle(.secondary)
     }
+  }
+
+  private func switches(_ labels: [(String, String)], _ flags: Binding<[String]>) -> some View {
+    ForEach(labels, id: \.0) { key, label in
+      Toggle(
+        label,
+        isOn: Binding(
+          get: { flags.wrappedValue.contains(key) },
+          set: { on in
+            var next = flags.wrappedValue.filter { $0 != key }
+            if on {
+              next.append(key)
+            } else if key == "suggest" {
+              next.removeAll { $0 == "autoAdd" }
+            }
+            flags.wrappedValue = next
+          })
+      ).disabled(key == "autoAdd" && !state.extras.story.contains("suggest"))
+    }
+  }
+}
+
+@MainActor struct ModeOptions: View {
+  @ObservedObject var state: MacState
+
+  var body: some View {
+    DeepAnalysisModel(state: state)
     Section {
       DisclosureGroup("Base style") {
         BaseStyleFields(style: $state.extras.baseStyle, temporary: state.profile.isEmpty)
@@ -180,24 +201,26 @@ extension MacState {
     )
     .labelsHidden().frame(width: 92).textFieldStyle(.roundedBorder)
   }
+}
 
-  private func switches(_ labels: [(String, String)], _ flags: Binding<[String]>) -> some View {
-    ForEach(labels, id: \.0) { key, label in
-      Toggle(
-        label,
-        isOn: Binding(
-          get: { flags.wrappedValue.contains(key) },
-          set: { on in
-            var next = flags.wrappedValue.filter { $0 != key }
-            if on {
-              next.append(key)
-            } else if key == "suggest" {
-              next.removeAll { $0 == "autoAdd" }
-            }
-            flags.wrappedValue = next
-          })
-      ).disabled(key == "autoAdd" && !state.extras.story.contains("suggest"))
+/// Both switches of the learned screens, in Modes and in Screens.
+@MainActor struct ScreenSwitches: View {
+  @ObservedObject var state: MacState
+
+  var body: some View {
+    Toggle(isOn: $state.useScreens) {
+      Text("Use learned screens")
+      Text(
+        "Recognizes the pages saved for this game and keeps dialogue, choices and menus apart. Turn it off if texts end up joined or in the wrong place: each page is then read on its own.")
     }
+    Toggle(isOn: $state.deep) {
+      Text("Deep analysis · Learn new screens")
+      Text(
+        "A model looks at a picture of each new page, once, and saves where its parts are."
+          + (state.manual || state.onInput
+            ? "" : " In automatic modes, press Learn this screen in the bar below."))
+    }
+    .disabled(!state.useScreens)
   }
 }
 
@@ -207,9 +230,10 @@ extension MacState {
 
   var body: some View {
     Section {
-      if state.linked {
+      ScreenSwitches(state: state)
+      if state.deepActive && state.linked {
         Text("Uses the translation model.").foregroundStyle(.secondary)
-      } else {
+      } else if state.deepActive {
         RoleFields(
           choice: $state.reader,
           providers: [
@@ -218,13 +242,11 @@ extension MacState {
         ) { state.loadModels(.layout) }
       }
     } header: {
-      Text("Deep analysis")
-    } footer: {
-      Text(
-        "Looks at a new screen once and learns its zones, how to group them and their colors. From then on this Mac recognizes the screen on its own."
-      )
-      .foregroundStyle(.secondary)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      purpose(
+        "Screens and Deep analysis",
+        "Optional. Changes how text is grouped, where it goes and its colors, never the words. "
+          + (state.layoutCount == 1
+            ? "1 screen learned." : "\(state.layoutCount) screens learned."))
     }.disabled(state.active)
   }
 }

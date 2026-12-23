@@ -140,7 +140,9 @@ class Roles:
             if isinstance(remote, Remote):
                 remote.character_limit = limit
         self.analysis = select("analysis")
-        self.deep = config.get("deep") is True
+        # Without its learned screens, a game is grouped by the general rules and learns nothing.
+        self.screens = config.get("screens") is not False
+        self.deep = self.screens and config.get("deep") is True
         self.layout = select("layout") if self.deep else Role("")
         if self.deep and not self.layout.model:
             raise ValueError("Deep analysis needs a model")

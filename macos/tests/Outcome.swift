@@ -176,10 +176,11 @@ extension Check {
     try await pause(0.2)
     precondition(engine.feeds.isEmpty, "no parallel scans")
     release.signal()
-    try await pause(0.3)
-    precondition(engine.feeds.isEmpty && overlay() == nil, "no late result")
-    fire(readKey)
-    try await expect("manual retry", within: 2) { engine.feeds.count == 1 }
+    try await expect("the press is served after the late scan", within: 2) {
+      engine.feeds.count == 1
+    }
+    let text = (engine.feeds[0]["blocks"] as? [Message])?.first?["text"] as? String
+    precondition(text == "New", "no late result")
     state.stop()
     precondition(state.lastOutcome.isEmpty)
   }
@@ -213,8 +214,8 @@ extension Check {
       engine.loading = false
       state.manual = false
       precondition(!state.accurateOCR)
-      state.accurateOCR = choice
       state.warm = {}
+      state.accurateOCR = choice
       state.scan = { _, _, _, _, _, accurate, _ in
         precondition(accurate == choice)
         return WindowOCR.Result(timedOut: true)
@@ -285,6 +286,13 @@ extension Check {
     fire(readKey)
     try await expect("third reading", within: 5) { engine.feeds.count == 3 }
     try await pause(0.4)
+    precondition(state.statusBadge.busy)
+    let pauses = engine.count("pause")
+    engine.reading = ["unchanged": true]
+    fire(readKey)
+    try await expect("compared", within: 2) { engine.feeds.count == 4 }
+    try await pause(0.2)
+    precondition(engine.count("pause") == pauses, "a press does not cancel a translation")
     engine.reading = answer("ready", raw: 2, kept: 1, shown: 1)
     try await expect("late translation", within: 2) { overlay() != nil }
     engine.reading = ["unchanged": true]

@@ -1,5 +1,16 @@
 import Foundation
 
+let providerNames = [
+  "joint": "Combine with translation", "codex": "Codex CLI", "claude-code": "Claude Code CLI",
+  "local": "On this Mac",
+  "google": "Google Translate · Cloud API",
+  "gemini": "Google Gemini",
+  "claude": "Anthropic Claude",
+  "openai": "OpenAI",
+  "compatible": "OpenAI-compatible",
+  "off": "Off",
+]
+
 struct MacChoice {
   var provider: String
   var effort = ""
@@ -8,6 +19,10 @@ struct MacChoice {
   var base = ""
   var models: [String] = []
   var remote: Bool { !["off", "local", "joint"].contains(provider) }
+  /// The service and the model, as in the activity.
+  var label: String {
+    (providerNames[provider] ?? provider) + (model.isEmpty ? "" : " · " + model)
+  }
   var extraEfforts: Bool {
     (provider == "openai" && model == "gpt-6-luna")
       || (provider == "claude" && model == "claude-haiku-5-5")

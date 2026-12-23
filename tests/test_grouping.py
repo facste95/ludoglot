@@ -20,6 +20,13 @@ def joined(*texts: str) -> list[str]:
 
 
 class ParagraphsTest(unittest.TestCase):
+    def test_a_stressed_word_does_not_open_a_list_item(self) -> None:
+        self.assertEqual(
+            joined("2.- This is a very strange and quite", "*very* mysterious thing to say."),
+            ["2.- This is a very strange and quite *very* mysterious thing to say."],
+        )
+        self.assertEqual(len(joined("* Take the silver key", "* Leave it on the table")), 2)
+
     def test_a_dialogue_is_one_block_for_each_speaker(self) -> None:
         self.assertEqual(
             joined(

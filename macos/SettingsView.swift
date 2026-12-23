@@ -1,16 +1,7 @@
 import SwiftUI
 
 private let startDelay = 5
-private let providerNames = [
-  "joint": "Combine with translation", "codex": "Codex CLI", "claude-code": "Claude Code CLI",
-  "local": "On this Mac",
-  "google": "Google Translate · Cloud API",
-  "gemini": "Google Gemini",
-  "claude": "Anthropic Claude",
-  "openai": "OpenAI",
-  "compatible": "OpenAI-compatible",
-  "off": "Off",
-]
+private let consentNote = " · Until you quit or change these settings. Charges may apply."
 
 @MainActor
 struct SettingsView: View {
@@ -33,9 +24,6 @@ struct SettingsView: View {
       SessionBar(state: state)
     }
     .frame(minWidth: 760, idealWidth: 840, minHeight: 590, idealHeight: 660)
-    .onChange(of: state.active) { _, active in
-      if !active { state.offline = false }
-    }
   }
 
   @ViewBuilder private var content: some View {
@@ -108,7 +96,7 @@ private struct SessionBar: View {
         if state.needsImages {
           Toggle(
             "Send pictures and text of new screens to " + destination(state.effectiveReader)
-              + " · This session only. Charges may apply.", isOn: $state.imageConsent)
+              + consentNote, isOn: $state.imageConsent)
         }
       }
       HStack(spacing: 12) {
@@ -148,7 +136,18 @@ private struct SessionBar: View {
           .controlSize(.large)
           .help("Hides the translations and stops the text recognition. " + state.label(.overlay))
         }
+        Button {
+          state.showActivity.toggle()
+        } label: {
+          Label("Activity", systemImage: "list.bullet.rectangle")
+        }
+        .controlSize(.large)
+        .help(state.showActivity ? "Hide what Ludoglot is doing" : "Show what Ludoglot is doing")
         action
+      }
+      if state.showActivity {
+        Divider()
+        ActivityList(log: state.activity)
       }
     }
     .toggleStyle(.checkbox)
@@ -183,7 +182,7 @@ private struct SessionBar: View {
         (state.translation.provider == "google" && !state.effectiveAnalysis.remote
           ? "Send recognized text to " : "Send text, glossary and context to ")
           + Array(Set(services)).sorted().joined(separator: ", ")
-          + " · This session only. Charges may apply.")
+          + consentNote)
     }
   }
 
@@ -366,51 +365,43 @@ private struct GamePane: View {
 
   private var reading: some View {
     Section("Reading") {
-      Picker(selection: $state.reading) {
-        Text("Manual").tag("manual")
-        Text("On input").tag("input")
-        Section("Automatic") {
-          Text("Fast").tag("fast")
-          Text("Balanced").tag("balanced")
-          Text("Power saver").tag("eco")
-          if state.activePreset == nil { Text("Custom").tag("custom") }
+      Picker("When to translate", selection: $state.reading) {
+        option("manual", "Manual", "Only when you press \(state.readLabel). Press again on a new page.")
+        option("input", "On input", "After each key, click or controller button. For dialogue and menus.")
+        option(
+          "fast", "Automatic · Fast",
+          "Looks at the window every 0.15 seconds. For subtitles. Uses the most power.")
+        option("balanced", "Automatic · Balanced", "Looks every 0.35 seconds. For most games.")
+        option(
+          "eco", "Automatic · Power saver",
+          "Looks once a second and sends fewer requests. Text appears a little later.")
+        if state.reading == "custom" {
+          option("custom", "Automatic · Custom", "Uses the times you set in Modes.")
         }
-      } label: {
-        Text("Reading preset")
+      }
+      .pickerStyle(.radioGroup)
+      if !state.manual {
+        Toggle(isOn: delayed) {
+          Text("Wait \(startDelay) seconds")
+          Text("Time to return to the game after starting.")
+        }
+      }
+      Toggle(isOn: $state.showStatus) {
+        Text("Show status over the game")
         Text(
-          state.manual
-            ? "Reads only when you press the shortcut."
-            : state.onInput
-              ? "Reads after each key, click or controller button."
-              : "Reads continuously. Adjust the timing in Modes.")
-      }
-      LabeledContent {
-        Text(state.manual || state.onInput ? state.label(.translate) : state.label(.overlay))
-      } label: {
-        Text(state.manual || state.onInput ? "Translate now" : "Turn reading off or on")
-        Text("Change the combinations in Shortcuts.")
-      }
-      Toggle(isOn: $state.deep) {
-        Text("Deep analysis")
-        Text(
-          "An AI model learns each new screen once: its zones, how to group them and their colors. "
-            + (state.manual || state.onInput
-              ? "" : "In automatic modes, press Learn this screen in the bar below. ")
-            + "Choose it in Modes." + layouts)
-      }
-      Toggle(isOn: delayed) {
-        Text("Wait \(startDelay) seconds")
-        Text("Time to return to the game after starting.")
+          "A small symbol at the top right while a page is translated, or the reason why it is not.")
       }
     }
   }
 
-  private var layouts: String {
-    switch state.layoutCount {
-    case 0: ""
-    case 1: " 1 screen learned."
-    default: " \(state.layoutCount) screens learned."
+  private func option(_ tag: String, _ name: String, _ detail: String) -> some View {
+    VStack(alignment: .leading, spacing: 1) {
+      Text(name)
+      Text(detail).font(.callout).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
+    .padding(.bottom, 4)
+    .tag(tag)
   }
 
   private var languages: [(key: String, value: String)] {
@@ -435,7 +426,7 @@ private struct ModesPane: View {
   var body: some View {
     Form {
       Group {
-        Section("Translation") {
+        Section {
           RoleFields(
             choice: $state.translation,
             providers: [
@@ -455,9 +446,13 @@ private struct ModesPane: View {
           if state.canLink {
             Toggle("Use this model for every task", isOn: $state.linked)
           }
+        } header: {
+          purpose("Translation", "Always needed. Translates the text read in the window.")
         }
-        if !state.linked {
-          Section {
+        Section {
+          if state.linked {
+            Text("Uses the translation model.").foregroundStyle(.secondary)
+          } else {
             RoleFields(
               choice: $state.analysis,
               providers: [
@@ -466,11 +461,15 @@ private struct ModesPane: View {
               local: state.models.filter { $0.id != "hy-mt3" && $0.id != "gemma-vision" },
               busy: state.busy
             ) { state.loadModels(.analysis) }
-          } header: {
-            Text("Context analysis")
-          } footer: {
-            Text(analysisNote)
-              .foregroundStyle(.secondary)
+          }
+          if state.effectiveAnalysis.provider != "off" { ContextOptions(state: state) }
+        } header: {
+          purpose(
+            "Context analysis",
+            "Optional. Changes the words. A model takes notes on characters, places and the current scene, so that names and tone stay the same from one line to the next.")
+        } footer: {
+          if state.translation.provider == "local", state.analysis.provider == "local" {
+            Text("Different local models need more memory.").foregroundStyle(.secondary)
               .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
@@ -480,13 +479,6 @@ private struct ModesPane: View {
       installation.disabled(state.active)
     }
     .formStyle(.grouped)
-  }
-
-  private var analysisNote: String {
-    if state.translation.provider == "local", state.analysis.provider == "local" {
-      return "Different local models need more memory."
-    }
-    return "Optional. Summarizes the scene to guide future translations."
   }
 
   @ViewBuilder private var installation: some View {
@@ -642,6 +634,15 @@ private struct ModelPicker: View {
       }
       ForEach(options, id: \.id) { Text($0.label).tag($0.id) }
     }
+  }
+}
+
+/// The title of a mode, with what it is for.
+@MainActor func purpose(_ title: String, _ detail: String) -> some View {
+  VStack(alignment: .leading, spacing: 2) {
+    Text(title)
+    Text(detail).font(.callout).fontWeight(.regular).foregroundStyle(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 

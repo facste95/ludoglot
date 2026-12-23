@@ -26,14 +26,15 @@ extension Check {
     let simple = try await labels()
     precondition(
       simple.contains("modes") && !simple.contains("analysis and timing"), "mode navigation")
-    precondition(!simple.contains("narrative analysis") && !simple.contains("deep analysis"))
+    precondition(!simple.contains("what to keep track of"))
+    precondition(simple.contains("context analysis") && simple.contains("deep analysis"), simple)
     state.translation.model = "gemma4-e2b"
     state.linked = true
     state.manual = true
     state.deep = true
     let linked = try await labels()
     precondition(
-      linked.contains("narrative analysis") && linked.contains("deep analysis"),
+      linked.contains("what to keep track of") && linked.contains("deep analysis"),
       "the single model still has its narrative options and learns layouts")
   }
 

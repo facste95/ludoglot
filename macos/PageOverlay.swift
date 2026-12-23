@@ -466,13 +466,7 @@ import AppKit
     backing: .buffered, defer: false)
   private let canvas = TranslationCanvas()
   init() {
-    panel.level = .floating
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-    panel.ignoresMouseEvents = true
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = false
-    panel.sharingType = .none
+    panel.passThrough()
     panel.contentView = canvas
   }
   var visible: Bool { panel.isVisible }

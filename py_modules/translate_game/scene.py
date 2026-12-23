@@ -197,7 +197,9 @@ class Scene:
         self.roles = roles
         self.save = save
         self.layouts = Layouts(
-            roles.image if roles.deep else None, path, roles.timing.get("layout", [0, 90])[1]
+            roles.image if roles.deep else None,
+            path if roles.screens else None,
+            roles.timing.get("layout", [0, 90])[1],
         )
         pause = roles.timing.get("translation", [0])[0] / 1000
         self.live = Live(

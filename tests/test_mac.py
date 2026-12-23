@@ -352,4 +352,19 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await self.ok("stop")
         saved = await self.ok("profile", profile=GAME, target="it")
         self.assertEqual((saved["layouts"], saved["options"]["deep"]), (1, True))
+        # With the screens off, the saved one is neither used nor lost, and no picture is asked for.
+        await self.ok(
+            "start",
+            offline=True,
+            profile=GAME,
+            target="it",
+            model="hy-mt3",
+            ai={**config, "screens": False},
+        )
+        reply = await self.ok("feed", **page)
+        self.assertNotIn("layout", reply)
+        self.assertIsNot(reply.get("picture"), True)
+        await self.ok("stop")
+        saved = await self.ok("profile", profile=GAME, target="it")
+        self.assertEqual((saved["layouts"], saved["options"]["screens"]), (1, False))
         self.assertNotIn(TOKEN, str(saved))

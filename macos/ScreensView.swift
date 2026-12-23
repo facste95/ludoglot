@@ -57,6 +57,8 @@ struct LearnedScreen: Identifiable {
 @MainActor struct ScreensPane: View {
   @ObservedObject var state: MacState
   @State private var forgetting: LearnedScreen?
+  @State private var forgettingAll = false
+  @State private var open: Set<UUID> = []
 
   var body: some View {
     Group {
@@ -68,12 +70,6 @@ struct LearnedScreen: Identifiable {
         ContentUnavailableView(
           "Translation active", systemImage: "rectangle.3.group",
           description: Text("Stop translation to change the learned screens."))
-      } else if state.screens.isEmpty {
-        ContentUnavailableView(
-          "No screens learned yet", systemImage: "rectangle.3.group",
-          description: Text(
-            "Turn on Deep analysis in Window. Each new menu or dialogue you translate is learned once and appears here."
-          ))
       } else {
         list
       }
@@ -85,29 +81,52 @@ struct LearnedScreen: Identifiable {
 
   private var list: some View {
     Form {
-      ForEach(state.screens) { screen in
-        Section {
-          let item = binding(screen)
-          TextField("Name", text: item.name, prompt: Text("For example, Pause menu"))
-          ZoneMap(zones: screen.zones).frame(height: 150)
-          Toggle(isOn: item.skip) {
-            Text("Do not translate this screen")
-            Text("Useful for maps, loading screens or action phases.")
-          }
-          if !screen.skip {
-            DisclosureGroup("Zones · \(screen.zones.count)") {
-              ForEach(screen.zones.indices, id: \.self) { i in
-                ZoneFields(
-                  number: i + 1,
-                  zone: Binding(
-                    get: { i < item.wrappedValue.zones.count ? item.wrappedValue.zones[i] : screen.zones[i] },
-                    set: { if i < item.wrappedValue.zones.count { item.wrappedValue.zones[i] = $0 } }))
-              }
+      Section {
+        ScreenSwitches(state: state)
+        if state.deepActive && state.effectiveReader.provider == "off" {
+          Label("Choose its model in Modes.", systemImage: "exclamationmark.triangle")
+        }
+      } header: {
+        purpose(
+          "Screens of this game",
+          "A screen is a kind of page, such as the main menu or a dialogue. Ludoglot saves where its parts are, without text or pictures.")
+      }
+      Section {
+        if state.screens.isEmpty {
+          Text("None yet. With Deep analysis on, each new page you translate appears here.")
+            .foregroundStyle(.secondary)
+        }
+        ForEach(state.screens) { screen in
+          DisclosureGroup(
+            isExpanded: Binding(
+              get: { open.contains(screen.id) },
+              set: { if $0 { open.insert(screen.id) } else { open.remove(screen.id) } })
+          ) {
+            details(screen)
+          } label: {
+            LabeledContent(screen.name.isEmpty ? "Unnamed screen" : screen.name) {
+              Text(
+                screen.skip
+                  ? "Not translated"
+                  : screen.zones.count == 1 ? "1 zone" : "\(screen.zones.count) zones")
             }
           }
-          Button("Forget this screen…", role: .destructive) { forgetting = screen }
-        } header: {
-          Text(screen.name.isEmpty ? "Unnamed screen" : screen.name)
+        }
+      } header: {
+        HStack {
+          Text("Learned · \(state.screens.count)")
+          Spacer()
+          Button("Forget all…", role: .destructive) { forgettingAll = true }
+            .disabled(state.screens.isEmpty)
+            .alert("Forget every screen of this game?", isPresented: $forgettingAll) {
+              Button("Forget all", role: .destructive) {
+                state.screens = []
+                state.saveScreens()
+              }
+              Button("Cancel", role: .cancel) {}
+            } message: {
+              Text("Their zones and colors are deleted. Deep analysis can learn them again.")
+            }
         }
       }
     }
@@ -125,6 +144,26 @@ struct LearnedScreen: Identifiable {
     } message: { _ in
       Text("Its zones and colors are deleted. Deep analysis can learn it again.")
     }
+  }
+
+  @ViewBuilder private func details(_ screen: LearnedScreen) -> some View {
+    let item = binding(screen)
+    TextField("Name", text: item.name, prompt: Text("For example, Pause menu"))
+    ZoneMap(zones: screen.zones).frame(height: 150)
+    Toggle(isOn: item.skip) {
+      Text("Do not translate this screen")
+      Text("Useful for maps, loading screens or action phases.")
+    }
+    if !screen.skip {
+      ForEach(screen.zones.indices, id: \.self) { i in
+        ZoneFields(
+          number: i + 1,
+          zone: Binding(
+            get: { i < item.wrappedValue.zones.count ? item.wrappedValue.zones[i] : screen.zones[i] },
+            set: { if i < item.wrappedValue.zones.count { item.wrappedValue.zones[i] = $0 } }))
+      }
+    }
+    Button("Forget this screen…", role: .destructive) { forgetting = screen }
   }
 
   private func binding(_ screen: LearnedScreen) -> Binding<LearnedScreen> {

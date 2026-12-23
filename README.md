@@ -19,7 +19,7 @@ Ludoglot reads the English text of an offline game, translates it and writes it 
 - **Reads when you want.** On command, after every button press, or at regular intervals.
 - **Recognizes screens.** With **Deep analysis**, a model learns the layout of a screen once. After that, your device recognizes it on its own.
 - **Respects your terms.** Each game has a glossary for names, places and words to leave untranslated.
-- **Accepts other services.** Google Translate, Gemini, Claude, OpenAI, compatible servers such as Ollama, and the `codex` and `claude` CLIs. They are optional and ask for consent in every session.
+- **Accepts other services.** Google Translate, Gemini, Claude, OpenAI, compatible servers such as Ollama, and the `codex` and `claude` CLIs. They are optional and always ask for consent first.
 
 It translates from English to Italian, Spanish, French, German, Portuguese, Dutch, Polish, Turkish, Japanese and Korean. The interface is in English.
 
