@@ -5,6 +5,9 @@ dark panel disappears as soon as another part of the screen is bright. Here ever
 stretched around its own background and becomes dark ink on light paper.
 """
 
+import struct
+from zlib import compress, crc32
+
 SCALE = 2  # What double() does to each side.
 BOX = slice(6, 10)  # Left, top, width and height among the columns of a TSV row.
 TILE_WIDTH, TILE_HEIGHT = 80, 40
@@ -129,3 +132,21 @@ def restore(tsv: str) -> str:
             cells[BOX] = map(str, box)
         rows.append("\t".join(cells))
     return "\n".join(rows)
+
+
+def png(rgb: bytes, width: int, height: int) -> bytes:
+    """Encode quickly rather than tightly: the picture only goes to the panel."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc32(kind + data))
+
+    row = width * 3
+    rows = b"".join(b"\0" + rgb[start : start + row] for start in range(0, height * row, row))
+    return b"".join(
+        (
+            b"\x89PNG\r\n\x1a\n",
+            chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)),
+            chunk(b"IDAT", compress(rows, 1)),
+            chunk(b"IEND", b""),
+        )
+    )

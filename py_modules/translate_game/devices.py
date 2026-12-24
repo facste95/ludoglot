@@ -1,12 +1,16 @@
-"""Passive Linux input for offline sessions and an explicit, time-limited shortcut recording."""
+"""Passive input for offline sessions and an explicit, time-limited shortcut recording."""
 
+import asyncio
 import os
 import struct
-from collections.abc import Iterator, Mapping, Sequence
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fcntl import ioctl
 from pathlib import Path
 from typing import Any
+
+from . import pad
 
 EVENT = struct.Struct("@llHHi")  # Linux input_event uses two native longs for timeval.
 EV_KEY = 1
@@ -42,6 +46,11 @@ PAD = {
 }
 LEGACY = {"upper": [44, 45], "lower": [32, 33], "panel": []}
 MAX_KEYS = 4
+SCAN_SECONDS = 1.0
+# The kernel keeps a quarter of a second of the pad, less than a late heartbeat.
+DRAIN_SECONDS = 0.05
+# The pad and its virtual copy, made by Steam, report the same press.
+ECHO_SECONDS = 0.5
 
 
 def allowed(code: int) -> bool:
@@ -79,11 +88,41 @@ class _Device:
     inode: int
     held: set[int] = field(default_factory=set)
     tail: bytes = b""
+    pad: bool = False
+    pressed: int | None = None
+    queue: list[tuple[int, int]] = field(default_factory=list)
+
+    def drain(self) -> None:
+        """Turn the waiting reports of the pad into events. Raises when it is gone."""
+        for _ in range(pad.REPORTS_KEPT):
+            try:
+                report = os.read(self.fd, pad.REPORT_BYTES)
+            except BlockingIOError:
+                return
+            if not report:
+                raise OSError("Pad disconnected")
+            pressed = pad.buttons(report)
+            if pressed is None or pressed == self.pressed:
+                continue
+            if self.pressed is None:
+                # Already down before listening: part of a combination, but not a press.
+                self.held.update(code for code, _ in pad.changes(0, pressed))
+            else:
+                self.queue += pad.changes(self.pressed, pressed)
+            self.pressed = pressed
 
 
 class Devices:
-    def __init__(self, root: Path = Path("/dev/input")) -> None:
+    def __init__(
+        self,
+        root: Path = Path("/dev/input"),
+        pads: Callable[[], Iterable[Path]] = lambda: (),
+    ) -> None:
         self.root = root
+        self._pads = pads
+        self._scanned = 0.0
+        self._fired: dict[str, tuple[float, bool]] = {}
+        self._drainer: asyncio.Task[None] | None = None
         self._open: dict[Path, _Device] = {}
         self._recording: _Device | None = None
 
@@ -98,14 +137,42 @@ class Devices:
         os.close(device.fd)
 
     def close(self) -> None:
+        self._scanned = 0.0
+        if self._drainer:
+            self._drainer.cancel()
+            self._drainer = None
         for path in list(self._open):
             self._drop(path)
+
+    def refresh(self) -> None:
+        """Look for devices at most once a second, and follow the pad between two polls."""
+        now = time.monotonic()
+        if self._scanned and now - self._scanned < SCAN_SECONDS:
+            return
+        self._scanned = now
+        self.scan()
+        if self._drainer is None and any(device.pad for device in self._open.values()):
+            self._drainer = asyncio.create_task(self._follow())
+
+    async def _follow(self) -> None:
+        while True:
+            self._drain()
+            await asyncio.sleep(DRAIN_SECONDS)
+
+    def _drain(self) -> None:
+        for path, device in list(self._open.items()):
+            if device.pad:
+                try:
+                    device.drain()
+                except OSError:
+                    self._drop(path)
 
     def scan(self) -> None:
         """Hotplug can reuse the same event number for a different device."""
         found = {}
         try:
-            for path in self.root.glob("event[0-9]*"):
+            pads = set(self._pads())
+            for path in (*self.root.glob("event[0-9]*"), *pads):
                 try:
                     found[path] = path.stat().st_ino
                 except OSError:
@@ -123,6 +190,9 @@ class Devices:
                 fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
             except OSError:
                 continue  # Permissions belong to the desktop session.
+            if path in pads:
+                self._open[path] = _Device(fd, "Steam Deck", inode, pad=True)
+                continue
             try:
                 name = ioctl(fd, EVIOCGNAME, bytes(256)).split(b"\0")[0].decode(errors="replace")
             except OSError:
@@ -130,7 +200,13 @@ class Devices:
             self._open[path] = _Device(fd, name, inode)
 
     def _events(self) -> Iterator[tuple[_Device, int, int]]:
+        self._drain()
         for path, device in list(self._open.items()):
+            if device.pad:
+                queue, device.queue = device.queue, []
+                for code, value in queue:
+                    yield device, code, value
+                continue
             # Bound work per heartbeat even for a fast mouse or gyro.
             for _ in range(8):
                 try:
@@ -157,6 +233,7 @@ class Devices:
         Each action can have several combinations, for example one of a keyboard and one of a pad.
         """
         result = Input()
+        now = time.monotonic()
         used = {code for chords in shortcuts.values() for chord in chords for code in chord}
         for device, code, down in self._events():
             if not allowed(code):
@@ -171,7 +248,11 @@ class Devices:
             if code in used:
                 device.held.add(code)
                 for action, chords in shortcuts.items():
-                    if any(code in chord and device.held.issuperset(chord) for chord in chords):
+                    if not any(code in c and device.held.issuperset(c) for c in chords):
+                        continue
+                    fired, by_pad = self._fired.get(action, (0.0, device.pad))
+                    if by_pad == device.pad or now - fired >= ECHO_SECONDS:
+                        self._fired[action] = now, device.pad
                         result.actions.add(action)
         return result
 

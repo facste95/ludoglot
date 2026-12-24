@@ -3,24 +3,21 @@
 import asyncio
 import json
 import os
-import signal
 from asyncio.subprocess import DEVNULL, PIPE, Process
 from collections.abc import Coroutine, Sequence
+from pathlib import Path
 from typing import Any
 
 from .ocr_image import mean
+from .screen_reader import HEIGHT, REPLY, WIDTH
 
-WIDTH, HEIGHT = 1280, 800
 BAND_HEIGHT = 240
 TOP = {"top": 0, "middle": 280, "bottom": 560}
 FRAME_BYTES = WIDTH * BAND_HEIGHT
 RGB_CHANNELS = 3
-ROW_ALIGNMENT = 4  # GStreamer pads the rows of raw video to a multiple of this many bytes.
+SCREEN_BYTES = WIDTH * HEIGHT * RGB_CHANNELS
 EXIT_TIMEOUT = 1.5
 PROBE_TIMEOUT = 3
-RESUME_DISCARD_FRAMES = 2
-RATE = 4  # Frames per second of a continuous reading.
-MANUAL_RATE = 12  # A one-shot reading waits for the discarded frames, so they must be short.
 
 
 def _header(width: int, height: int) -> bytes:
@@ -133,8 +130,96 @@ async def _probe() -> str:
         await terminate(proc)
 
 
+class Screen:
+    """The only reader of the screen, shared by every session until the plugin is unloaded."""
+
+    def __init__(self) -> None:
+        self._process: Process | None = None
+        self._pump: asyncio.Task[None] | None = None
+        self._opening: asyncio.Task[None] | None = None
+        self._waiting: dict[int, asyncio.Future[bytes]] = {}
+        self._last = 0
+
+    async def _launch(self) -> Process:
+        # Without a parent-death signal: an abrupt end is what can crash Gamescope. The reader
+        # leaves by itself when its input ends.
+        return await asyncio.create_subprocess_exec(
+            "/usr/bin/python3",
+            "-I",
+            str(Path(__file__).with_name("screen_reader.py")),
+            await _source(),
+            env=child_env(),
+            stdin=PIPE,
+            stdout=PIPE,
+            stderr=DEVNULL,
+            limit=SCREEN_BYTES,
+        )
+
+    async def _open(self) -> None:
+        try:
+            process = await self._launch()
+        except OSError as exc:
+            raise RuntimeError("Could not read the screen") from exc
+        if process.stdout is None or process.stdin is None:
+            raise RuntimeError("No video stream")
+        self._process = process
+        self._pump = asyncio.create_task(self._receive(process.stdout))
+
+    async def _receive(self, stream: asyncio.StreamReader) -> None:
+        try:
+            while True:
+                (number,) = REPLY.unpack(await stream.readexactly(REPLY.size))
+                pixels = await stream.readexactly(SCREEN_BYTES)
+                waiting = self._waiting.pop(number, None)
+                if waiting and not waiting.done():
+                    waiting.set_result(pixels)
+        except (asyncio.IncompleteReadError, OSError):
+            pass
+        finally:
+            for waiting in self._waiting.values():
+                if not waiting.done():
+                    waiting.set_exception(RuntimeError("Capture interrupted"))
+            self._waiting.clear()
+
+    async def request(self) -> asyncio.Future[bytes]:
+        """Ask for a frame produced from now on, as RGB pixels of the whole screen."""
+        process = self._process
+        if process is None or process.returncode is not None or not self._pump or self._pump.done():
+            if self._opening is None or self._opening.done():
+                self._opening = asyncio.create_task(self._open())
+            # A cancelled reading must not leave a reader half open.
+            await asyncio.shield(self._opening)
+            process = self._process
+        if process is None or process.stdin is None:
+            raise RuntimeError("Capture interrupted")
+        self._last = (self._last + 1) % 2**32
+        waiting: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+        self._waiting[self._last] = waiting
+        process.stdin.write(REPLY.pack(self._last))
+        return waiting
+
+    async def _shutdown(self) -> None:
+        if self._opening and not self._opening.done():
+            await asyncio.gather(self._opening, return_exceptions=True)
+        process, self._process = self._process, None
+        if process is None:
+            return
+        if process.stdin:
+            process.stdin.close()
+        try:
+            await asyncio.wait_for(process.wait(), EXIT_TIMEOUT)
+        except TimeoutError:
+            await terminate(process)
+        if self._pump:
+            self._pump.cancel()
+            await asyncio.gather(self._pump, return_exceptions=True)
+
+    async def close(self) -> None:
+        await finish_cleanup(self._shutdown())
+
+
 class Capture:
-    """One reader per session. Pausing keeps the PipeWire client connected.
+    """What one session reads of the screen.
 
     The band is a key of TOP, "whole", or "custom" with an area. The area is
     [x, y, width, height] as fractions of the screen.
@@ -145,143 +230,53 @@ class Capture:
         self,
         band: str,
         *,
+        screen: Screen,
         area: Sequence[float] | None = None,
         color: bool = False,
-        rate: int = RATE,
     ) -> None:
         self._left, self._top, self._width, self._height = rectangle(band, area)
         self.rgb = b""
+        self._screen = screen
         self._color = color
-        self._rate = rate
-        self._row_bytes = self._width * (RGB_CHANNELS if color else 1)
-        self._stride = -(-self._row_bytes // ROW_ALIGNMENT) * ROW_ALIGNMENT
-        self._frame_bytes = self._stride * self._height
-        self._process: Process | None = None
-        self._paused = False
-        self._lock = asyncio.Lock()
-        self._pump: asyncio.Task[None] | None = None
-        self._available = asyncio.Event()
-        self._latest: bytes | None = None
-        self._skip = 0
+        self._epoch = 0
+        self._waiting: asyncio.Future[bytes] | None = None
 
     @property
     def size(self) -> tuple[int, int]:
         """Width and height in pixels of the frames that read() returns."""
         return self._width, self._height
 
-    def _unpadded(self, pixels: bytes) -> bytes:
-        if self._stride == self._row_bytes:
+    def _cropped(self, pixels: bytes) -> bytes:
+        if self.size == (WIDTH, HEIGHT):
             return pixels
+        row, stride = self._width * RGB_CHANNELS, WIDTH * RGB_CHANNELS
+        first = self._top * stride + self._left * RGB_CHANNELS
         return b"".join(
-            pixels[start : start + self._row_bytes]
-            for start in range(0, self._frame_bytes, self._stride)
+            pixels[start : start + row]
+            for start in range(first, first + self._height * stride, stride)
         )
-
-    async def _open(self) -> Process:
-        serial = await _source()
-        right = WIDTH - self._left - self._width
-        bottom = HEIGHT - self._top - self._height
-        pixel_format = "RGB" if self._color else "GRAY8"
-        pipeline = (
-            f"pipewiresrc target-object={serial} keepalive-time=250 do-timestamp=true "
-            "stream-properties=p,node.dont-fallback=(string)true "
-            f"! videorate drop-only=true ! video/x-raw,framerate={self._rate}/1 "
-            "! videoscale add-borders=false ! videoconvert "
-            f"! video/x-raw,format={pixel_format},width={WIDTH},height={HEIGHT},pixel-aspect-ratio=1/1 "
-            f"! videocrop left={self._left} right={right} top={self._top} bottom={bottom} "
-            "! fdsink fd=1 sync=false"
-        )
-        return await asyncio.create_subprocess_exec(
-            "/usr/bin/setpriv",
-            "--pdeathsig",
-            "KILL",
-            "/usr/bin/gst-launch-1.0",
-            "-q",
-            *pipeline.split(),
-            env=child_env(),
-            stdout=PIPE,
-            stderr=DEVNULL,
-            limit=self._frame_bytes,
-        )
-
-    async def _drain(self, stream: asyncio.StreamReader) -> None:
-        # Keep draining while OCR works. Store only the newest complete frame.
-        try:
-            while True:
-                pixels = await stream.readexactly(self._frame_bytes)
-                if self._paused:
-                    continue
-                if self._skip:
-                    self._skip -= 1
-                    continue
-                self._latest = pixels
-                self._available.set()
-        except (asyncio.IncompleteReadError, OSError):
-            self._latest = None
-        finally:
-            self._available.set()
 
     async def read(self) -> bytes:
-        async with self._lock:
-            if self._process is None:
-                try:
-                    self._process = await self._open()
-                except OSError as exc:
-                    raise RuntimeError("Could not start GStreamer") from exc
-                if self._process.stdout is None:
-                    raise RuntimeError("No video stream")
-                self._available.clear()
-                self._pump = asyncio.create_task(self._drain(self._process.stdout))
-            if self._process.returncode is not None or self._pump is None or self._pump.done():
-                raise RuntimeError("Capture interrupted")
-            if self._paused:
-                # A partially written frame can finish after SIGCONT. Also discard
-                # any in-flight conversion instead of waiting for a gap in input.
-                self._skip = RESUME_DISCARD_FRAMES
-                self._paused = False
-                self._available.clear()
-                try:
-                    self._process.send_signal(signal.SIGCONT)
-                except ProcessLookupError as exc:
-                    raise RuntimeError("Capture interrupted") from exc
-        await self._available.wait()
-        if self._latest is None or self._paused:
+        epoch = self._epoch
+        waiting = await self._screen.request()
+        if epoch != self._epoch:
+            waiting.cancel()
             raise RuntimeError("Capture interrupted")
-        self._available.clear()
-        pixels, self._latest = self._unpadded(self._latest), None
+        self._waiting = waiting
+        pixels = self._cropped(await waiting)
+        if epoch != self._epoch:
+            raise RuntimeError("Capture interrupted")
         if self._color:
             self.rgb = pixels
-            # Red and green together. Green alone would lose red text on a dark panel.
-            pixels = mean(pixels[::RGB_CHANNELS], pixels[1::RGB_CHANNELS])
-        return _header(*self.size) + pixels
+        # Red and green together. Green alone would lose red text on a dark panel.
+        return _header(*self.size) + mean(pixels[::RGB_CHANNELS], pixels[1::RGB_CHANNELS])
 
     async def pause(self) -> None:
-        async with self._lock:
-            self.rgb = b""
-            if self._process and self._process.returncode is None and not self._paused:
-                self._process.send_signal(signal.SIGSTOP)
-                self._paused = True
-                self._latest = None
-                self._available.set()
-
-    async def _shutdown(self) -> None:
-        async with self._lock:
-            proc = self._process
-            if proc is None:
-                return
-            if self._pump:
-                self._pump.cancel()
-                await asyncio.gather(self._pump, return_exceptions=True)
-            self._latest = None
-            self.rgb = b""
-            self._available.set()
-            try:
-                if self._paused and proc.returncode is None:
-                    proc.send_signal(signal.SIGCONT)
-            finally:
-                await terminate(proc)
-                self._paused = False
-                self._process = None
+        """Interrupt the reading in progress. The stream is already idle between readings."""
+        self.rgb = b""
+        self._epoch += 1
+        if self._waiting and not self._waiting.done():
+            self._waiting.set_exception(RuntimeError("Capture interrupted"))
 
     async def close(self) -> None:
-        await finish_cleanup(self._shutdown())
+        await self.pause()

@@ -1,71 +1,8 @@
-import asyncio
-import sys
 import unittest
-from asyncio.subprocess import Process
-from typing import Any
-from unittest import mock
 
-from translate_game.capture import FRAME_BYTES, HEADER, Capture
 from translate_game.panels import spread
 from translate_game.region import lines
 from translate_game.scene import _lines
-
-TIMEOUT = 3
-RGB_PIXEL = b"\x0a\x80\xf0"
-GRAY_PIXEL = b"\x55"
-# Stands in for GStreamer: it writes the pixel format that the pipeline asks for.
-SOURCE = f"""
-import sys, time
-rgb = any("format=RGB," in argument for argument in sys.argv)
-while True:
-    sys.stdout.buffer.write(({RGB_PIXEL!r} if rgb else {GRAY_PIXEL!r}) * {FRAME_BYTES})
-    sys.stdout.buffer.flush()
-    time.sleep(1 / 30)
-"""
-
-
-class ColorCaptureTest(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self) -> None:
-        launch = asyncio.create_subprocess_exec
-
-        async def fake_launch(*command: str, **options: Any) -> Process:
-            return await launch(sys.executable, "-c", SOURCE, *command, **options)
-
-        for target, replacement in (
-            ("translate_game.capture._source", mock.AsyncMock(return_value="42")),
-            ("translate_game.capture.asyncio.create_subprocess_exec", fake_launch),
-        ):
-            patcher = mock.patch(target, replacement)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def open(self, *, color: bool) -> Capture:
-        capture = Capture("middle", color=color)
-        self.addAsyncCleanup(capture.close)
-        return capture
-
-    async def test_color_frame_comes_with_its_grayscale_for_ocr(self) -> None:
-        capture = self.open(color=True)
-        self.assertEqual(capture.rgb, b"")
-        for _ in range(2):  # The second frame shows that frames stay aligned.
-            frame = await asyncio.wait_for(capture.read(), TIMEOUT)
-            self.assertEqual(frame, HEADER + b"\x45" * FRAME_BYTES)
-            self.assertEqual(capture.rgb, RGB_PIXEL * FRAME_BYTES)
-
-    async def test_pause_and_close_drop_the_color_frame(self) -> None:
-        capture = self.open(color=True)
-        for end in (capture.pause, capture.close):
-            with self.subTest(end=end.__name__):
-                await asyncio.wait_for(capture.read(), TIMEOUT)
-                self.assertTrue(capture.rgb)
-                await asyncio.wait_for(end(), TIMEOUT)
-                self.assertEqual(capture.rgb, b"")
-
-    async def test_grayscale_capture_keeps_no_color(self) -> None:
-        capture = self.open(color=False)
-        frame = await asyncio.wait_for(capture.read(), TIMEOUT)
-        self.assertEqual(frame, HEADER + GRAY_PIXEL * FRAME_BYTES)
-        self.assertEqual(capture.rgb, b"")
 
 
 class LinesTest(unittest.TestCase):

@@ -1,18 +1,18 @@
 import unittest
 
 from translate_game import region
-from translate_game.capture import Capture
+from translate_game.capture import Capture, Screen
 
 
 class AreaTest(unittest.TestCase):
     def test_select_whole_and_crop(self) -> None:
-        full = Capture("whole")
+        full = Capture("whole", screen=Screen())
         self.assertEqual(full.size, (1280, 800))
-        crop = Capture("custom", area=[0.25, 0.1, 0.5, 0.4])
+        crop = Capture("custom", screen=Screen(), area=[0.25, 0.1, 0.5, 0.4])
         self.assertEqual(crop.size, (640, 320))
         for area in ([0, 0, 0, 1], [0.5, 0, 0.6, 1], [-0.1, 0, 0.5, 0.1]):
             with self.assertRaises(ValueError):
-                Capture("custom", area=area)
+                Capture("custom", screen=Screen(), area=area)
 
     def test_tesseract_lines(self) -> None:
         tsv = (

@@ -1,6 +1,7 @@
 """Decky RPC adapter and lifetime of a single offline game session."""
 
 import asyncio
+import base64
 import errno
 import json
 import os
@@ -8,26 +9,34 @@ import sqlite3
 import time
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from translate_game.accounts import Account, load_accounts, save_account
 from translate_game.assets import Assets
+from translate_game.capture import Screen
 from translate_game.catalog import TARGETS
 from translate_game.cli import Cli, CliError
 from translate_game.devices import Devices
 from translate_game.glossary import Entries, Glossary
+from translate_game.ocr_image import png
+from translate_game.pad import pads
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
 from translate_game.scene import Scene
+from translate_game.screen_reader import HEIGHT, WIDTH
 from translate_game.session import Session, valid_game
 from translate_game.storage import save_private
-from translate_game.supervisor import DEFAULTS, Running, Status, settings
+from translate_game.supervisor import DEFAULTS, Running, Status, listen, settings
 from translate_game.translation_cache import attach, configure
 
 
 class Plugin:
     def __init__(self) -> None:
         self.running: Running | None = None
+        self.screen = Screen()
         self.recorder = Devices()
+        self.waiting: Devices | None = None  # For the shortcut that opens the panel.
+        self.idle: asyncio.TimerHandle | None = None
         self.expiry: asyncio.TimerHandle | None = None
         self.ready = False
 
@@ -177,6 +186,42 @@ class Plugin:
         self._end_recording()
         return []
 
+    def _stop_waiting(self) -> None:
+        if self.idle:
+            self.idle.cancel()
+            self.idle = None
+        if self.waiting:
+            self.waiting.close()
+            self.waiting = None
+
+    async def opening(self, chosen: Any, extra: Any = None) -> bool:
+        """Whether the shortcut was pressed since the last call. Listening ends without calls."""
+        if not self.ready or self._occupied():
+            return False
+        try:
+            shortcuts = listen({"open": chosen}, {"open": extra} if extra else {})
+        except ValueError:
+            return False
+        if self.idle:
+            self.idle.cancel()
+        if self.waiting is None:
+            self.waiting = Devices(pads=pads)
+        self.idle = asyncio.get_running_loop().call_later(2, self._stop_waiting)
+        self.waiting.refresh()
+        return bool(self.waiting.poll(shortcuts, count=False).actions)
+
+    async def picture(self, app: int) -> str:
+        """The game as it is now, to choose an area on it. It stays on this console."""
+        if not self.ready or not valid_game(app) or self._occupied():
+            return ""
+        try:
+            async with asyncio.timeout(8):
+                pixels = await (await self.screen.request())
+            image = await asyncio.to_thread(png, pixels, WIDTH, HEIGHT)
+        except (RuntimeError, OSError):
+            return ""
+        return "data:image/png;base64," + base64.b64encode(image).decode()
+
     async def save_rules(
         self, app: int, target: str, rules: dict[str, str], automatic: list[str] | None = None
     ) -> bool:
@@ -211,6 +256,7 @@ class Plugin:
             "message": run.scene.message(message),
             "text": text if active else "",
             **info,
+            **({"stage": run.stage} if active and run.stage else {}),
             **({"canSnap": run.can_snap} if active and run.manual else {}),
         }
 
@@ -228,6 +274,7 @@ class Plugin:
             if not self.ready or self.assets.catalog()["busy"]:
                 raise ValueError
             self._end_recording()
+            self._stop_waiting()
             values = settings(config)
             session = Session()
             session.start(app, offline, values["delay"], time.monotonic())
@@ -265,7 +312,7 @@ class Plugin:
             )
             if folder:
                 attach(scene, folder, values["target"], config.get("ai") or {}, roles.rules)
-            self.running = Running(self.assets, session, values, roles, scene)
+            self.running = Running(self.assets, session, values, roles, scene, self.screen)
             return self._status()
         except CliError as error:
             return {"active": False, "suspended": False, "message": str(error), "text": ""}
@@ -299,16 +346,16 @@ class Plugin:
         hidden: bool,
         clear: bool = False,
         snapshot: bool = False,
-        pressed: bool = False,
     ) -> Status:
         run = self.running
         if run and run.session.active:
-            text = await run.beat(app, hidden, clear, snapshot, pressed)
+            text = await run.beat(app, hidden, clear, snapshot)
             return self._status(text if self.running is run else "")
         return self._status()
 
     async def stop(self) -> None:
         self._end_recording()
+        self._stop_waiting()
         if self.running:
             await asyncio.shield(self.running.finish("Translation stopped"))
 
@@ -319,4 +366,5 @@ class Plugin:
         try:
             await self.stop()
         finally:
+            await self.screen.close()
             await self.assets.close()

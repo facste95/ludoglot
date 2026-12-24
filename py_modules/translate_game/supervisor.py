@@ -3,16 +3,18 @@
 import asyncio
 import errno
 import time
+from collections.abc import Mapping
 from threading import Event
 from typing import Any
 
 from .assets import Assets, Paths
-from .capture import MANUAL_RATE, TOP, Capture, rectangle
+from .capture import TOP, Capture, Screen, rectangle
 from .catalog import validate
 from .cli import CliError
 from .devices import Devices, shortcut
 from .grouping import SENTENCE_END
 from .live import ReadingTimeout, recognize
+from .pad import pads
 from .region import lines
 from .roles import Roles
 from .scene import Scene
@@ -38,6 +40,13 @@ DEFAULTS: dict[str, Any] = {
     "delay": 5,
 }
 Status = dict[str, Any]
+# What the reading of a page means to the player. The other phases keep their name.
+OUTCOMES = {
+    "ready": "done",
+    "retry": "translating",
+    "stabilizing": "translating",
+    "filtered": "empty",
+}
 # What a shortcut can do, by the name of its setting.
 TRANSLATE, PAUSE, SESSION = SHORTCUTS = ("shortcut", "pauseShortcut", "sessionShortcut")
 
@@ -58,12 +67,7 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
     for key in SHORTCUTS:
         if key in config:
             values[key] = config[key]
-    translate = shortcut(values.get(TRANSLATE, "upper"))
-    used = [
-        translate,
-        shortcut(values.get(PAUSE, "upper" if translate == shortcut("lower") else "lower")),
-        shortcut(values.get(SESSION, "panel")),
-    ]
+    used = [shortcut(value) for value in _bindings(values).values()]
     if "deviceKeys" in config:
         extra = config["deviceKeys"]
         if not isinstance(extra, dict) or not extra.keys() <= set(SHORTCUTS):
@@ -92,17 +96,37 @@ def _device_keys(keys: Any) -> tuple[int, ...]:
     return shortcut({"device": "evdev", "keys": keys})
 
 
-def _native(config: Status, action: str) -> list[tuple[int, ...]]:
-    """The combinations of an action that Steam does not report, so the plugin reads them."""
-    found = [shortcut(value)] if isinstance(value := config.get(action), dict) else []
-    if keys := config.get("deviceKeys", {}).get(action):
-        found.append(_device_keys(keys))
+def listen(chosen: Mapping[str, Any], extra: Mapping[str, Any]) -> dict[str, list[tuple[int, ...]]]:
+    """Every combination of each action, from its buttons and from a keyboard or a mouse."""
+    found = {}
+    for action in chosen:
+        chords = [shortcut(chosen[action])]
+        if keys := extra.get(action):
+            chords.append(_device_keys(keys))
+        if chords := [chord for chord in chords if chord]:
+            found[action] = chords
     return found
+
+
+def _bindings(config: Status) -> dict[str, Any]:
+    translate = config.get(TRANSLATE, "upper")
+    spare = "upper" if shortcut(translate) == shortcut("lower") else "lower"
+    return {
+        TRANSLATE: translate,
+        PAUSE: config.get(PAUSE, spare),
+        SESSION: config.get(SESSION, "panel"),
+    }
 
 
 class Running:
     def __init__(
-        self, assets: Assets, session: Session, config: Status, roles: Roles, scene: Scene
+        self,
+        assets: Assets,
+        session: Session,
+        config: Status,
+        roles: Roles,
+        scene: Scene,
+        screen: Screen,
     ) -> None:
         self.session = session
         self.assets = assets
@@ -116,11 +140,8 @@ class Running:
         self.on_input = config.get("onInput", False)
         self.snapshot = self.manual or self.on_input
         self.suspended = False
-        self.devices = Devices()
-        self.device_scan = 0.0
-        self.native = {
-            action: chords for action in SHORTCUTS if (chords := _native(config, action))
-        }
+        self.devices = Devices(pads=pads)
+        self.shortcuts = listen(_bindings(config), config.get("deviceKeys", {}))
         self.next_read = 0.0
         self.reschedule = asyncio.Event()
         self.previous: list[str] | None = None
@@ -130,17 +151,13 @@ class Running:
         self.can_snap = False
         self.scanned = False
         self.compare = False  # The next reading may find what was just hidden.
-        self.awaiting_clear = False
+        self.awaiting_clear = self.full  # The notice about loading may still be on screen.
         self.capture_epoch = 0
-        self.capture = Capture(
-            self.band,
-            area=config.get("area"),
-            color=self.full,
-            **({"rate": MANUAL_RATE} if self.snapshot else {}),
-        )
+        self.capture = Capture(self.band, screen=screen, area=config.get("area"), color=self.full)
         self.live = scene.live
         self.replace_until = 0.0
         self.ready = False
+        self.shown = False  # The game is in front, so a notice can be drawn over it.
         self.enabled = asyncio.Event()
         self.cancel = Event()
         self.last = time.monotonic()
@@ -166,6 +183,26 @@ class Running:
             if isinstance(error, OSError) and error.errno == errno.ENOSPC:
                 failure = "Not enough disk space"
             self.finish(f"{failure} ({type(error).__name__})")
+
+    @property
+    def stage(self) -> str:
+        """What the player should know now. Empty while the screen must be clean to be read."""
+        if not self.session.active or not self.shown or not self.full:
+            return ""
+        if not self.ready:
+            return "loading"
+        if self.suspended:
+            return "off"
+        if not self.manual or self.requested:
+            return ""
+        if self.ocr:
+            return "reading"
+        if self.scanned:
+            phase = self.scene.blocks.outcome(self.scene.raw, self.scene.kept)["phase"]
+            return OUTCOMES.get(phase, phase)
+        if self.enabled.is_set() or not self.can_snap:
+            return ""
+        return "empty" if self.warning else "ready"
 
     @property
     def _frame_id(self) -> tuple[int, int]:
@@ -318,7 +355,7 @@ class Running:
 
     async def _manual(self, trigger: bool, clear: bool) -> None:
         self.can_snap = True
-        if trigger is True:
+        if trigger:
             if self.scanned and self.scene.blocks.items:
                 # Hide the translation, which the capture would see, and read again. A new
                 # dialogue replaces it with one command. The same page stays hidden.
@@ -356,7 +393,6 @@ class Running:
             return
         self.suspended = on
         self.devices.close()
-        self.device_scan = 0
         self.warning = ""
         if on:
             self.message = "Translation hidden"
@@ -381,7 +417,6 @@ class Running:
         hidden: bool,
         clear: bool = False,
         snapshot: bool = False,
-        pressed: bool = False,
     ) -> str:
         now = time.monotonic()
         if now - self.last >= self.tolerance:
@@ -393,34 +428,30 @@ class Running:
             self.settled = now + WAKE_LIMIT
         elif now >= self.settled:
             self.tolerance = HEARTBEAT_LIMIT
+        self.shown = hidden is False
         allowed = self.session.update(app, hidden, self.ready, now)
         if allowed:
             try:
-                shortcuts = self.native
+                shortcuts = self.shortcuts
                 if not self.manual or self.suspended:
                     shortcuts = {k: v for k, v in shortcuts.items() if k != TRANSLATE}
                 count = self.on_input and not self.suspended
-                if count or shortcuts:
-                    if now >= self.device_scan:
-                        self.devices.scan()
-                        self.device_scan = now + 1
-                    events = self.devices.poll(shortcuts, count=count)
-                    if SESSION in events.actions:
-                        self.finish("Translation stopped")
-                        return ""
-                    if PAUSE in events.actions:
-                        await self.suspend(not self.suspended)
-                        return ""
-                    snapshot = snapshot or TRANSLATE in events.actions
-                    pressed = pressed or bool(events.presses)
+                self.devices.refresh()
+                events = self.devices.poll(shortcuts, count=count)
+                if SESSION in events.actions:
+                    self.finish("Translation stopped")
+                    return ""
+                if PAUSE in events.actions:
+                    await self.suspend(not self.suspended)
+                    return ""
                 if self.suspended:
                     return ""
                 self.message = "Translation active"
                 if self.on_input:
-                    await self._input(now, pressed is True, clear)
+                    await self._input(now, events.presses > 0, clear)
                     return ""
                 if self.manual:
-                    await self._manual(snapshot, clear)
+                    await self._manual(snapshot is True or TRANSLATE in events.actions, clear)
                     return ""
                 if self.full:
                     await self._refresh(now, clear)
@@ -441,7 +472,6 @@ class Running:
 
     async def _pause(self, message: str) -> None:
         self.devices.close()
-        self.device_scan = 0
         if self.suspended:
             return
         self.message = message
