@@ -82,9 +82,9 @@ function options(value: Shortcut) {
 }
 
 const labels: Record<ShortcutAction, string> = {
-  shortcut: "Shortcut",
-  pauseShortcut: "Hide shortcut",
-  sessionShortcut: "Open or stop shortcut",
+  shortcut: "Translate",
+  pauseShortcut: "Hide/show",
+  sessionShortcut: "Open/stop",
 };
 const invalid = "Use 1 to 4 buttons. Leave Steam and Quick Access free.";
 
@@ -158,7 +158,6 @@ export function Shortcuts({
   config: Settings;
   change: (patch: Partial<Settings>) => void;
 }) {
-  const [controllers, setControllers] = useState<string[]>([]);
   const [devices, setDevices] = useState<string[]>();
   const [recording, setRecording] = useState<{ action: ShortcutAction; native: boolean }>();
   const [message, setMessage] = useState("");
@@ -174,18 +173,9 @@ export function Shortcuts({
         });
     scan();
     const timer = setInterval(scan, 5000);
-    let list: { unregister(): void } | undefined;
-    try {
-      list = SteamClient.Input?.RegisterForControllerListChanges?.((pads) =>
-        setControllers(pads.map((p) => p.strName)),
-      );
-    } catch (error) {
-      report("controller list", error);
-    }
     return () => {
       mounted = false;
       clearInterval(timer);
-      list?.unregister();
     };
   }, []);
   function choose(action: ShortcutAction, value: Shortcut, native = false) {
@@ -217,86 +207,59 @@ export function Shortcuts({
       else setMessage(error ?? invalid);
     });
   }, [recording]);
-  function field(action: ShortcutAction, description?: string) {
+  function field(action: ShortcutAction) {
     const value = binding(config, action);
     const keys = config.deviceKeys?.[action];
     return (
-      <div key={action}>
-        <Row>
-          <DropdownItem
-            label={labels[action]}
-            description={description}
-            selectedOption={value}
-            rgOptions={options(value)}
-            disabled={!!recording}
-            onChange={({ data }) => choose(action, data)}
-          />
-        </Row>
-        <Row>
+      <Row key={action}>
+        {recording?.action === action ? (
           <ButtonItem
             layout="below"
-            disabled={!!recording && action !== recording?.action}
-            description={
-              action === recording?.action
-                ? "Press 1 to 4 buttons together, then release."
-                : undefined
-            }
-            onClick={() => {
-              setMessage("");
-              setRecording(recording ? undefined : { action, native: false });
-            }}
+            description="Press 1 to 4 buttons, then release"
+            onClick={() => setRecording(undefined)}
           >
-            {action === recording?.action ? "Cancel recording" : "Record shortcut"}
+            Cancel
           </ButtonItem>
-        </Row>
-        {keys && !recording && (
-          <Row>
-            <ButtonItem
-              layout="below"
-              description={`Also ${deviceLabel(keys)}, during a session.`}
-              onClick={() => forget(action)}
-            >
-              Remove device combination
-            </ButtonItem>
-          </Row>
-        )}
-        {available && !keys && !recording && (
-          <Row>
-            <ButtonItem
-              layout="below"
-              description="Add a keyboard, mouse or a pad Steam misses in games."
-              onClick={() => {
+        ) : (
+          <DropdownItem
+            label={labels[action]}
+            selectedOption={value}
+            disabled={!!recording}
+            description={keys ? `Also ${deviceLabel(keys)} during play` : undefined}
+            rgOptions={[
+              ...options(value),
+              { data: "record", label: "Record buttons…" },
+              ...(available ? [{ data: "device", label: "Record keyboard or mouse…" }] : []),
+              ...(keys ? [{ data: "remove", label: `Remove ${deviceLabel(keys)}` }] : []),
+            ]}
+            onChange={({ data }) => {
+              if (data === "remove") return forget(action);
+              if (data === "record" || data === "device") {
                 setMessage("");
-                setRecording({ action, native: true });
-              }}
-            >
-              Record on device
-            </ButtonItem>
-          </Row>
+                setRecording({ action, native: data === "device" });
+              } else choose(action, data);
+            }}
+          />
         )}
-      </div>
+      </Row>
     );
   }
   return (
     <>
       {config.manual && field("shortcut")}
       {field("pauseShortcut")}
-      {field("sessionShortcut", "Stops the session. Before it, opens Decky to confirm and start.")}
+      {field("sessionShortcut")}
       {message && (
         <Row>
           <div role="status">{message}</div>
         </Row>
       )}
-      {controllers.length > 0 && (
-        <Row>
-          <div>{controllers.join(" · ")}</div>
-        </Row>
-      )}
-      {devices && (
-        <Row>
-          <div>{available ? devices.join(" · ") : "Extra input devices unavailable."}</div>
-        </Row>
-      )}
+      <Row>
+        <div style={{ fontSize: 13 }}>
+          Choose buttons unused by the game. Open/stop opens Decky before play and stops a running
+          session.
+        </div>
+      </Row>
     </>
   );
 }

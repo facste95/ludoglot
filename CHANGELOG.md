@@ -19,6 +19,8 @@ On Mac and Steam Deck:
 
 On Steam Deck:
 
+- **Five tabs in Quick Access.** Play, Screen, Keys, Model and Words keep session controls and settings separate. Each shortcut has one menu for presets and recording.
+- **Choose an area on a picture of the game.** Move and resize with the D-pad or drag on the screen. A grid works when no picture is available.
 - **Downloads and online services work again.** With Decky Loader 4, every secure connection failed, because its Python did not find the certificates of SteamOS.
 - **Start works with the current Steam.** An update of Steam removed two functions that Ludoglot needed, so **Start** stayed blocked and most settings were hidden.
 - **Sleep and wake-up.** The session pauses when the Deck goes to sleep and goes on by itself when it wakes up.

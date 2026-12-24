@@ -21,7 +21,10 @@ export function useProfile(controller: Controller, id: number | null, enabled: b
   const [revision, reload] = useState(0);
   const retry = () => reload((n) => n + 1);
   // A single snapshot owns the settings and rules. Never combine different games or languages.
-  const profile = enabled && loaded?.id === id ? loaded : undefined;
+  const profile =
+    enabled && loaded?.id === id
+      ? { ...loaded, settings: controller.drafts.get(loaded.id) ?? loaded.settings }
+      : undefined;
   useEffect(() => {
     setLoaded(undefined);
     setError("");
@@ -71,6 +74,15 @@ export function useProfile(controller: Controller, id: number | null, enabled: b
     }
   }
   return {
+    savedRules(rules: Rules, automatic: string[]) {
+      setLoaded((old) =>
+        old?.id === id &&
+        old?.settings.target === profile?.settings.target &&
+        old?.settings.glossary === profile?.settings.glossary
+          ? { ...old, rules, automatic }
+          : old,
+      );
+    },
     config: profile?.settings ?? controller.settings,
     profile,
     error,

@@ -3,8 +3,9 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { accounts } from "./accounts";
 import { afterClear } from "./display";
 import { listenKeys } from "./keys";
-import { Outline, Page, Subtitle } from "./overlay";
+import { Page, Subtitle } from "./overlay";
 import { Panel } from "./panel";
+import { areaRoute, cancelArea, checkArea, Picker } from "./picker";
 import { Controller, report, type Settings, type Status } from "./session";
 import { asleep, currentGame, menuVisible, useOverlay } from "./steam";
 
@@ -35,25 +36,22 @@ export default definePlugin(() => {
   let focus: number | null = null;
   const keys = listenKeys(controller, () => focus, refresh);
   function refresh() {
-    const { active, guide } = controller.snapshot();
+    const { active } = controller.snapshot();
     try {
       if (!active) keys.update();
-      if (!active && !guide) return;
+      checkArea();
+      if (!active) return;
       sleepSince = asleep() ? (sleepSince ?? performance.now()) : undefined;
       if (active && sleepSince !== undefined && performance.now() - sleepSince < SLEEP_LIMIT_MS) {
         void controller.sleep();
         return;
       }
       const { id } = currentGame();
-      if (!active) {
-        if (guide?.game !== id) controller.preview();
-        return;
-      }
       void controller.tick(id, menuVisible() || focus !== id);
     } catch (error) {
       report("Steam", error);
       if (active) controller.stop("Game status unavailable");
-      else controller.preview();
+      else cancelArea();
     }
   }
   const focusListener = SteamClient.System?.UI?.RegisterForFocusChangeEvents?.((event) => {
@@ -73,16 +71,12 @@ export default definePlugin(() => {
     useOverlay();
     return <Page blocks={blocks} panels={controller.snapshot().panels} />;
   }
-  function Guide({ box }: { box: number[] }) {
-    useOverlay();
-    return <Outline box={box} />;
-  }
   function Overlay() {
-    const { active, text, blocks, guide } = useSyncExternalStore(
+    const { active, text, blocks } = useSyncExternalStore(
       controller.subscribe,
       controller.snapshot,
     );
-    const showing = Boolean(!issue && (active ? blocks?.length : guide));
+    const showing = Boolean(!issue && active && blocks?.length);
     const anchor = useRef<HTMLSpanElement>(null);
     useLayoutEffect(() => {
       clear = false;
@@ -92,17 +86,19 @@ export default definePlugin(() => {
         clear = value;
       });
     }, [showing]);
-    if (showing && !active && guide) return <Guide box={guide.box} />;
     if (showing && blocks) return <Screen blocks={blocks} />;
     return active && text && !issue ? <Layer text={text} /> : <span hidden ref={anchor} />;
   }
 
+  routerHook.addRoute(areaRoute, Picker);
   routerHook.addGlobalComponent("LudoglotSubtitles", Overlay);
   return {
     name: "Ludoglot",
     icon: <span>L</span>,
     content: <Panel controller={controller} issue={issue} />,
     onDismount() {
+      cancelArea(false);
+      routerHook.removeRoute(areaRoute);
       unsubscribe();
       keys.release();
       accounts.flush();
