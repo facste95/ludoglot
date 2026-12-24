@@ -9,12 +9,14 @@ import os
 import signal
 import struct
 import sys
+import time
 from importlib import import_module
 from typing import Any
 
 WIDTH, HEIGHT = 1280, 800
 REPLY = struct.Struct("<I")
 POLL_NS = 200_000_000
+FRAME_SECONDS = 5.0  # Then the reader gives up and the next request opens another.
 # The first frames after a pause can still show what was on screen before it.
 STALE_FRAMES = 2
 
@@ -39,11 +41,12 @@ class Reader:
         if self.pipeline.get_bus().pop_filtered(kinds):
             raise RuntimeError("Screen unavailable")
 
-    def _sample(self) -> Any:
-        while True:
+    def _sample(self, deadline: float) -> Any:
+        while time.monotonic() < deadline:
             self._check()
             if sample := self.sink.emit("try-pull-sample", POLL_NS):
                 return sample
+        raise RuntimeError("No frames")
 
     def frame(self) -> bytes:
         self._check()
@@ -54,10 +57,11 @@ class Reader:
         self.used = True
         if self.pipeline.set_state(self.gst.State.PLAYING) == self.gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Screen unavailable")
+        deadline = time.monotonic() + FRAME_SECONDS
         try:
             for _ in range(STALE_FRAMES):
-                self._sample()
-            buffer = self._sample().get_buffer()
+                self._sample(deadline)
+            buffer = self._sample(deadline).get_buffer()
             return bytes(buffer.extract_dup(0, buffer.get_size()))
         finally:
             self.pipeline.set_state(self.gst.State.PAUSED)
@@ -77,8 +81,8 @@ def main() -> None:
     reader = Reader(gst, int(sys.argv[1]))
     try:
         while len(request := sys.stdin.buffer.read(REPLY.size)) == REPLY.size:
-            pixels = reader.frame()
-            sys.stdout.buffer.write(request + pixels)
+            # No name keeps the picture while waiting for the next request.
+            sys.stdout.buffer.write(request + reader.frame())
             sys.stdout.buffer.flush()
     except (BrokenPipeError, RuntimeError):
         # Nothing is left to flush at exit.

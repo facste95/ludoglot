@@ -29,6 +29,9 @@ from translate_game.storage import save_private
 from translate_game.supervisor import DEFAULTS, Running, Status, listen, settings
 from translate_game.translation_cache import attach, configure
 
+# The panel asks five times a second. A menu stops it, and the buttons pressed there do not count.
+LISTEN_SECONDS = 0.6
+
 
 class Plugin:
     def __init__(self) -> None:
@@ -206,7 +209,7 @@ class Plugin:
             self.idle.cancel()
         if self.waiting is None:
             self.waiting = Devices(pads=pads)
-        self.idle = asyncio.get_running_loop().call_later(2, self._stop_waiting)
+        self.idle = asyncio.get_running_loop().call_later(LISTEN_SECONDS, self._stop_waiting)
         self.waiting.refresh()
         return bool(self.waiting.poll(shortcuts, count=False).actions)
 
@@ -216,7 +219,8 @@ class Plugin:
             return ""
         try:
             async with asyncio.timeout(8):
-                pixels = await (await self.screen.request())
+                await self.screen.open()
+                pixels = await self.screen.request()
             image = await asyncio.to_thread(png, pixels, WIDTH, HEIGHT)
         except (RuntimeError, OSError):
             return ""

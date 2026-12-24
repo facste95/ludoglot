@@ -33,10 +33,13 @@ export function listenOpening(controller: Controller, focus: () => number | null
     return saved.value ?? {};
   }
 
+  const inGame = (id: number | null): id is number =>
+    !!id && id === focus() && id === currentGame().id && !menuVisible();
+
   return {
     async update() {
       const id = focus();
-      if (asking || !id || id !== currentGame().id || menuVisible()) return;
+      if (asking || !inGame(id)) return;
       const value = chosen(id);
       const keys = value.deviceKeys?.sessionShortcut ?? [];
       const buttons = binding(value, "sessionShortcut");
@@ -45,7 +48,7 @@ export function listenOpening(controller: Controller, focus: () => number | null
       asking = true;
       try {
         // Every session needs its own confirmation, so a shortcut can only lead to it.
-        if ((await rpc("opening", buttons, keys)) && !controller.snapshot().active)
+        if ((await rpc("opening", buttons, keys)) && inGame(id) && !controller.snapshot().active)
           Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
       } catch (error) {
         report("shortcut", error);

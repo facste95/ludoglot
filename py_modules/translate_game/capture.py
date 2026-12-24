@@ -173,6 +173,7 @@ class Screen:
                 waiting = self._waiting.pop(number, None)
                 if waiting and not waiting.done():
                     waiting.set_result(pixels)
+                del pixels, waiting  # Keep no picture until the next one.
         except (asyncio.IncompleteReadError, OSError):
             pass
         finally:
@@ -181,16 +182,20 @@ class Screen:
                     waiting.set_exception(RuntimeError("Capture interrupted"))
             self._waiting.clear()
 
-    async def request(self) -> asyncio.Future[bytes]:
-        """Ask for a frame produced from now on, as RGB pixels of the whole screen."""
+    async def open(self) -> None:
         process = self._process
         if process is None or process.returncode is not None or not self._pump or self._pump.done():
             if self._opening is None or self._opening.done():
                 self._opening = asyncio.create_task(self._open())
+                # Its error has been seen even when the reading that needed it was cancelled.
+                self._opening.add_done_callback(lambda task: task.cancelled() or task.exception())
             # A cancelled reading must not leave a reader half open.
             await asyncio.shield(self._opening)
-            process = self._process
-        if process is None or process.stdin is None:
+
+    def request(self) -> asyncio.Future[bytes]:
+        """Ask for a frame produced from now on, as RGB pixels of the whole screen."""
+        process = self._process
+        if process is None or process.stdin is None or not self._pump or self._pump.done():
             raise RuntimeError("Capture interrupted")
         self._last = (self._last + 1) % 2**32
         waiting: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
@@ -206,10 +211,14 @@ class Screen:
             return
         if process.stdin:
             process.stdin.close()
-        try:
-            await asyncio.wait_for(process.wait(), EXIT_TIMEOUT)
-        except TimeoutError:
-            await terminate(process)
+        # The pump goes on reading, so that a full pipe cannot hold the reader back.
+        for end in (process.terminate, process.kill, None):
+            try:
+                await asyncio.wait_for(process.wait(), EXIT_TIMEOUT)
+                break
+            except TimeoutError:
+                if end:
+                    end()
         if self._pump:
             self._pump.cancel()
             await asyncio.gather(self._pump, return_exceptions=True)
@@ -258,12 +267,14 @@ class Capture:
 
     async def read(self) -> bytes:
         epoch = self._epoch
-        waiting = await self._screen.request()
+        await self._screen.open()
         if epoch != self._epoch:
-            waiting.cancel()
             raise RuntimeError("Capture interrupted")
-        self._waiting = waiting
-        pixels = self._cropped(await waiting)
+        self._waiting = self._screen.request()
+        try:
+            pixels = self._cropped(await self._waiting)
+        finally:
+            self._waiting = None
         if epoch != self._epoch:
             raise RuntimeError("Capture interrupted")
         if self._color:

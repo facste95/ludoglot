@@ -11,7 +11,7 @@ The panel is in English. This guide gives command names as they appear on screen
 ## 1. Requirements, SteamOS unknowns and warnings before you start
 
 - **Decky Loader** must already be installed separately ([SteamDeckHomebrew/decky-loader](https://github.com/SteamDeckHomebrew/decky-loader)). The plugin does not request the `root` flag (`"flags": []`).
-- **Tools expected on SteamOS.** You need `pw-dump` (PipeWire with a single `Video/Source` source named `gamescope`), `/usr/bin/python3` with its GStreamer bindings (`python-gobject`, GStreamer 1.24+ with `pipewiresrc`, `queue`, `videoscale`, `videoconvert`, `appsink`), system libraries compatible with `llama-server` (`libgomp`, `libssl`, `glibc`) and valid CA certificates for HTTPS downloads. Exact availability changes between SteamOS versions and must be checked on the device.
+- **Tools expected on SteamOS.** You need `pw-dump` (PipeWire with a single `Video/Source` source named `gamescope`), `/usr/bin/python3` with its GStreamer bindings (`python-gobject`, GStreamer 1.24+ with `pipewiresrc`, `queue`, `videoscale`, `videoconvert`, `appsink`), `/usr/bin/setpriv` for the local model, system libraries compatible with `llama-server` (`libgomp`, `libssl`, `glibc`) and valid CA certificates for HTTPS downloads. Exact availability changes between SteamOS versions and must be checked on the device.
 - **Overlay visibility.** To show translations with the panel closed without taking input away from the game, the plugin uses an internal Steam composition feature. If a SteamOS or Steam update changes or removes it, **Start** stays blocked with `Steam overlay unavailable`.
 - **Sleep.** When the Deck goes to sleep, reading stops and the session stays open. When it wakes up, translation goes on by itself.
 - **Warning: [Gamescope #2641](https://github.com/ValveSoftware/gamescope/issues/2641).** Gamescope can crash, and close the game, when a program that reads the screen connects or leaves. Ludoglot opens one connection at the first reading and keeps it until the plugin is unloaded. Between two readings the connection is paused and costs nothing. Even so, **save the game** before the first test and before updating or removing the plugin.
@@ -309,7 +309,7 @@ Follow the steps in order in an offline game session **without unsaved progress*
 
 ### A. Preliminary system checks (Desktop Mode, user terminal, no root)
 
-- [ ] `which pw-dump` finds it, and `/usr/bin/python3 -c "import gi; gi.require_version('Gst', '1.0')"` ends without errors.
+- [ ] `which pw-dump setpriv` finds them, and `/usr/bin/python3 -c "import gi; gi.require_version('Gst', '1.0')"` ends without errors.
 - [ ] `for element in pipewiresrc queue videoscale videoconvert appsink; do gst-inspect-1.0 "$element" >/dev/null || echo "$element missing"; done` finds them all. GStreamer version written down.
 - [ ] With a game open in Gaming Mode, `pw-dump` shows a single `Video/Source` node with `node.name == "gamescope"` and a positive `object.serial`.
 - [ ] `llama-server` compatibility (`libgomp`, `libssl`, `glibc`) at the first local start.

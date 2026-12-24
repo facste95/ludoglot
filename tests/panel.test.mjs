@@ -1023,8 +1023,12 @@ test("a shortcut opens Ludoglot only in the game and before a session", async (t
   assert.deepEqual(view.opened, [999]);
   assert.ok(!view.calls.includes("start"), "the shortcut never confirms by itself");
   const asked = () => view.calls.filter((name) => name === "opening").length;
-  let before = asked();
+  view.pressed = true;
+  for (const fn of ticks) fn();
   view.focusEvent({ focusedApp: { appid: 0 } });
+  await settle();
+  assert.deepEqual(view.opened, [999], "the game was left before the answer");
+  let before = asked();
   await tick();
   assert.equal(asked(), before, "another window has the buttons");
   view.focusEvent({ focusedApp: { appid: 123 } });

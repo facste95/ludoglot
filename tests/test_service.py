@@ -1099,6 +1099,13 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await plugin.opening([30, 9], [29, 20]))
                 self.assertFalse(await plugin.opening([30, 9], [29, 20]))
             self.assertFalse(await plugin.opening("other"))
+            # What is pressed in a menu, while nobody asks, does not open the panel later.
+            for key in (310, 314):
+                os.write(writer, struct.pack("@llHHi", 0, 0, 1, key, 0))
+                os.write(writer, struct.pack("@llHHi", 0, 0, 1, key, 1))
+            self.clock.advance(1)
+            await asyncio.sleep(0.01)
+            self.assertIsNone(plugin.waiting)
         await plugin.start(GAME, True, PAGE)
         self.assertIsNone(plugin.waiting)
         self.assertFalse(await plugin.opening([30, 9]))
@@ -1106,11 +1113,12 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_picture_of_the_game_only_without_a_session(self) -> None:
         plugin = await self.plugin()
 
-        async def request() -> asyncio.Future[bytes]:
+        def request() -> asyncio.Future[bytes]:
             answer: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
             answer.set_result(bytes(1280 * 800 * 3))
             return answer
 
+        plugin.screen.open = mock.AsyncMock()  # type: ignore[method-assign]
         with mock.patch.object(plugin.screen, "request", request):
             self.assertTrue((await plugin.picture(GAME)).startswith("data:image/png;base64,iVBOR"))
             self.assertEqual(await plugin.picture(0), "")
@@ -1118,7 +1126,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await plugin.picture(GAME), "")
         await plugin.stop()
         failing = mock.AsyncMock(side_effect=RuntimeError("Capture interrupted"))
-        with mock.patch.object(plugin.screen, "request", failing):
+        with mock.patch.object(plugin.screen, "open", failing):
             self.assertEqual(await plugin.picture(GAME), "")
 
     async def test_deeply_nested_settings_fall_back_to_defaults(self) -> None:

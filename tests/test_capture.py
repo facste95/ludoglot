@@ -1,5 +1,7 @@
 import asyncio
+import gc
 import json
+import signal
 import sys
 import unittest
 from asyncio.subprocess import PIPE, Process
@@ -123,6 +125,68 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
         await self.read(capture)
         self.assertEqual(len(self.children), 2)
 
+    async def test_a_pause_while_the_reader_opens_asks_for_no_frame(self) -> None:
+        capture = Capture("whole", screen=self.screen)
+        reading = asyncio.create_task(capture.read())
+        while not self.children:
+            await asyncio.sleep(0)
+        await capture.pause()
+        with self.assertRaises(RuntimeError):
+            await asyncio.wait_for(reading, TIMEOUT)
+        self.assertEqual((await self.read(capture))[-1], 1)
+
+    async def test_a_reader_that_stops_answering_still_ends_with_the_plugin(self) -> None:
+        self.stuck = ("1",)
+        reading = asyncio.create_task(Capture("whole", screen=self.screen).read())
+        while not self.screen._waiting:
+            await asyncio.sleep(0.01)
+        with mock.patch("translate_game.capture.EXIT_TIMEOUT", 0.2):
+            self.children[0].send_signal(signal.SIGSTOP)
+            await asyncio.wait_for(self.screen.close(), TIMEOUT)
+        with self.assertRaises(RuntimeError):
+            await reading
+        self.assertIn(self.children[0].returncode, (-signal.SIGTERM, -signal.SIGKILL))
+
+    async def test_no_picture_is_kept_after_a_reading(self) -> None:
+        capture = Capture("bottom", screen=self.screen, color=True)
+        await self.read(capture)
+        await capture.close()
+        await asyncio.sleep(0)
+        kept = [o for o in gc.get_objects() if isinstance(o, asyncio.Future) and o.done()]
+        self.assertFalse(
+            [
+                o
+                for o in kept
+                if not o.cancelled()
+                and not o.exception()
+                and isinstance(o.result(), bytes)
+                and len(o.result()) == SCREEN_BYTES
+            ]
+        )
+        self.assertIsNone(capture._waiting)
+
+    async def test_a_failed_opening_leaves_no_unseen_error(self) -> None:
+        errors: list[object] = []
+        asyncio.get_running_loop().set_exception_handler(lambda _, context: errors.append(context))
+        gate = asyncio.Event()
+
+        async def fail(_: Screen) -> Process:
+            await gate.wait()
+            raise RuntimeError("Check pw-dump and PipeWire")
+
+        with mock.patch.object(Screen, "_launch", fail):
+            screen = Screen()
+            reading = asyncio.create_task(Capture("whole", screen=screen).read())
+            await asyncio.sleep(0)
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
+            gate.set()
+            await asyncio.sleep(0.01)
+            await screen.close()
+            del screen, reading
+            gc.collect()
+        self.assertEqual(errors, [])
+
     async def test_a_cancelled_close_still_ends_the_child_process(self) -> None:
         await self.read(Capture("whole", screen=self.screen))
         closing = asyncio.create_task(self.screen.close())
@@ -141,11 +205,12 @@ class CropTest(unittest.IsolatedAsyncioTestCase):
         )
         screen = mock.Mock()
 
-        async def request() -> asyncio.Future[bytes]:
+        def request() -> asyncio.Future[bytes]:
             answer: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
             answer.set_result(pixels)
             return answer
 
+        screen.open = mock.AsyncMock()
         screen.request = request
         capture = Capture("custom", screen=screen, area=[0.25, 0.5, 0.5, 0.1], color=True)
         frame = await capture.read()
