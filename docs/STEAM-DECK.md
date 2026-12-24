@@ -13,6 +13,7 @@ The panel is in English. This guide gives command names as they appear on screen
 - **Decky Loader** must already be installed separately ([SteamDeckHomebrew/decky-loader](https://github.com/SteamDeckHomebrew/decky-loader)). The plugin does not request the `root` flag (`"flags": []`).
 - **Tools expected on SteamOS.** You need `pw-dump` (PipeWire with a single `Video/Source` source named `gamescope`), `gst-launch-1.0` (GStreamer 1.24+ with `pipewiresrc`, `videorate`, `videoscale`, `videoconvert`, `videocrop`, `fdsink`), `/usr/bin/setpriv --pdeathsig KILL`, system libraries compatible with `llama-server` (`libgomp`, `libssl`, `glibc`) and valid CA certificates for HTTPS downloads. Exact availability changes between SteamOS versions and must be checked on the device.
 - **Overlay visibility.** To show translations with the panel closed without taking input away from the game, the plugin uses an internal Steam composition feature. If a SteamOS or Steam update changes or removes it, **Start** stays blocked with `Steam overlay unavailable`.
+- **Sleep.** When the Deck goes to sleep, reading stops and the session stays open. When it wakes up, translation goes on by itself.
 - **Warning: [Gamescope #2641](https://github.com/ValveSoftware/gamescope/issues/2641).** Capture keeps a single PipeWire connection per session. Even so, run your first tests **without unsaved game progress**. On some SteamOS versions, using or closing PipeWire clients connected to Gamescope can cause instability.
 - **Offline games only.** Continuous reading of online games is not supported, and *Path of Exile 2* (AppID `2694490`) is blocked.
 - **First test offline.** You do not need API keys or CLIs for the first test.
@@ -46,7 +47,7 @@ With a game open, the panel title shows the game name followed by **Ludoglot** a
 
 ## 4. Sources, sizes, local catalog and removal
 
-The ZIP contains no binaries or models. The **Installation on this Deck** section shows the components needed by the roles you chose and the **Local catalog** selector, which also lists models that are installed but not selected. For each entry you see the source, size, required space and free space. The required space includes a reserve of 128 MiB (~134 MB) for extracting `llama-server`. The shared engine and OCR are stored only once.
+The ZIP contains no binaries or models. The **Installation on this Deck** section shows the components needed by the roles you chose and the **Local catalog** selector, which also lists models that are installed but not selected. Under its button you see the size, or the space needed and the free space. The sources are in the table below. The required space includes a reserve of 128 MiB (~134 MB) for extracting `llama-server`. The shared engine and OCR are stored only once.
 
 | Choice | Downloaded files | Download size | Official source |
 |---|---|---|---|
@@ -258,7 +259,7 @@ This path has not been tested on a Deck or with a physical capture card.
 
 | Message or symptom | Likely cause and action |
 |---|---|
-| `Steam overlay unavailable` / `Could not detect the Steam menu` / `Could not detect game focus` / `Could not detect sleep mode` / `Game status unavailable` | Steam's internal interface has changed or is not accessible. The session cannot start safely. Write down the SteamOS and Decky versions in the test sheet. |
+| `Steam overlay unavailable` / `Could not detect the Steam menu` / `Could not detect game focus` / `Game status unavailable` | Steam's internal interface has changed or is not accessible. The session cannot start safely. Write down the SteamOS and Decky versions in the test sheet. |
 | `Reading interrupted. Check Gamescope, GStreamer and OCR.` | `pw-dump`, the PipeWire node `gamescope` or a GStreamer plugin is missing, or `tesseract.x86_64` does not start. Check the tools in the checklist. |
 | `Invalid file. Try downloading it again.` / `Not enough disk space` | Corrupt or incomplete download, or free space below the file size plus 128 MiB. Free up space and try again. |
 | `Download interrupted. Check the network, permissions and disk space.` | The download stopped. Try again with **Download and install**. |
@@ -318,7 +319,8 @@ Follow the steps in order in an offline game session **without unsaved progress*
 - [ ] **Custom with the controller.** The outline is visible over the game while you adjust **Left**, **Top**, **Width** and **Height**. Try **Cancel** and **Confirm area**. Only text in the chosen area is translated. No reading starts before **Start**. Then go back to **Entire screen**.
 - [ ] 5 s delay. No reading before 5 s. If you close the menu after 8 s, reading starts from there. **Stop** during the countdown cancels it.
 - [ ] Reopen Quick Access or the Steam menu. The overlay disappears immediately and, when you close the menu, reading resumes without late responses.
-- [ ] Press **Stop**. No text left on screen and no active `llama-server`, `gst-launch-1.0` or `tesseract` process. Repeat with a game change and with the Deck going to sleep.
+- [ ] Press **Stop**. No text left on screen and no active `llama-server`, `gst-launch-1.0` or `tesseract` process. Repeat with a game change.
+- [ ] Put the Deck to sleep during a session and wake it up. The translation starts again by itself, without pressing **Start**.
 - [ ] **Glossary with the controller.** Add one rule with **Keep original** and one with **Fixed translation**. Check that they are still there after reopening and that they are separate for each game and language. Make an entry in **Added by the model** your own with **Save as my rule**.
 - [ ] *Path of Exile 2* (`2694490`) is blocked, and nothing is captured on Home and in menus.
 

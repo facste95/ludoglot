@@ -19,6 +19,9 @@ from .scene import Scene
 from .session import Session
 
 HEARTBEAT_LIMIT = 2.0
+# Counted while awake: this clock stops with the console.
+SLEEP_LIMIT = 120.0
+WAKE_LIMIT = 15.0
 FRAME_TIMEOUT = 8.0
 SHOW_SECONDS = 3.6
 PAGE_OCR_TIMEOUT = 8
@@ -141,6 +144,8 @@ class Running:
         self.enabled = asyncio.Event()
         self.cancel = Event()
         self.last = time.monotonic()
+        self.tolerance = HEARTBEAT_LIMIT
+        self.settled = 0.0
         self.warning = ""
         self.message = "Checking files…"
         self.worker = asyncio.create_task(self.run())
@@ -284,11 +289,11 @@ class Running:
 
     async def watch(self) -> None:
         while self.session.active:
-            remaining = HEARTBEAT_LIMIT - (time.monotonic() - self.last)
+            remaining = self.tolerance - (time.monotonic() - self.last)
             if remaining <= 0:
                 self.finish("Connection to Decky lost")
                 return
-            await asyncio.sleep(remaining)
+            await asyncio.sleep(min(remaining, HEARTBEAT_LIMIT))
 
     async def _refresh(self, now: float, clear: bool) -> None:
         # Capture stays paused until React has removed all labels for two paints.
@@ -379,10 +384,15 @@ class Running:
         pressed: bool = False,
     ) -> str:
         now = time.monotonic()
-        if now - self.last >= HEARTBEAT_LIMIT:
+        if now - self.last >= self.tolerance:
             self.finish("Connection to Decky lost")
             return ""
         self.last = now
+        if self.tolerance == SLEEP_LIMIT:
+            self.tolerance = WAKE_LIMIT
+            self.settled = now + WAKE_LIMIT
+        elif now >= self.settled:
+            self.tolerance = HEARTBEAT_LIMIT
         allowed = self.session.update(app, hidden, self.ready, now)
         if allowed:
             try:
@@ -424,23 +434,34 @@ class Running:
         elif not self.session.active:
             self.finish("Game changed")
         elif self.ready:
-            self.devices.close()
-            self.device_scan = 0
-            if self.suspended:
-                return ""
-            self.message = (
+            await self._pause(
                 "Close the Steam menus" if hidden is not False else "Waiting before reading…"
             )
-            if self.on_input:
-                self.requested = True
-            if self.enabled.is_set() or self.scanned or self.can_snap or self.scene.area:
-                self.awaiting_clear = self.awaiting_clear or bool(self.replace_until)
-                self.scene.pause()
-                try:
-                    await self._interrupt()
-                except (RuntimeError, OSError):
-                    self.finish("Capture interrupted")
         return ""
+
+    async def _pause(self, message: str) -> None:
+        self.devices.close()
+        self.device_scan = 0
+        if self.suspended:
+            return
+        self.message = message
+        if self.on_input:
+            self.requested = True
+        if self.enabled.is_set() or self.scanned or self.can_snap or self.scene.area:
+            self.awaiting_clear = self.awaiting_clear or bool(self.replace_until)
+            self.scene.pause()
+            try:
+                await self._interrupt()
+            except (RuntimeError, OSError):
+                self.finish("Capture interrupted")
+
+    async def sleep(self) -> None:
+        """Release the screen and wait for the console. The first heartbeat ends the sleep."""
+        self.last = time.monotonic()
+        self.tolerance = SLEEP_LIMIT
+        self.session.pause()
+        if self.ready:
+            await self._pause("Paused while the console sleeps")
 
     def finish(self, message: str) -> asyncio.Task[None]:
         if not self.closing:

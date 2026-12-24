@@ -22,7 +22,7 @@ import { canStart } from "./preferences";
 import { useConnections, useProfile } from "./profile";
 import { Provider } from "./provider";
 import { type Controller, lastReading } from "./session";
-import { currentGame, menuAvailable } from "./steam";
+import { currentGame, menuAvailable, overlayAvailable } from "./steam";
 
 declare const LUDOGLOT_VERSION: string;
 
@@ -44,7 +44,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const { config, profile, error, change, retry } = useProfile(
     controller,
     game.id,
-    visible && !session.active && !issue,
+    visible && !session.active,
   );
   useEffect(() => {
     if (!visible) return;
@@ -124,7 +124,13 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   } catch {
     conflict = "Choose Qwen3 or Gemma for the context.";
   }
-  const unavailable = issue || (!menuAvailable() ? "Could not detect the Steam menu" : "");
+  const unavailable =
+    issue ||
+    (!menuAvailable()
+      ? "Could not detect the Steam menu"
+      : !overlayAvailable()
+        ? "Steam overlay unavailable"
+        : "");
   const required = new Set(
     [ai.translation, ai.analysis].filter((c) => c.provider === "local").map((c) => c.model),
   );
@@ -393,7 +399,10 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                   .map(([name]) => name)
                   .join(" · ");
                 return (
-                  <PanelSection key={id} title={label || "Text recognition"}>
+                  <PanelSection
+                    key={id}
+                    title={label ? `${label} · ${names[id] ?? id}` : "Text recognition"}
+                  >
                     <Models catalog={catalog} model={id} refresh={refresh} />
                   </PanelSection>
                 );

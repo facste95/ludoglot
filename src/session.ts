@@ -91,6 +91,7 @@ type Backend = {
   start(id: number, offline: boolean, config: Settings): Promise<Status>;
   stop(): Promise<void>;
   suspend(on: boolean): Promise<boolean>;
+  sleep(): Promise<boolean>;
   heartbeat(
     id: number | null,
     hidden: boolean,
@@ -102,6 +103,8 @@ type Backend = {
 const idle = { active: false, text: "", message: "" };
 export const START_DELAY = 5;
 const RPC_TIMEOUT_MS = 1500;
+// Steam and Decky can take a while to answer just after waking up.
+const WAKE_MS = 15_000;
 
 export async function timed<T>(request: Promise<T>, timeout = RPC_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -131,6 +134,8 @@ export class Controller {
   private hidden = true;
   private request: "keys" | "panel" | null = null;
   private pressed = false;
+  private sleeping = false;
+  private settled = 0;
   get focused() {
     return this.state.active && !this.hidden && this.pending !== "start";
   }
@@ -164,6 +169,27 @@ export class Controller {
       if (token === this.revision) this.stop("Lost connection to the game");
     } finally {
       if (token === this.revision) this.pending = null;
+    }
+  }
+  /** Nothing is sent while the console sleeps. The session goes on with the first tick after it. */
+  async sleep() {
+    if (!this.state.active || this.sleeping || this.pending === "start") return;
+    ++this.revision;
+    this.pending = null;
+    this.request = null;
+    this.pressed = false;
+    this.sleeping = this.hidden = true;
+    this.publish({
+      ...this.state,
+      text: "",
+      blocks: [],
+      canSnap: false,
+      message: "Paused while the console sleeps",
+    });
+    try {
+      await timed(this.backend.sleep());
+    } catch (error) {
+      report("sleep", error);
     }
   }
   requestPage(fromPanel = false) {
@@ -220,6 +246,8 @@ export class Controller {
     this.pending = null;
     this.request = null;
     this.pressed = false;
+    this.sleeping = false;
+    this.settled = 0;
     this.app = null;
     this.publish({ ...idle, message });
     void timed(this.backend.stop()).catch((error) => {
@@ -250,6 +278,10 @@ export class Controller {
   }
   async tick(id: number | null, hidden: boolean) {
     if (!this.state.active) return;
+    if (this.sleeping) {
+      this.sleeping = false;
+      this.settled = performance.now() + WAKE_MS;
+    }
     if (id === null || id !== this.app) return this.stop("Game changed");
     // A menu opening supersedes even an in-flight reply. Tell the backend
     // immediately and do not let an older response undo the pause.
@@ -295,7 +327,8 @@ export class Controller {
         });
     } catch (error) {
       report("heartbeat", error);
-      if (token === this.revision) this.stop("Lost connection to the game");
+      if (token === this.revision && performance.now() >= this.settled)
+        this.stop("Lost connection to the game");
     } finally {
       if (token === this.revision) this.pending = null;
     }

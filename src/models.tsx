@@ -21,7 +21,7 @@ export const names: Record<string, string> = {
   "ocr-only": "English OCR",
   ...localNames,
 };
-const size = (n: number) => `${Math.ceil(n / 1e6)} MB`;
+const size = (n: number) => (n < 1e9 ? `${Math.ceil(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`);
 
 const POLL_MS = 500;
 export function useCatalog(visible: boolean) {
@@ -90,65 +90,22 @@ export function Models({ catalog, model, refresh }: Props) {
       refresh();
     }
   }
+  const summary = !item
+    ? ""
+    : item.installed
+      ? `Installed · ${size(item.size)}`
+      : item.needed > catalog.free
+        ? `Not enough space · ${size(item.needed)} needed, ${size(catalog.free)} free`
+        : `${size(item.needed)} needed · ${size(catalog.free)} free`;
   return (
     <>
-      {item && (
-        <Row>
-          <div
-            style={{
-              fontSize: "0.86em",
-              lineHeight: 1.45,
-              overflowWrap: "anywhere",
-            }}
-          >
-            {ocrOnly || !artifact ? (
-              <>
-                English OCR only · GitHub / DanielMYT, tesseract-ocr · {size(item.size)}
-                {item.installed ? " · installed" : ""}
-              </>
-            ) : (
-              <>
-                <strong>{names[model] ?? model}</strong>
-                <br />
-                {item.installed ? "Installed" : "Model weights"} · {size(item.size)} · Hugging Face
-                / {new URL(artifact.url).pathname.split("/")[1]}
-                <br />
-                Engine and OCR · GitHub /{" "}
-                {catalog.common.map((a) => new URL(a.url).pathname.split("/")[1]).join(", ")} ·{" "}
-                {size(catalog.common.reduce((n, a) => n + a.size, 0))}
-              </>
-            )}
-            <br />
-            Space required {size(item.needed)} · free {size(catalog.free)}
-          </div>
-        </Row>
-      )}
-      {item && "present" in item && item.present && !busy && (
-        <Row>
-          <ButtonItem
-            disabled={!!pending}
-            onClick={() => (confirm === model ? void action(true) : setConfirm(model))}
-          >
-            {confirm === model ? `Confirm removal · ${names[model]}` : "Remove model"}
-          </ButtonItem>
-        </Row>
-      )}
-      {confirm === model && (
-        <Row>
-          <ButtonItem onClick={() => setConfirm("")}>Cancel removal</ButtonItem>
-        </Row>
-      )}
       <Row>
         <ButtonItem
           layout="below"
           onClick={() => void action()}
           disabled={!!pending || (!busy && (!item || item.needed > catalog.free))}
           description={
-            error ||
-            catalog.message ||
-            (item && item.needed > catalog.free
-              ? "Not enough space"
-              : "Downloads only missing or damaged files.")
+            error || (catalog.message === "Installation complete" ? "" : catalog.message) || summary
           }
         >
           {busy
@@ -158,6 +115,24 @@ export function Models({ catalog, model, refresh }: Props) {
               : "Download and install"}
         </ButtonItem>
       </Row>
+      {item && "present" in item && item.present && !busy && (
+        <Row>
+          <ButtonItem
+            layout="below"
+            disabled={!!pending}
+            onClick={() => (confirm === model ? void action(true) : setConfirm(model))}
+          >
+            {confirm === model ? `Confirm removal · ${names[model]}` : "Remove model"}
+          </ButtonItem>
+        </Row>
+      )}
+      {confirm === model && (
+        <Row>
+          <ButtonItem layout="below" onClick={() => setConfirm("")}>
+            Cancel removal
+          </ButtonItem>
+        </Row>
+      )}
     </>
   );
 }

@@ -20,6 +20,9 @@ On Mac and Steam Deck:
 On Steam Deck:
 
 - **Downloads and online services work again.** With Decky Loader 4, every secure connection failed, because its Python did not find the certificates of SteamOS.
+- **Start works with the current Steam.** An update of Steam removed two functions that Ludoglot needed, so **Start** stayed blocked and most settings were hidden.
+- **Sleep and wake-up.** The session pauses when the Deck goes to sleep and goes on by itself when it wakes up.
+- The installed models take much less space in the panel.
 - **Saved API keys.** Keys, and the address of a compatible server, stay after a restart and are shared by every game. They are in a file that only your user can open, without encryption.
 - **Translation cache.** **Keep on this Deck** reuses the translations of a game in later sessions. It is off at first.
 - Without a game open, the panel says where its settings are.

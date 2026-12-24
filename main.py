@@ -286,6 +286,13 @@ class Plugin:
             run.finish("Capture interrupted")
             return False
 
+    async def sleep(self) -> bool:
+        run = self.running
+        if not run or not run.session.active:
+            return False
+        await run.sleep()
+        return True
+
     async def heartbeat(
         self,
         app: int | None,

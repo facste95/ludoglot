@@ -39,6 +39,11 @@ class Session:
         self._reading = allowed
         return allowed
 
+    def pause(self) -> None:
+        if self._reading:
+            self._reading = False
+            self.generation += 1
+
     def stop(self) -> None:
         if self.active:
             self._app = None

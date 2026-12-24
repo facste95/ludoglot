@@ -442,7 +442,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await plugin.available())
         status = await plugin.start(GAME, True, CONFIG)
         self.assertEqual(status.keys(), {"active", "message", "text", "suspended"})
-        self.assertTrue(status["active"])
+        self.assertTrue(status["active"], status["message"])
         await self.beat_until_shown(plugin, f"Italian: {FIRST}")
         await self.beat(plugin)
         self.deck.screen = SECOND
@@ -520,6 +520,40 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                         status = await plugin.heartbeat(GAME, False)
                         self.assertEqual((status["active"], status["text"]), (False, ""))
                         self.assertFalse(status.get("blocks"))
+
+    async def test_a_session_survives_the_sleep_of_the_console(self) -> None:
+        plugin = await self.plugin()
+        self.assertFalse(await plugin.sleep())
+        await plugin.start(GAME, True, PAGE)
+        await self.beat_until(plugin, lambda status: bool(status.get("blocks")))
+        self.assertTrue(await plugin.sleep())
+        await asyncio.sleep(BEAT)  # A reading in progress ends at once.
+        reads = self.deck.reads
+        self.clock.advance(100)  # Steam may take long to get ready, still awake.
+        await asyncio.sleep(BEAT)
+        status = await plugin.heartbeat(GAME, False)
+        self.assertTrue(status["active"], status["message"])
+        self.assertFalse(status.get("blocks"))
+        self.clock.advance(10)  # The first answers after the wake-up can be slow.
+        await plugin.heartbeat(GAME, False, True)
+        await self.beat_until(plugin, lambda status: bool(status.get("blocks")))
+        self.assertGreater(self.deck.reads, reads)
+        self.assertEqual((len(self.deck.runtimes), self.deck.translated), (1, [FIRST]))
+        # Then the usual limit is back, so a closed interface still ends the session.
+        self.clock.advance(6)
+        self.assertTrue((await plugin.heartbeat(GAME, False))["active"])
+        self.clock.advance(2.1)
+        self.assertFalse((await plugin.heartbeat(GAME, False))["active"])
+        await self.assert_released()
+
+    async def test_a_sleep_that_never_ends_closes_the_session(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, PAGE)
+        await self.beat_until(plugin, lambda status: bool(status.get("blocks")))
+        await plugin.sleep()
+        self.clock.advance(121)
+        self.assertFalse((await plugin.heartbeat(GAME, False))["active"])
+        await self.assert_released()
 
     async def test_a_failure_ends_the_session_with_a_reason_and_allows_a_restart(self) -> None:
         failures = {

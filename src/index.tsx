@@ -6,10 +6,11 @@ import { listenKeys } from "./keys";
 import { Outline, Page, Subtitle } from "./overlay";
 import { Panel } from "./panel";
 import { Controller, report, type Settings, type Status } from "./session";
-import { compositionHook, currentGame, menuVisible } from "./steam";
+import { asleep, currentGame, menuVisible, useOverlay } from "./steam";
 
 const HEARTBEAT_MS = 200;
-const NOTIFICATION = 1;
+/** A sleep that never comes must not leave the translation paused. */
+const SLEEP_LIMIT_MS = 60_000;
 
 export default definePlugin(() => {
   let clear = false;
@@ -18,6 +19,7 @@ export default definePlugin(() => {
     start: (id, offline, settings) =>
       call<[number, boolean, Settings], Status>("start", id, offline, settings),
     stop: () => call("stop"),
+    sleep: () => call<[], boolean>("sleep"),
     suspend: (on) => call<[boolean], boolean>("suspend", on),
     heartbeat: (id, hidden, snapshot, pressed) =>
       call<[number | null, boolean, boolean, boolean, boolean], Status>(
@@ -29,7 +31,7 @@ export default definePlugin(() => {
         pressed,
       ),
   });
-  const useComposition = compositionHook();
+  let sleepSince: number | undefined;
   let focus: number | null = null;
   const keys = listenKeys(controller, () => focus, refresh);
   function refresh() {
@@ -37,6 +39,11 @@ export default definePlugin(() => {
     try {
       if (!active) keys.update();
       if (!active && !guide) return;
+      sleepSince = asleep() ? (sleepSince ?? performance.now()) : undefined;
+      if (active && sleepSince !== undefined && performance.now() - sleepSince < SLEEP_LIMIT_MS) {
+        void controller.sleep();
+        return;
+      }
       const { id } = currentGame();
       if (!active) {
         if (guide?.game !== id) controller.preview();
@@ -54,27 +61,20 @@ export default definePlugin(() => {
     keys.retry();
     refresh();
   });
-  const suspend = SteamClient.System?.RegisterForOnSuspendRequest?.(() => controller.stop());
-  const issue = !focusListener
-    ? "Could not detect game focus"
-    : !suspend
-      ? "Could not detect sleep mode"
-      : !useComposition
-        ? "Steam overlay unavailable"
-        : "";
+  const issue = focusListener ? "" : "Could not detect game focus";
   const timer = setInterval(refresh, HEARTBEAT_MS);
   const unsubscribe = controller.subscribe(keys.update);
 
   function Layer({ text }: { text: string }) {
-    useComposition?.(NOTIFICATION);
+    useOverlay();
     return <Subtitle key={text} position={controller.settings.position} text={text} />;
   }
   function Screen({ blocks }: { blocks: NonNullable<Status["blocks"]> }) {
-    useComposition?.(NOTIFICATION);
+    useOverlay();
     return <Page blocks={blocks} panels={controller.snapshot().panels} />;
   }
   function Guide({ box }: { box: number[] }) {
-    useComposition?.(NOTIFICATION);
+    useOverlay();
     return <Outline box={box} />;
   }
   function Overlay() {
@@ -109,7 +109,6 @@ export default definePlugin(() => {
       controller.connections = undefined;
       clearInterval(timer);
       focusListener?.unregister();
-      suspend?.unregister();
       routerHook.removeGlobalComponent("LudoglotSubtitles");
       controller.stop();
     },

@@ -6,7 +6,7 @@ import manifest from "../package.json" with { type: "json" };
 let copies = 0;
 // Drive the shipped panel and overlay without a Steam client. Run effects after rendering.
 async function ship(t) {
-  const view = { visible: true, mounted: true, calls: [], opened: [] };
+  const view = { visible: true, mounted: true, calls: [], opened: [], layers: [] };
   const delayed = Promise.withResolvers();
   const ticks = new Set();
   t.mock.method(globalThis, "setInterval", (fn) => {
@@ -78,7 +78,7 @@ async function ship(t) {
       }
       if (method === "input_devices") return view.devices ?? [];
       if (method === "record_shortcut") return args[0] === "poll" ? view.chord : null;
-      if (method === "suspend") return true;
+      if (["suspend", "sleep"].includes(method)) return true;
       if (method === "available") return true;
       if (method === "catalog") return view.busy ? { ...catalog, busy: "qwen3" } : catalog;
       if (method === "save_rules") {
@@ -134,19 +134,24 @@ async function ship(t) {
           return listen();
         },
       },
-      RegisterForOnSuspendRequest: listen,
     },
   };
   globalThis.DFL = {
     Router: {
       MainRunningApp: { appid: 123, display_name: "Fixture" },
       WindowStore: {
-        GamepadUIMainWindowInstance: { MenuStore: { IsAnySideMenuVisible: () => false } },
+        GamepadUIMainWindowInstance: {
+          MenuStore: { IsAnySideMenuVisible: () => false },
+          CompositionStateStore: {
+            AddMinimumCompositionStateRequest: (level) => view.layers.push(level),
+            RemoveMinimumCompositionStateRequest: (level) =>
+              view.layers.splice(view.layers.indexOf(level), 1),
+          },
+        },
       },
     },
     Navigation: { OpenQuickAccessMenu: (tab) => view.opened.push(tab) },
     QuickAccessTab: { Decky: 999 },
-    findModuleExport: () => (layer) => view.layers.push(layer),
   };
   const { default: init } = await import(`../dist/index.js?copy=${++copies}`);
   const plugin = init();
@@ -209,7 +214,6 @@ async function ship(t) {
       pending = [];
       view.elements = [];
       view.screen = [];
-      view.layers = [];
       used = new Set();
       if (view.mounted) draw(plugin.content, view.elements);
       draw({ type: Overlay, props: {} }, view.screen);
@@ -694,11 +698,7 @@ test("the area being edited is outlined over the idle game and follows the slide
   await slide("Left", 35);
   assert.deepEqual(boxes(), [[35, 20, 50, 60]]);
   assert.ok(outlines(view.screen)[0].ignoresInput, "the outline must not intercept input");
-  assert.deepEqual(
-    [...new Set(view.layers)],
-    [1],
-    "only the notification layer leaves input alone",
-  );
+  assert.deepEqual(view.layers, [1], "only the notification layer leaves input alone");
   for (const tick of ticks) tick();
   await settle();
   const reads = ["available", "catalog", "profile", "input_devices"];
@@ -1014,4 +1014,59 @@ test("the translations of a game are kept or cleared from the panel", async (t) 
   await render();
   await render();
   assert.equal(field("Keep on this Deck"), undefined);
+});
+
+test("a missing part of Steam blocks Start but keeps the settings", async (t) => {
+  const { field, plugin, render } = await ship(t);
+  t.after(() => plugin.onDismount());
+  DFL.Router.WindowStore.GamepadUIMainWindowInstance.CompositionStateStore = undefined;
+  await render();
+  assert.equal(field("Start").description, "Steam overlay unavailable");
+  assert.equal(field("Confirm offline play").disabled, true);
+  assert.equal(field("Translate to").selectedOption, "it");
+});
+
+test("a session pauses while the console sleeps and goes on when it wakes up", async (t) => {
+  const { plugin, pulses, render, settings, ticks, view } = await ship(t);
+  t.after(() => {
+    globalThis.window.SuspendResumeStore = undefined;
+    plugin.onDismount();
+  });
+  await render();
+  const ctl = plugin.content.props.controller;
+  await ctl.start(123, true, { ...settings, band: "whole" });
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  const tick = async (times = 1) => {
+    for (let n = 0; n < times; n++) {
+      for (const run of ticks) run();
+      await settle();
+    }
+  };
+  await tick();
+  const count = (name) => view.calls.filter((method) => method === name).length;
+  const beats = pulses.length;
+  window.SuspendResumeStore = { suspending: true };
+  await tick(5);
+  assert.deepEqual([count("sleep"), pulses.length], [1, beats]);
+  assert.match(ctl.snapshot().message, /sleeps/);
+  assert.equal(ctl.snapshot().active, true);
+
+  // Decky may answer late right after the wake-up.
+  window.SuspendResumeStore = { suspending: false };
+  view.fail = "heartbeat";
+  await tick();
+  assert.equal(ctl.snapshot().active, true);
+  view.fail = undefined;
+  await tick();
+  assert.equal(pulses.length, beats + 1);
+  assert.equal(ctl.snapshot().message, "");
+  assert.equal(count("stop"), 0);
+
+  // Without a real sleep, the translation does not stay paused for ever.
+  const now = performance.now();
+  window.SuspendResumeStore = { suspending: true };
+  await tick();
+  t.mock.method(performance, "now", () => now + 61_000);
+  await tick();
+  assert.equal(pulses.length, beats + 2);
 });

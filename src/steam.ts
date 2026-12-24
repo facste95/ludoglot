@@ -1,5 +1,5 @@
-import { findModuleExport, Router } from "@decky/ui";
-import { report } from "./session";
+import { Router } from "@decky/ui";
+import { useLayoutEffect } from "react";
 
 export function currentGame() {
   const app = Router.MainRunningApp;
@@ -16,21 +16,40 @@ export function menuVisible(): boolean {
   return menu?.IsAnySideMenuVisible?.() !== false;
 }
 
-// Steam exposes no stable composition hook. Only request the notification layer,
-// which leaves controller input with the game. Missing support blocks Start.
-export function compositionHook(): ((level: number) => void) | undefined {
-  try {
-    return findModuleExport((value: unknown) => {
-      if (typeof value !== "function") return false;
-      const source = Function.prototype.toString.call(value);
-      return (
-        ["Add", "Change", "Remove"].every((verb) =>
-          source.includes(`${verb}MinimumCompositionStateRequest`),
-        ) && !source.includes("m_mapCompositionStateRequests")
-      );
-    });
-  } catch (error) {
-    report("Steam composition", error);
-    return undefined;
-  }
+type CompositionStore = {
+  AddMinimumCompositionStateRequest(level: number, owner: string): void;
+  RemoveMinimumCompositionStateRequest(level: number, owner: string): void;
+};
+const NOTIFICATION = 1;
+const OWNER = "Ludoglot";
+
+function compositionStore(): CompositionStore | undefined {
+  const main = Router.WindowStore?.GamepadUIMainWindowInstance as
+    | { CompositionStateStore?: CompositionStore }
+    | undefined;
+  const store = main?.CompositionStateStore;
+  return typeof store?.AddMinimumCompositionStateRequest === "function" &&
+    typeof store.RemoveMinimumCompositionStateRequest === "function"
+    ? store
+    : undefined;
+}
+
+export const overlayAvailable = () => !!compositionStore();
+
+/**
+ * Keeps Steam drawing over the game while a component is on screen. The notification layer
+ * leaves the controller to the game. Missing support blocks Start.
+ */
+export function useOverlay() {
+  useLayoutEffect(() => {
+    const store = compositionStore();
+    store?.AddMinimumCompositionStateRequest(NOTIFICATION, OWNER);
+    return () => store?.RemoveMinimumCompositionStateRequest(NOTIFICATION, OWNER);
+  }, []);
+}
+
+/** From the request to sleep until the console is awake again. Steam without it is never asleep. */
+export function asleep(): boolean {
+  const { SuspendResumeStore: store } = window as { SuspendResumeStore?: { suspending?: boolean } };
+  return store?.suspending === true;
 }
