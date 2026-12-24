@@ -63,6 +63,8 @@ async function ship(t) {
           text: "",
           canSnap: !args[1],
           diag: view.diag,
+          stage: args[1] ? undefined : view.stage,
+          blocks: args[1] ? undefined : view.blocks,
         };
       }
       if (method === "picture") {
@@ -79,6 +81,12 @@ async function ship(t) {
         const [, limit, clear] = args;
         if (limit !== null) view.cache = { cacheLimit: limit, cacheCount: clear ? 0 : 12 };
         return view.cache ?? { cacheLimit: 0, cacheCount: 0 };
+      }
+      if (method === "opening") {
+        view.listening = args;
+        const pressed = view.pressed;
+        view.pressed = false;
+        return !!pressed;
       }
       if (method === "input_devices") return view.devices ?? [];
       if (method === "record_shortcut") return args[0] === "poll" ? view.chord : null;
@@ -703,25 +711,7 @@ test("a delayed profile cannot inherit a different game's language or settings",
     await ctl.start(456, true, { ...settings, band: "whole", manual: true, shortcut: "lower" });
     view.focusEvent({ focusedApp: { appid: 456 } });
     await settle();
-    view.buttonEvent(0, 32, true);
-    view.buttonEvent(0, 33, true);
-    view.buttonEvent(0, 33, true);
-    await settle();
-    assert.deepEqual(pulses, [false, true]);
-    view.buttonEvent(0, 33, false);
-    view.buttonEvent(0, 32, false);
-    view.buttonEvent(0, 32, true);
-    view.focusEvent({ focusedApp: { appid: 0 } });
-    await settle();
-    view.focusEvent({ focusedApp: { appid: 456 } });
-    await settle();
-    view.buttonEvent(0, 33, true);
-    await settle();
-    assert.equal(
-      pulses.filter(Boolean).length,
-      1,
-      "a chord cannot begin before a menu and end afterwards",
-    );
+    assert.deepEqual(pulses, [false]);
     view.diag = { phase: "filtered", raw: 2, kept: 0, shown: 0 };
     view.focusEvent({ focusedApp: { appid: 0 } });
     await render();
@@ -732,12 +722,12 @@ test("a delayed profile cannot inherit a different game's language or settings",
     field(action).onClick();
     await render();
     assert.equal(field(action).disabled, true);
-    assert.equal(pulses.filter(Boolean).length, 1);
+    assert.equal(pulses.filter(Boolean).length, 0);
     view.focusEvent({ focusedApp: { appid: 456 } });
     await settle();
     await ctl.tick(456, false);
     await ctl.tick(456, false);
-    assert.equal(pulses.filter(Boolean).length, 2);
+    assert.equal(pulses.filter(Boolean).length, 1);
     view.diag = { phase: "ready", raw: -1, kept: 2, shown: 1 };
     await ctl.tick(456, true);
     await render();
@@ -749,7 +739,6 @@ test("a delayed profile cannot inherit a different game's language or settings",
     ctl.stop();
     await render();
     assert.equal(outcome(), undefined, "a stopped session leaves no live outcome");
-    assert.equal(view.buttonEvent, undefined);
   } finally {
     for (const list of Object.values(contexts)) for (const hook of list) hook?.cleanup?.();
     plugin.onDismount();
@@ -1011,31 +1000,12 @@ test("recorded shortcuts show button names and On input ignores motion", async (
   await render();
   assert.equal(view.started.onInput, true);
   assert.equal(view.started.enhancedOCR, true);
-  view.focusEvent({ focusedApp: { appid: 123 } });
-  await settle();
-  const beats = () => view.calls.filter((m) => m === "heartbeat").length;
-  const before = beats();
-  for (const id of [14, 19, 24, 26, 38, 40, 42, 43]) view.buttonEvent(0, id, true);
-  assert.equal(beats(), before);
-  view.buttonEvent(0, 1, true);
-  view.buttonEvent(0, 1, true);
-  assert.equal(beats(), before + 1);
-  view.buttonEvent(0, 4, true);
-  view.buttonEvent(0, 2, true);
-  await settle();
-  assert.equal(view.calls.filter((m) => m === "suspend").length, 1);
 });
 
-test("one shortcut opens Ludoglot before a session and stops it during one", async (t) => {
+test("a shortcut opens Ludoglot only in the game and before a session", async (t) => {
   const { plugin, field, view, render, ticks, settings } = await ship(t);
   t.after(() => plugin.onDismount());
   const controller = plugin.content.props.controller;
-  const chord = () => {
-    view.buttonEvent?.(0, 30, true);
-    view.buttonEvent?.(0, 9, true);
-    view.buttonEvent?.(0, 9, false);
-    view.buttonEvent?.(0, 30, false);
-  };
   const tick = async () => {
     for (const fn of ticks) fn();
     await settle();
@@ -1043,23 +1013,27 @@ test("one shortcut opens Ludoglot before a session and stops it during one", asy
   await render();
   view.focusEvent({ focusedApp: { appid: 123 } });
   await tick();
-  assert.equal(view.buttonEvent, undefined, "nothing listens until a shortcut is chosen");
+  assert.equal(view.listening, undefined, "nothing listens until a shortcut is chosen");
   controller.drafts.set(123, { ...settings, band: "whole", sessionShortcut: [30, 9] });
   await tick();
-  chord();
+  assert.deepEqual(view.listening, [[30, 9], []]);
+  assert.deepEqual(view.opened, []);
+  view.pressed = true;
+  await tick();
   assert.deepEqual(view.opened, [999]);
   assert.ok(!view.calls.includes("start"), "the shortcut never confirms by itself");
+  const asked = () => view.calls.filter((name) => name === "opening").length;
+  let before = asked();
   view.focusEvent({ focusedApp: { appid: 0 } });
-  chord();
-  assert.equal(view.opened.length, 1, "another window has the buttons");
-  view.focusEvent({ focusedApp: { appid: 123 } });
-  await controller.start(123, true, controller.drafts.get(123));
   await tick();
-  chord();
+  assert.equal(asked(), before, "another window has the buttons");
+  view.focusEvent({ focusedApp: { appid: 123 } });
   await settle();
-  assert.equal(controller.snapshot().active, false);
-  assert.equal(view.opened.length, 1);
-  assert.ok(view.calls.includes("stop"));
+  await controller.start(123, true, controller.drafts.get(123));
+  before = asked();
+  await tick();
+  assert.equal(asked(), before, "the session reads its own shortcuts");
+  controller.stop();
   await render();
   await field.tab("Keys");
   assert.ok(field("Open/stop"));
@@ -1069,6 +1043,7 @@ test("the shortcut of a saved profile works before the panel is opened", async (
   const { plugin, settings, view, ticks } = await ship(t);
   t.after(() => plugin.onDismount());
   settings.sessionShortcut = "lower";
+  settings.deviceKeys = { sessionShortcut: [29, 31] };
   view.fail = "profile";
   view.focusEvent({ focusedApp: { appid: 123 } });
   await settle();
@@ -1077,10 +1052,60 @@ test("the shortcut of a saved profile works before the panel is opened", async (
   assert.equal(view.calls.filter((m) => m === "profile").length, 1, "no request at every tick");
   view.focusEvent({ focusedApp: { appid: 123 } });
   await settle();
+  view.pressed = true;
   for (const fn of ticks) fn();
-  view.buttonEvent(0, 32, true);
-  view.buttonEvent(0, 33, true);
+  await settle();
+  assert.deepEqual(view.listening, ["lower", [29, 31]]);
   assert.deepEqual(view.opened, [999]);
+});
+
+test("a notice over the game says what happens and leaves before the screen is read", async (t) => {
+  const { plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const controller = plugin.content.props.controller;
+  const shown = async (stage, blocks) => {
+    Object.assign(view, { stage, blocks });
+    await controller.tick(123, false);
+    await render();
+    return view.screen.find((el) => el.props.role === "status")?.props.children;
+  };
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await controller.start(123, true, { ...settings, band: "whole", manual: true, shortcut: [45] });
+  assert.match(await shown("loading"), /Loading the model/);
+  assert.deepEqual(view.layers, [1], "Steam draws over the game");
+  assert.equal(await shown("ready"), "R4 · Translate");
+  assert.equal(await shown(undefined), undefined);
+  assert.deepEqual(view.layers, []);
+  assert.equal(await shown("reading"), "Reading…");
+  assert.equal(await shown("translating"), "Translating…");
+  assert.equal(await shown("done", [{ text: "Ciao", box: [0, 0, 0.5, 0.1] }]), undefined);
+  assert.equal(await shown(undefined), undefined);
+  assert.equal(await shown("reading"), "Reading…");
+  assert.equal(await shown("ready"), undefined, "hiding a page needs no explanation");
+  assert.equal(await shown("off"), "Translation off");
+  assert.equal(await shown("ready"), "R4 · Translate");
+  await controller.tick(123, true);
+  await render();
+  assert.ok(!view.screen.some((el) => el.props.role === "status"), "nothing under a menu");
+});
+
+test("a short notice goes away by itself", async (t) => {
+  const { plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const controller = plugin.content.props.controller;
+  const timers = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => timers.push([fn, ms]));
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await controller.start(123, true, { ...settings, band: "whole", manual: true });
+  view.stage = "empty";
+  await controller.tick(123, false);
+  await render();
+  const status = () => view.screen.some((el) => el.props.role === "status");
+  assert.ok(status());
+  for (const [fn, ms] of timers) if (ms === 2500) fn();
+  await render();
+  assert.ok(!status());
+  assert.deepEqual(view.layers, []);
 });
 
 test("a keyboard is added to the buttons, and similar combinations are refused", async (t) => {

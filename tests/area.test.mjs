@@ -133,33 +133,16 @@ test("a manual command survives a busy heartbeat once and never crosses game cha
     },
   });
   await ctl.start(GAME, true, { ...CONFIG, manual: true });
-  ctl.requestPage(true);
+  ctl.requestPage();
   await ctl.tick(GAME, true);
   await ctl.tick(GAME, false);
   await ctl.tick(GAME, false);
   await ctl.tick(GAME, false);
   assert.deepEqual(pulses, [false, false, true, false]);
   ctl.requestPage();
-  await ctl.tick(GAME, true);
-  await ctl.tick(GAME, false);
-  await ctl.tick(GAME, false);
-  ctl.requestPage();
   await ctl.tick(GAME + 1, false);
   assert.equal(pulses.filter(Boolean).length, 1);
 });
-test("a button chord must be released before another request and cannot mix controllers", () => {
-  const chord = display.chord("upper");
-  assert.equal(chord(0, 44, true), false);
-  assert.equal(chord(1, 45, true), false);
-  assert.equal(chord(0, 45, true), true);
-  assert.equal(chord(0, 45, true), false);
-  assert.equal(chord(0, 44, false), false);
-  assert.equal(chord(0, 44, true), true);
-  assert.equal(chord(0, 45, false), false);
-  assert.equal(chord(0, 34, true), false);
-  assert.equal(chord(0, 45, true), false);
-});
-
 test("custom ink and opacity apply only to the selected part of the overlay", () => {
   const appearance = { background: "#ffffff", color: "#fefefe", opacity: 40, customInk: true };
   const look = display.labelLook(appearance);

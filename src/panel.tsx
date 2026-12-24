@@ -302,7 +302,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                   }
                   disabled={queued}
                   onClick={() => {
-                    controller.requestPage(true);
+                    controller.requestPage();
                     setQueued(true);
                   }}
                 >

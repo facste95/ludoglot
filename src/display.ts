@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { Stage } from "./session";
 export type Position = "top" | "bottom";
 export type Band = Position | "middle" | "whole" | "custom";
 
@@ -232,7 +233,6 @@ export function labelLook(style?: Record<string, unknown>, center = true): CSSPr
 }
 
 // @decky/ui ControllerInputGamepadButton values (not the raw hardware bit mask).
-const GUIDE = 34;
 export type Shortcut = "upper" | "lower" | "panel" | number[] | { device: "evdev"; keys: number[] };
 export const buttons: Record<number, string> = {
   0: "A",
@@ -331,21 +331,36 @@ export const SHORTCUTS: { data: Shortcut; label: string; buttons: number[] }[] =
   { data: "lower", label: "L5 + R5", buttons: [32, 33] },
   { data: "panel", label: "None", buttons: [] },
 ];
-export function chord(name: Shortcut) {
-  const keys = steamKeys(name);
-  const held = new Map<number, Set<number>>();
-  return (index: number, button: number, down: boolean) => {
-    if (!keys.length || (!keys.includes(button) && button !== GUIDE)) return false;
-    const buttons = held.get(index) ?? new Set<number>();
-    if (!down) {
-      buttons.delete(button);
-      return false;
+/** What to tell the player over the game, and for how long when it goes away by itself. */
+export function notice(
+  stage: Stage | undefined,
+  last: Stage | undefined,
+  config: Bindings,
+): { text: string; ms?: number } | undefined {
+  switch (stage) {
+    case "loading":
+      return { text: "Ludoglot · Loading the model…" };
+    case "ready": {
+      // Hiding a translation is its own answer. Say it again only after a menu or a pause.
+      if (last && last !== "loading" && last !== "off") return;
+      const label = steamKeys(binding(config, "shortcut"))
+        .map((key) => buttons[key])
+        .join(" + ");
+      return { text: label ? `${label} · Translate` : "Ready to translate", ms: 5000 };
     }
-    if (buttons.has(button)) return false;
-    buttons.add(button);
-    held.set(index, buttons);
-    return !buttons.has(GUIDE) && keys.every((k) => buttons.has(k));
-  };
+    case "reading":
+      return { text: "Reading…" };
+    case "translating":
+      return { text: "Translating…" };
+    case "empty":
+      return { text: "No text to translate", ms: 2500 };
+    case "failed":
+      return { text: "Translation failed. Open the panel for details.", ms: 5000 };
+    case "off":
+      return { text: "Translation off", ms: 2500 };
+    default:
+      return;
+  }
 }
 
 type Column = { box: number[]; room: number; style?: Record<string, unknown> };

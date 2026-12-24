@@ -20,6 +20,9 @@ On Mac and Steam Deck:
 On Steam Deck:
 
 - **Five tabs in Quick Access.** Play, Screen, Keys, Model and Words keep session controls and settings separate. Each shortcut has one menu for presets and recording.
+- **Shortcuts work in games.** Steam no longer reports buttons to plugins during a game, and hides the back buttons. Ludoglot now reads the controls of the Deck itself.
+- **Notices over the game.** A short line shows loading, the shortcut to press, reading, translating, no text and translation off.
+- **Gentler screen reading.** Gamescope can crash when a reader connects or leaves. One connection now serves every session and is paused between readings. It no longer fills the system log.
 - **Choose an area on a picture of the game.** Move and resize with the D-pad or drag on the screen. A grid works when no picture is available.
 - **Downloads and online services work again.** With Decky Loader 4, every secure connection failed, because its Python did not find the certificates of SteamOS.
 - **Start works with the current Steam.** An update of Steam removed two functions that Ludoglot needed, so **Start** stayed blocked and most settings were hidden.

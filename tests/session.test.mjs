@@ -111,16 +111,14 @@ test("a heartbeat unanswered for 1.5 s stops the session", async (t) => {
   assert.equal(stop.mock.callCount(), 1);
 });
 
-test("a late stop error leaves a new area edit intact", async () => {
+test("a late stop error is reported", async () => {
   const stopping = Promise.withResolvers();
   const controller = new Controller(backend({ stop: () => stopping.promise }));
   await controller.start(GAME, true, CONFIG);
   controller.stop();
-  const guide = { game: GAME, box: [10, 5, 80, 60] };
-  controller.preview(guide);
   stopping.reject(new Error("stop failed"));
   await settle();
-  assert.deepEqual(controller.snapshot().guide, guide);
+  assert.equal(controller.snapshot().active, false);
   assert.match(controller.snapshot().message, /stopped/u);
 });
 
@@ -177,23 +175,4 @@ test("suspending hides immediately and stale heartbeats cannot undo it", async (
   assert.equal(controller.snapshot().text, "");
   await controller.suspend(false);
   assert.deepEqual(switches, [true, false]);
-});
-
-test("on input clears a visible page immediately and only sends a press once", async () => {
-  const sent = [];
-  const ctl = new Controller(
-    backend({
-      heartbeat: async (_id, _menu, _snap, press) => {
-        sent.push(press);
-        return press ? LISTENING : { ...LISTENING, blocks: [{ text: "Shown" }] };
-      },
-    }),
-  );
-  await ctl.start(GAME, true, { ...CONFIG, onInput: true });
-  await ctl.tick(GAME, false);
-  ctl.press();
-  assert.deepEqual(ctl.snapshot().blocks, []);
-  await ctl.tick(GAME, false);
-  await ctl.tick(GAME, false);
-  assert.deepEqual(sent, [false, true, false]);
 });

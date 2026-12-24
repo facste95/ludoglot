@@ -1,6 +1,6 @@
 # Ludoglot on Steam Deck (Decky Loader)
 
-> **Test status.** On a Steam Deck in Gaming Mode, downloads, screen capture, text recognition and translation with `Hy-MT3 1.8B` were checked with pictures of a game. The panel was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area picker, the overlay with menus closed and the controller still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
+> **Test status.** On a Steam Deck in Gaming Mode, downloads, screen capture, text recognition and translation with `Hy-MT3 1.8B` were checked with pictures of a game, and the overlay was seen over a real game. The screen reader was checked on a separate, private Gamescope of the Deck, with hundreds of pauses. The panel was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area picker, the tabs with the controller and the shortcuts in a game still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
 
 Use this guide to install the test ZIP `Ludoglot.zip` and check it in Gaming Mode, without modifying SteamOS and without root privileges.
 
@@ -11,10 +11,10 @@ The panel is in English. This guide gives command names as they appear on screen
 ## 1. Requirements, SteamOS unknowns and warnings before you start
 
 - **Decky Loader** must already be installed separately ([SteamDeckHomebrew/decky-loader](https://github.com/SteamDeckHomebrew/decky-loader)). The plugin does not request the `root` flag (`"flags": []`).
-- **Tools expected on SteamOS.** You need `pw-dump` (PipeWire with a single `Video/Source` source named `gamescope`), `gst-launch-1.0` (GStreamer 1.24+ with `pipewiresrc`, `videorate`, `videoscale`, `videoconvert`, `videocrop`, `fdsink`), `/usr/bin/setpriv --pdeathsig KILL`, system libraries compatible with `llama-server` (`libgomp`, `libssl`, `glibc`) and valid CA certificates for HTTPS downloads. Exact availability changes between SteamOS versions and must be checked on the device.
+- **Tools expected on SteamOS.** You need `pw-dump` (PipeWire with a single `Video/Source` source named `gamescope`), `/usr/bin/python3` with its GStreamer bindings (`python-gobject`, GStreamer 1.24+ with `pipewiresrc`, `queue`, `videoscale`, `videoconvert`, `appsink`), system libraries compatible with `llama-server` (`libgomp`, `libssl`, `glibc`) and valid CA certificates for HTTPS downloads. Exact availability changes between SteamOS versions and must be checked on the device.
 - **Overlay visibility.** To show translations with the panel closed without taking input away from the game, the plugin uses an internal Steam composition feature. If a SteamOS or Steam update changes or removes it, **Start** stays blocked with `Steam overlay unavailable`.
 - **Sleep.** When the Deck goes to sleep, reading stops and the session stays open. When it wakes up, translation goes on by itself.
-- **Warning: [Gamescope #2641](https://github.com/ValveSoftware/gamescope/issues/2641).** Capture keeps a single PipeWire connection per session. Even so, run your first tests **without unsaved game progress**. On some SteamOS versions, using or closing PipeWire clients connected to Gamescope can cause instability.
+- **Warning: [Gamescope #2641](https://github.com/ValveSoftware/gamescope/issues/2641).** Gamescope can crash, and close the game, when a program that reads the screen connects or leaves. Ludoglot opens one connection at the first reading and keeps it until the plugin is unloaded. Between two readings the connection is paused and costs nothing. Even so, **save the game** before the first test and before updating or removing the plugin.
 - **Offline games only.** Continuous reading of online games is not supported, and *Path of Exile 2* (AppID `2694490`) is blocked.
 - **First test offline.** You do not need API keys or CLIs for the first test.
 
@@ -106,6 +106,7 @@ For the first test, choose a still screen with a simple English sentence.
 ### Keys
 
 - **Translate** appears in **Manual** and defaults to **L4 + R4**. **Hide/show** defaults to **L5 + R5**. **Open/stop** starts at **None**. It opens Decky before a session and stops a running session. A shortcut never confirms for you.
+- The plugin reads the buttons of the Deck by itself, back buttons included, and only listens. While you hold **Steam** or **...**, shortcuts do nothing.
 - Open an action to choose a preset, **None** or **Record buttons…**. Press one to four buttons and release, or choose **Cancel**. Combinations that overlap completely, such as **L1** and **L1 + Y**, are refused.
 - With a readable device, **Record keyboard or mouse…** adds a second combination during a session. Choose **Remove** followed by the combination to delete it.
 
@@ -120,13 +121,14 @@ For the first test, choose a still screen with a simple English sentence.
 
 - **On input** reads after a press, once the controls have been idle for 0.35 s. If the text looks incomplete, it repeats the reading up to three times.
 - **Hide translation** in the panel, or its shortcut, stops OCR and translations without unloading the model. **Show translation** resumes them.
-- During play the plugin also reads `/dev/input` passively, when the system allows it. It counts presses and remembers only the buttons in your shortcuts.
+- During play the plugin reads the controls of the Deck (`/dev/hidraw`) and other devices (`/dev/input`) passively, when the system allows it. It counts presses and remembers only the buttons in your shortcuts.
 
 ### Manual reading and session cache
 
 - After **Confirm offline play** and **Start**, wait for loading, for the delay if it is on, and for the Steam menus to close. Without a command, the plugin stays on `Waiting for the shortcut` and does not capture frames.
 - The first press in the game reads once and translates in place. With a translation on screen, the next press removes it and reads again. New text is translated. If the page is the same, the screen stays clear.
 - If the reading finds no blocks or the request fails, the next command tries again. An error does not close the session.
+- A short notice at the top of the game says what is happening: loading, your shortcut when the plugin is ready, reading, translating, no text, translation off. It is never on screen while the screen is read.
 - Opening a Steam menu or losing the foreground hides the overlay immediately.
 - **Translation cache.** In **Words**, **Keep on this Deck** saves 500, 5,000 or 20,000 translated lines of the game, so they are ready the next time you play. The file has the translated text and fingerprints of the lines, without images or keys. The lines unused for longest are removed first. **Session only** (default) erases them and saves nothing. **Clear cache** erases every language of the game and keeps the limit. With **No profile** nothing is saved.
 - The cache compares the text of each block within the session. Unchanged text is reused immediately, even in another position.
@@ -307,8 +309,8 @@ Follow the steps in order in an offline game session **without unsaved progress*
 
 ### A. Preliminary system checks (Desktop Mode, user terminal, no root)
 
-- [ ] `which pw-dump gst-launch-1.0 setpriv` finds them all.
-- [ ] `for element in pipewiresrc videorate videoscale videoconvert videocrop fdsink; do gst-inspect-1.0 "$element" >/dev/null || echo "$element missing"; done` finds them all. GStreamer version written down.
+- [ ] `which pw-dump` finds it, and `/usr/bin/python3 -c "import gi; gi.require_version('Gst', '1.0')"` ends without errors.
+- [ ] `for element in pipewiresrc queue videoscale videoconvert appsink; do gst-inspect-1.0 "$element" >/dev/null || echo "$element missing"; done` finds them all. GStreamer version written down.
 - [ ] With a game open in Gaming Mode, `pw-dump` shows a single `Video/Source` node with `node.name == "gamescope"` and a positive `object.serial`.
 - [ ] `llama-server` compatibility (`libgomp`, `libssl`, `glibc`) at the first local start.
 
@@ -320,14 +322,14 @@ Follow the steps in order in an offline game session **without unsaved progress*
 - [ ] **Several blocks and composition.** With the panel closed, several translations appear in their own places. The controller still controls the game.
 - [ ] **Refresh without rereading.** After about 3.6 s the translations refresh without rereading the overlay and without stopping when the scene stays the same. Write down any flicker.
 - [ ] **Result of the last reading.** Reopen the panel on an empty screen, on counters only and on translated text. Check that the line at the top matches.
-- [ ] **On input.** Translation after each press, no reading while the controls are idle. Write down whether button presses come from Steam or from `/dev/input`.
+- [ ] **On input.** Translation after each press, no reading while the controls are idle.
 - [ ] **Hide translation** from the panel and with **L5 + R5** in every reading mode.
 - [ ] **Record buttons…** and, if it appears, **Record keyboard or mouse…**, both on the same action. **Open/stop** before and during a session.
 - [ ] **Manual.** Try **L4 + R4** and **Translate when the menu closes**. The first press reads once, the second translates new text or hides the same page, and opening the menus clears the screen.
 - [ ] **Custom with the controller.** Check the picture proportions, **Move**, **Resize**, **Cancel** and **Confirm**. Only text in the chosen area is translated. No reading starts before **Start**. Then select **Whole** and confirm.
 - [ ] 5 s delay. No reading before 5 s. If you close the menu after 8 s, reading starts from there. **Stop** during the countdown cancels it.
 - [ ] Reopen Quick Access or the Steam menu. The overlay disappears immediately and, when you close the menu, reading resumes without late responses.
-- [ ] Press **Stop**. No text left on screen and no active `llama-server`, `gst-launch-1.0` or `tesseract` process. Repeat with a game change.
+- [ ] Press **Stop**. No text left on screen and no active `llama-server` or `tesseract` process. One `screen_reader.py` stays, idle, until the plugin is unloaded. Repeat with a game change.
 - [ ] Put the Deck to sleep during a session and wake it up. The translation starts again by itself, without pressing **Start**.
 - [ ] **Glossary with the controller.** Add one rule with **Keep original** and one with **Fixed translation**. Check that they are still there after reopening and that they are separate for each game and language. Make an entry in **Added by the model** your own with **Save as my rule**.
 - [ ] *Path of Exile 2* (`2694490`) is blocked, and nothing is captured on Home and in menus.

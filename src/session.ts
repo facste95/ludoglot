@@ -28,6 +28,16 @@ type Reading = {
   kept: number;
   shown: number;
 };
+/** What the backend is doing, for a short notice over the game. */
+export type Stage =
+  | "loading"
+  | "ready"
+  | "reading"
+  | "translating"
+  | "done"
+  | "empty"
+  | "failed"
+  | "off";
 export type Status = {
   diag?: Reading;
   googleUsage?: { characters: number; limit: number; blocked: boolean };
@@ -35,6 +45,7 @@ export type Status = {
   blocks?: Block[];
   panels?: PanelBox[];
   suspended?: boolean;
+  stage?: Stage;
   active: boolean;
   message: string;
   text: string;
@@ -83,21 +94,13 @@ export type Settings = {
   position: Position;
   delay: number;
 };
-// The guide belongs only to the local UI and must not enter the saved profile or RPC settings.
-type ViewState = Status & { guide?: { game: number; box: number[] } };
-
 type Backend = {
   available(): Promise<boolean>;
   start(id: number, offline: boolean, config: Settings): Promise<Status>;
   stop(): Promise<void>;
   suspend(on: boolean): Promise<boolean>;
   sleep(): Promise<boolean>;
-  heartbeat(
-    id: number | null,
-    hidden: boolean,
-    snapshot: boolean,
-    pressed: boolean,
-  ): Promise<Status>;
+  heartbeat(id: number | null, hidden: boolean, snapshot: boolean): Promise<Status>;
 };
 
 const idle = { active: false, text: "", message: "" };
@@ -128,39 +131,26 @@ export function report(operation: string, error: unknown) {
 export class Controller {
   private backend: Backend;
   private listeners = new Set<() => void>();
-  private state: ViewState = idle;
+  private state: Status = idle;
   private revision = 0;
   private pending: "start" | "heartbeat" | "suspend" | null = null;
   private hidden = true;
-  private request: "keys" | "panel" | null = null;
-  private pressed = false;
+  private requested = false;
   private sleeping = false;
   private settled = 0;
-  get focused() {
-    return this.state.active && !this.hidden && this.pending !== "start";
-  }
-  press() {
-    if (
-      !this.focused ||
-      !this.settings.onInput ||
-      this.state.suspended ||
-      this.pending === "suspend"
-    )
-      return;
-    if (this.pending === "heartbeat") {
-      this.revision++;
-      this.pending = null;
-    }
-    this.pressed = true;
-    this.publish({ ...this.state, blocks: [], text: "" });
-  }
   async suspend(on: boolean) {
     if (!this.state.active || this.pending === "start" || this.pending === "suspend") return;
     const token = ++this.revision;
     this.pending = "suspend";
-    this.request = null;
-    this.pressed = false;
-    this.publish({ ...this.state, suspended: on, text: "", blocks: [], canSnap: false });
+    this.requested = false;
+    this.publish({
+      ...this.state,
+      suspended: on,
+      text: "",
+      blocks: [],
+      stage: undefined,
+      canSnap: false,
+    });
     try {
       if (!(await timed(this.backend.suspend(on))) && token === this.revision)
         this.stop("Could not change translation visibility");
@@ -176,13 +166,13 @@ export class Controller {
     if (!this.state.active || this.sleeping || this.pending === "start") return;
     ++this.revision;
     this.pending = null;
-    this.request = null;
-    this.pressed = false;
+    this.requested = false;
     this.sleeping = this.hidden = true;
     this.publish({
       ...this.state,
       text: "",
       blocks: [],
+      stage: undefined,
       canSnap: false,
       message: "Paused while the console sleeps",
     });
@@ -192,10 +182,9 @@ export class Controller {
       report("sleep", error);
     }
   }
-  requestPage(fromPanel = false) {
-    if (!this.state.active || !this.settings.manual || this.state.suspended) return;
-    if (fromPanel) this.request = "panel";
-    else if (!this.hidden && this.state.canSnap) this.request = "keys";
+  /** Read one page as soon as the menu closes. */
+  requestPage() {
+    if (this.state.active && this.settings.manual && !this.state.suspended) this.requested = true;
   }
   private app: number | null = null;
   settings: Settings = {
@@ -231,11 +220,7 @@ export class Controller {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
-  preview(guide?: ViewState["guide"]) {
-    if (this.state.active || (!guide && !this.state.guide)) return;
-    this.publish({ ...this.state, guide });
-  }
-  private publish(value: ViewState) {
+  private publish(value: Status) {
     // Most heartbeats repeat the same status. React redraws the overlay and the menu only for a
     // new object, while the listeners also follow what is not in it, such as an open menu.
     if (JSON.stringify(value) !== JSON.stringify(this.state)) this.state = value;
@@ -244,8 +229,7 @@ export class Controller {
   stop(message = "") {
     const token = ++this.revision;
     this.pending = null;
-    this.request = null;
-    this.pressed = false;
+    this.requested = false;
     this.sleeping = false;
     this.settled = 0;
     this.app = null;
@@ -259,7 +243,7 @@ export class Controller {
   async start(id: number, offline: boolean, config: Settings) {
     if (this.state.active || !offline) return;
     this.settings = { ...config, ai: undefined };
-    this.request = null;
+    this.requested = false;
     this.app = id;
     this.picks = undefined;
     this.hidden = true;
@@ -289,12 +273,12 @@ export class Controller {
       ++this.revision;
       this.pending = null;
     }
-    if (hidden) this.pressed = false;
-    if (hidden && this.request === "keys") this.request = null;
     this.hidden = hidden;
-    if (hidden && (this.state.text || this.state.blocks?.length || this.state.canSnap))
+    const { text, blocks, stage, canSnap } = this.state;
+    if (hidden && (text || blocks?.length || stage || canSnap))
       this.publish({
         ...this.state,
+        stage: undefined,
         text: "",
         blocks: [],
         ...(this.settings.manual ? { canSnap: false } : {}),
@@ -303,11 +287,9 @@ export class Controller {
     this.pending = "heartbeat";
     const token = this.revision;
     try {
-      const shot = !!(this.request && !hidden && this.state.canSnap);
-      if (shot) this.request = null;
-      const pressed = this.pressed;
-      this.pressed = false;
-      const next = await timed(this.backend.heartbeat(id, hidden, shot, pressed));
+      const shot = !!(this.requested && !hidden && this.state.canSnap);
+      if (shot) this.requested = false;
+      const next = await timed(this.backend.heartbeat(id, hidden, shot));
       if (token === this.revision && next.suggestions && this.settings.glossary !== 0)
         this.picks = {
           game: this.settings.glossary ?? id,

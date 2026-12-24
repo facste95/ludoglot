@@ -13,23 +13,28 @@ import {
 } from "./display";
 import type { Block, PanelBox } from "./session";
 
-export function Outline({ box }: { box: number[] }) {
+/** One short line at the top of the game, never over a screen that is about to be read. */
+export function Notice({ text }: { text: string }) {
   return (
     <div
-      aria-hidden="true"
+      role="status"
       style={{
         position: "fixed",
         zIndex: 9000,
+        top: "1.5vh",
+        left: "50%",
+        transform: "translateX(-50%)",
+        maxWidth: "80vw",
+        padding: "4px 12px",
+        borderRadius: 14,
         pointerEvents: "none",
-        boxSizing: "border-box",
-        left: `${box[0]}vw`,
-        top: `${box[1]}vh`,
-        width: `${box[2]}vw`,
-        height: `${box[3]}vh`,
-        border: "3px solid #73d5ff",
-        boxShadow: "0 0 0 1px #071522, inset 0 0 0 1px #071522",
+        background: "#0c1622e6",
+        color: "#fff",
+        font: '600 14px/20px "Motiva Sans", Arial, sans-serif',
       }}
-    />
+    >
+      {text}
+    </div>
   );
 }
 

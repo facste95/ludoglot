@@ -62,7 +62,7 @@ const shapes: Record<string, Box> = {
   Centre: [10, 20, 80, 60],
   Whole: whole,
 };
-const dimensions = () => fit(window.innerWidth - 116, window.innerHeight - 82);
+const dimensions = (view: Window) => fit(view.innerWidth - 116, view.innerHeight - 82);
 type Drag = { id: number; start: Point; box: Box; kind: string };
 function point(e: PointerEvent<HTMLDivElement>): Point {
   const rect = e.currentTarget.getBoundingClientRect();
@@ -73,7 +73,8 @@ function point(e: PointerEvent<HTMLDivElement>): Point {
 }
 export function Picker() {
   const value = useEdit();
-  const [[width, height], size] = useState(dimensions);
+  const [[width, height], size] = useState<Point>([738, 461]);
+  const frame = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Box>(() => {
     const area = value?.config.area;
     if (!area) return shapes.Centre;
@@ -83,10 +84,13 @@ export function Picker() {
   const drag = useRef<Drag | undefined>(undefined);
   const [resizing, setResizing] = useState(false);
   useEffect(() => {
-    const update = () => size(dimensions());
-    window.addEventListener("resize", update);
+    // The plugin runs in another page of Steam, with a size of its own.
+    const view = frame.current?.ownerDocument.defaultView;
+    const update = () => view && size(dimensions(view));
+    update();
+    view?.addEventListener("resize", update);
     return () => {
-      window.removeEventListener("resize", update);
+      view?.removeEventListener("resize", update);
       if (value === edit) cancelArea(false);
     };
   }, [value]);
@@ -182,6 +186,7 @@ export function Picker() {
       }}
     >
       <div
+        ref={frame}
         style={{
           position: "relative",
           width,

@@ -1,9 +1,9 @@
 import { call, definePlugin, routerHook } from "@decky/api";
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { accounts } from "./accounts";
-import { afterClear } from "./display";
-import { listenKeys } from "./keys";
-import { Page, Subtitle } from "./overlay";
+import { afterClear, notice } from "./display";
+import { listenOpening } from "./keys";
+import { Notice, Page, Subtitle } from "./overlay";
 import { Panel } from "./panel";
 import { areaRoute, cancelArea, checkArea, Picker } from "./picker";
 import { Controller, report, type Settings, type Status } from "./session";
@@ -22,23 +22,22 @@ export default definePlugin(() => {
     stop: () => call("stop"),
     sleep: () => call<[], boolean>("sleep"),
     suspend: (on) => call<[boolean], boolean>("suspend", on),
-    heartbeat: (id, hidden, snapshot, pressed) =>
-      call<[number | null, boolean, boolean, boolean, boolean], Status>(
+    heartbeat: (id, hidden, snapshot) =>
+      call<[number | null, boolean, boolean, boolean], Status>(
         "heartbeat",
         id,
         hidden,
         clear,
         snapshot,
-        pressed,
       ),
   });
   let sleepSince: number | undefined;
   let focus: number | null = null;
-  const keys = listenKeys(controller, () => focus, refresh);
+  const opening = listenOpening(controller, () => focus);
   function refresh() {
     const { active } = controller.snapshot();
     try {
-      if (!active) keys.update();
+      if (!active) void opening.update();
       checkArea();
       if (!active) return;
       sleepSince = asleep() ? (sleepSince ?? performance.now()) : undefined;
@@ -56,12 +55,11 @@ export default definePlugin(() => {
   }
   const focusListener = SteamClient.System?.UI?.RegisterForFocusChangeEvents?.((event) => {
     focus = event.focusedApp?.appid ?? null;
-    keys.retry();
+    opening.retry();
     refresh();
   });
   const issue = focusListener ? "" : "Could not detect game focus";
   const timer = setInterval(refresh, HEARTBEAT_MS);
-  const unsubscribe = controller.subscribe(keys.update);
 
   function Layer({ text }: { text: string }) {
     useOverlay();
@@ -71,12 +69,31 @@ export default definePlugin(() => {
     useOverlay();
     return <Page blocks={blocks} panels={controller.snapshot().panels} />;
   }
+  function Message({ text }: { text: string }) {
+    useOverlay();
+    return <Notice text={text} />;
+  }
+  /** Some notices go away by themselves, so that they do not stay over the game. */
+  function useNotice({ active, stage, blocks }: Status) {
+    const [last, setLast] = useState<Status["stage"]>();
+    const [expired, setExpired] = useState(false);
+    const shown = notice(active && !blocks?.length ? stage : undefined, last, controller.settings);
+    useEffect(() => {
+      setExpired(false);
+      const timer = shown?.ms ? setTimeout(() => setExpired(true), shown.ms) : undefined;
+      return () => {
+        clearTimeout(timer);
+        setLast(stage);
+      };
+    }, [stage]);
+    return expired ? "" : (shown?.text ?? "");
+  }
   function Overlay() {
-    const { active, text, blocks } = useSyncExternalStore(
-      controller.subscribe,
-      controller.snapshot,
-    );
-    const showing = Boolean(!issue && active && blocks?.length);
+    const status = useSyncExternalStore(controller.subscribe, controller.snapshot);
+    const { active, text, blocks } = status;
+    const message = useNotice(status);
+    const page = !!blocks?.length;
+    const showing = !issue && active && (page || !!message);
     const anchor = useRef<HTMLSpanElement>(null);
     useLayoutEffect(() => {
       clear = false;
@@ -86,7 +103,7 @@ export default definePlugin(() => {
         clear = value;
       });
     }, [showing]);
-    if (showing && blocks) return <Screen blocks={blocks} />;
+    if (showing) return page ? <Screen blocks={blocks} /> : <Message text={message} />;
     return active && text && !issue ? <Layer text={text} /> : <span hidden ref={anchor} />;
   }
 
@@ -99,8 +116,6 @@ export default definePlugin(() => {
     onDismount() {
       cancelArea(false);
       routerHook.removeRoute(areaRoute);
-      unsubscribe();
-      keys.release();
       accounts.flush();
       controller.connections = undefined;
       clearInterval(timer);
