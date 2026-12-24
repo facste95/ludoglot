@@ -289,23 +289,36 @@ import AppKit
       return zones[i + 1].minY - zones[i].minY - min(gap, lines[i] * 0.2)
     }
     if let scales = Self.inPlace(places, smallest: smallest, height: measure) {
-      let shape = NSBezierPath(roundedRect: area, xRadius: 4, yRadius: 4)
-      background.withAlphaComponent(opacity(base)).setFill()
-      shape.fill()
       // The rows of the game are often further apart. Use the same distance while there is space.
       let pitch = zones.indices.map { i -> CGFloat in
         let rows = CGFloat(blocks[members[i]]["rows"] as? Int ?? 1)
         return rows > 1 ? (zones[i].height - lines[i]) / (rows - 1) : 0
       }.max() ?? 0
-      for (i, scale) in scales.enumerated() {
+      let texts = scales.enumerated().map { i, scale -> (NSAttributedString, CGRect) in
         let single = Self.height(attributed("X", style: styles[i], on: background,
           size: min(sizes[i], max(floorSize, sizes[i] * scale)), align: "left"), width: 1000)
         let rows = max(1, (measure(i, scale) / single).rounded())
         let line = max(single, min(pitch, floor(places[i] / rows)))
-        content(i, scale, line: line).draw(
-          with: CGRect(
+        let text = content(i, scale, line: line)
+        return (
+          text,
+          CGRect(
             x: zones[i].minX, y: zones[i].minY + min(0, (lines[i] - line) / 2),
-            width: zones[i].width, height: .greatestFiniteMagnitude), options: Self.drawing)
+            width: zones[i].width, height: Self.height(text, width: zones[i].width))
+        )
+      }
+      // The last paragraph can take the free space below the panel, and its background follows it.
+      let end = texts.map(\.1.maxY).max() ?? area.maxY
+      let filled = CGRect(
+        x: area.minX, y: area.minY, width: area.width,
+        height: min(frame.maxY, max(area.maxY, end + 4)) - area.minY)
+      background.withAlphaComponent(opacity(base)).setFill()
+      NSBezierPath(roundedRect: filled, xRadius: 4, yRadius: 4).fill()
+      for (text, place) in texts {
+        text.draw(
+          with: CGRect(
+            x: place.minX, y: place.minY, width: place.width, height: .greatestFiniteMagnitude),
+          options: Self.drawing)
       }
       return
     }

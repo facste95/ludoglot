@@ -147,6 +147,14 @@ def _look(column: _Column) -> str | None:
         lambda a, b: max(a, b) <= SAME_SIZE * min(a, b),
         lambda found: sorted(found)[len(found) // 2],
     )
+    # In a panel the text is centred on the column, so its original must be there as well.
+    left, _, width, _ = column.box
+    for unit in units:
+        x, _, across, _ = unit["box"]
+        unit.pop("align", None)
+        apart = abs(x + across / 2 - left - width / 2)
+        if "lead" not in unit and apart <= unit["em"] and x - left > 2 * unit["em"]:
+            unit["align"] = "center"
     _even(
         units,
         "ink",

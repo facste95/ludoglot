@@ -159,8 +159,28 @@ class SpaceTest(unittest.TestCase):
         tip = found[-1]
         self.assertNotIn("panel", tip)
         self.assertEqual((tip["rows"], tip["background"]), (2, "#231610"))
+        self.assertEqual(tip["align"], "center")
         self.assertAlmostEqual(panels[0]["box"][1] + panels[0]["box"][3], 0.352)
         self.assert_apart([*panels, tip])
+
+    def test_a_title_in_the_middle_of_its_column_stays_there(self) -> None:
+        middle = 0.67 + 0.20 / 2
+        rows = [
+            line("Rest", 0.1, x=middle - 0.02, width=0.04),
+            line("Sit on a bench to pass the time", 0.126, x=0.67, width=0.20),
+            line("until the next morning.", 0.152, x=0.67, width=0.15),
+        ]
+        found, panels = self.layout(rows)
+        self.assertEqual([unit.get("align") for unit in found], ["center", None])
+        self.assertEqual(len(panels), 1)
+
+    def test_a_subtitle_stays_whole_over_a_varied_scene(self) -> None:
+        rows = [
+            line("Did you really think I would let", 0.8, background="#203a60"),
+            line("you walk out of here?", 0.826, background="#a08c70"),
+        ]
+        found, _ = self.layout(rows)
+        self.assertEqual([unit["rows"] for unit in found], [2])
 
     def test_a_tooltip_does_not_absorb_the_menu_under_it(self) -> None:
         rows = [

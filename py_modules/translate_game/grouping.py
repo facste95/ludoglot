@@ -126,8 +126,7 @@ def _is_near(above: Line, below: Line, shift: float = MAX_SHIFT) -> bool:
     if x + width <= u or u + across <= x:
         return False
     reach = shift * max(width / len(above["text"]), across / len(below["text"]))
-    aligned = any(abs(x + edge * width - u - edge * across) <= reach for edge in EDGES)
-    return aligned and same_background(above, below)
+    return any(abs(x + edge * width - u - edge * across) <= reach for edge in EDGES)
 
 
 def _starts_lower(text: str) -> bool:
@@ -195,7 +194,12 @@ def joins(group: list[Line], line: Line, *, prose: bool = False, edge: float | N
     """Tell whether line is the next one of the block in group."""
     hanging = len(group) == 1 and marker(group[0]["text"]) and line["box"][0] > group[0]["box"][0]
     shift = HANGING if hanging else MAX_SHIFT
-    return _is_near(group[-1], line, shift) and _continues(group, line, prose=prose, edge=edge)
+    last = group[-1]
+    # A subtitle over a varied scene has a different colour behind each row, so an open sentence
+    # goes on across them. Otherwise another background is another part of the screen.
+    if not (same_background(last, line) or _is_open(last["text"], line["text"])):
+        return False
+    return _is_near(last, line, shift) and _continues(group, line, prose=prose, edge=edge)
 
 
 def _is_open(above: str, below: str) -> bool:
@@ -304,6 +308,16 @@ def _hanging(lines: list[Line]) -> float:
     return float(min(line["box"][0] for line in lines[1:]) - lines[0]["box"][0])
 
 
+def _has_one_middle(lines: list[Line]) -> bool:
+    """Tell whether the rows are centred: the same middle, but different edges."""
+    character = max(line["box"][2] / len(line["text"]) for line in lines)
+    lefts = [line["box"][0] for line in lines]
+    middles = [line["box"][0] + line["box"][2] / 2 for line in lines]
+    return bool(
+        max(middles) - min(middles) <= character and max(lefts) - min(lefts) > 2 * character
+    )
+
+
 def block(lines: list[Line]) -> Line:
     """One unit to translate. The number or speaker stays apart, because models alter both."""
     text = _joined(lines)
@@ -320,6 +334,8 @@ def block(lines: list[Line]) -> Line:
         result["lead"] = lead
         if (indent := _hanging(lines)) > 0:
             result["indent"] = indent
+    elif _has_one_middle(lines):
+        result["align"] = "center"
     # The longest line has the most samples behind its colours.
     longest = max(lines, key=lambda line: len(line["text"]))
     result |= {key: longest[key] for key in ("background", "ink") if key in longest}
