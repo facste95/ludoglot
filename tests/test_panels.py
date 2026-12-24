@@ -148,6 +148,44 @@ class SpaceTest(unittest.TestCase):
         self.assertEqual(len(panels), 1)
         self.assert_apart([*panels, *(unit for unit in found if "panel" not in unit)])
 
+    def test_a_centred_tip_below_a_blank_row_has_its_own_background(self) -> None:
+        rows = [
+            *DIALOGUE,
+            line("The ferry sails every evening", 0.40, x=0.67, width=0.20, background="#231610"),
+            line("after dark.", 0.426, x=0.73, width=0.08, background="#231610"),
+        ]
+        found, panels = self.layout(rows)
+        self.assertEqual([panel["count"] for panel in panels], [4])
+        tip = found[-1]
+        self.assertNotIn("panel", tip)
+        self.assertEqual((tip["rows"], tip["background"]), (2, "#231610"))
+        self.assertAlmostEqual(panels[0]["box"][1] + panels[0]["box"][3], 0.352)
+        self.assert_apart([*panels, tip])
+
+    def test_a_tooltip_does_not_absorb_the_menu_under_it(self) -> None:
+        rows = [
+            line("Wait for a friend to", 0.1, background=PALE, ink=DARK),
+            line("arrive at the castle.", 0.126, background=PALE, ink=DARK),
+            line("new game", 0.152, width=0.08),
+            line("load game", 0.178, width=0.09),
+        ]
+        found, panels = self.layout(rows)
+        self.assertEqual([unit["rows"] for unit in found], [2, 1, 1])
+        self.assertEqual(panels, [])
+        self.assert_apart(found)
+
+    def test_a_wider_item_description_cannot_hide_the_price_beside_the_name(self) -> None:
+        rows = [
+            line("The Sword of Ice", 0.1, width=0.12),
+            line("25", 0.1, x=0.79, width=0.02),
+            line("Freezes nearby enemies.", 0.126, width=0.18),
+        ]
+        found, panels = self.layout(rows)
+        self.assertEqual([u["text"] for u in found], [rows[0]["text"], rows[2]["text"]])
+        self.assertEqual(panels, [])
+        self.assertLess(found[0]["sides"][1], 0.79)
+        self.assert_apart(found)
+
     def test_tall_panel_does_not_waste_the_space_beside_a_short_label(self) -> None:
         row = line("BACK", 0.35, x=0.56, width=0.04)
         units = paragraphs([row])

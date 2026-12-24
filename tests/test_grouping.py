@@ -67,6 +67,25 @@ class ParagraphsTest(unittest.TestCase):
             "Ruby about the lorry before she leaves.",
         )
         self.assertEqual(joined(*lines), [" ".join(lines)])
+        self.assertEqual(joined("We can still save", "Mara."), ["We can still save Mara."])
+
+    def test_quest_titles_stay_apart_from_their_wider_descriptions(self) -> None:
+        rows = (
+            "A Call to Arms",
+            "Find the guard in the market.",
+            "The Last Ride",
+            "Bring the horses to the castle.",
+        )
+        self.assertEqual(joined(*rows), list(rows))
+
+    def test_a_wrapped_chat_message_stops_at_the_next_sender(self) -> None:
+        rows = ("Lena: I am going to", "the other side of the river", "Milo: Wait for me")
+        self.assertEqual(joined(*rows), [f"{rows[0]} {rows[1]}", rows[2]])
+
+    def test_a_short_value_in_the_next_column_is_not_a_continuation(self) -> None:
+        label = column("Limit frame rate to")
+        number = column("5", top=0.1 + STEP, left=0.7 + 19.5 * CHARACTER)
+        self.assertEqual([u["text"] for u in paragraphs(label + number)], ["Limit frame rate to"])
 
     def test_menus_and_unnumbered_choices_stay_apart(self) -> None:
         for lines in (

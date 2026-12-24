@@ -5,6 +5,8 @@ from itertools import pairwise
 from typing import Any
 from unicodedata import east_asian_width
 
+from .colors import distance
+
 # A whole paragraph is one request, so its sentences keep their meaning. Still a bounded one.
 MAX_BLOCK = 1200
 
@@ -16,6 +18,7 @@ MAX_HEIGHT_RATIO = 1.7  # Tight boxes are lower on a line without tall letters.
 MAX_SHIFT = 2.0
 HANGING = 5.0  # Many games indent a reply below the name of its speaker or its number.
 EDGES = (0, 0.5, 1)  # Left, center and right of a line.
+SAME_COLOR = 48
 
 SENTENCE_WORDS = 4  # Shorter texts are more often buttons than parts of a sentence.
 SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]]*$")
@@ -24,6 +27,7 @@ OPEN_END = re.compile(r"[,;–—-]$")
 SPLIT_WORD = re.compile(r"\w-$")
 # "*very* mysterious" is a stressed word, and only an asterisk before a space opens an item.
 BULLET = re.compile(r"[•·>▶►–—-]|\*(?=\s)")
+SENDER = re.compile(r"[\w'-]+:\s")
 # "1. " or "2) ". The space keeps decimals such as "1.5 kg" out.
 NUMBERED = re.compile(r"\(?\d{1,2}[.):\]]\s*[–—-]?\s+(?=\S)")
 
@@ -101,6 +105,11 @@ METERS = frozenset(
 Line = dict[str, Any]
 
 
+def same_background(above: Line, below: Line) -> bool:
+    a, b = above.get("background"), below.get("background")
+    return not (a and b) or a == b or distance(a, b) <= SAME_COLOR
+
+
 def _is_meter(text: str) -> bool:
     """Recognize performance readings such as "FPS 60" or "GPU 45% 61°C"."""
     words = {word.casefold() for word in WORD.findall(text)}
@@ -114,8 +123,11 @@ def _is_near(above: Line, below: Line, shift: float = MAX_SHIFT) -> bool:
     low, high = sorted((height, down))
     if high > low * MAX_HEIGHT_RATIO or not -MAX_OVERLAP * low <= v - y - height <= MAX_GAP * high:
         return False
+    if x + width <= u or u + across <= x:
+        return False
     reach = shift * max(width / len(above["text"]), across / len(below["text"]))
-    return any(abs(x + edge * width - u - edge * across) <= reach for edge in EDGES)
+    aligned = any(abs(x + edge * width - u - edge * across) <= reach for edge in EDGES)
+    return aligned and same_background(above, below)
 
 
 def _starts_lower(text: str) -> bool:
@@ -157,6 +169,9 @@ def _continues(
     text, following = _joined(group), line["text"]
     if BULLET.match(following) or marker(following):
         return False
+    # In a chat the next sender starts a message even if the previous one has no full stop.
+    if SENDER.match(following) and SENDER.match(text):
+        return False
     # A label has neither a speaker nor a full stop in the middle.
     is_prose = prose or len(group) > 1 or bool(marker(text) or INNER_END.search(text))
     if SENTENCE_END.search(text):
@@ -168,11 +183,11 @@ def _continues(
     is_long = len(words) >= SENTENCE_WORDS
     if _starts_lower(following):
         return is_long or not _starts_lower(text)  # Some menus have no capital letters.
-    # Where the next line ends a sentence and begins another, this one can be their beginning.
-    is_prose = is_prose or (is_long and bool(INNER_END.search(following)))
+    # Even a short sentence can wrap at a name. If the next line is so much wider that
+    # its first word would have fitted above, it is more likely a description under a title.
     if is_long and SENTENCE_END.search(following):
-        return True
-    # Names have a capital letter even in the middle of a sentence.
+        return _wrapped(group, line, edge or line["box"][0] + line["box"][2])
+    is_prose = is_prose or (is_long and bool(INNER_END.search(following)))
     return is_prose and _wrapped(group, line, edge)
 
 
@@ -251,6 +266,14 @@ def union(boxes: list[list[float]]) -> list[float]:
     return [left, top, right - left, bottom - top]
 
 
+def _covers_other(rows: list[Line], centres: list[tuple[float, float]]) -> bool:
+    """A wider description below a name must not hide the price beside it."""
+    left, top, width, height = union([row["box"] for row in rows])
+    right, bottom = left + width, top + height
+    # Each row already accounts for one centre inside the box.
+    return sum(left <= x <= right and top <= y <= bottom for x, y in centres) > len(rows)
+
+
 def _ems(text: str) -> float:
     """About how wide a text is in the plain font of the overlay, for a font size of 1."""
     total = 0.0
@@ -316,6 +339,7 @@ def paragraphs(lines: list[Line]) -> list[Line]:
     Numbers alone and performance readings are left out.
     """
     ordered = sorted(lines, key=lambda line: (line["box"][1], line["box"][0]))
+    centres = [(x + w / 2, y + h / 2) for x, y, w, h in (line["box"] for line in lines)]
     ordered = [line for line in ordered if not _is_meter(line["text"])]
     # Only lines of the same column share an edge. A title in between keeps the plain rules.
     edges = {id(line): edge for column, edge in _columns(ordered) for line in column}
@@ -344,6 +368,8 @@ def paragraphs(lines: list[Line]) -> list[Line]:
             ):
                 continue
             if size <= MAX_BLOCK and joins(group, line, prose=shared is not None, edge=shared):
+                if _covers_other([*group, line], centres):
+                    continue
                 group.append(line)
                 break
         else:

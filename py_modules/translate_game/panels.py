@@ -8,11 +8,10 @@ strips. Labels of a menu stay separate, because each of them belongs to its butt
 from typing import Any
 
 from .colors import distance, legible, middle
-from .grouping import PROSE, Line, union
+from .grouping import PROSE, Line, same_background, union
 
 GAP = 2.8  # Line heights between two paragraphs of a column.
 INSIDE = 0.8  # Share of a unit that must lie in the column.
-SAME_COLOR = 48
 SAME_INK = 48
 SAME_SIZE = 1.2  # OCR boxes of the same font differ by the letters they contain.
 WIDER = 0.6  # How much wider than its original a label can be, or how many letters.
@@ -52,14 +51,16 @@ class _Column:
         last = self.units[-1]
         x, y, width, height = self.box
         left, top, across, _ = unit["box"]
-        limit = GAP * max(unit["line"], last["line"])
+        # Across a blank row, require the same left edge. An inset tip may have the
+        # same background and centre as the column above it.
+        aligned = abs(left - x) <= max(unit["em"], last["em"])
+        limit = (GAP if aligned else 1) * max(unit["line"], last["line"])
         if not -last["line"] <= top - y - height <= limit:
             return False
         shared = min(x + width, left + across) - max(x, left)
         if shared < INSIDE * min(width, across):
             return False
-        a, b = unit.get("background"), last.get("background")
-        return not (a and b) or distance(a, b) <= SAME_COLOR
+        return same_background(unit, last)
 
     def add(self, unit: Line) -> None:
         self.units.append(unit)
