@@ -147,9 +147,7 @@ class RuntimeQualityTest(unittest.IsolatedAsyncioTestCase):
         runtime = LocalRuntime(Path("unused"), Path("unused"), "hy-mt3")
         sent: list[dict[str, Any]] = []
 
-        async def request(
-            method: str, path: str, payload: bytes = b"", progress: Any = None
-        ) -> bytes:
+        async def request(method: str, path: str, payload: bytes = b"") -> bytes:
             sent.append(json.loads(payload))
             return json.dumps({"choices": [{"message": {"content": "Salva"}}]}).encode()
 
@@ -167,9 +165,7 @@ class RuntimeQualityTest(unittest.IsolatedAsyncioTestCase):
         penalties: list[float] = []
         replies = ["Salva Salva Salva Salva", "Salva"]
 
-        async def request(
-            method: str, path: str, payload: bytes = b"", progress: Any = None
-        ) -> bytes:
+        async def request(method: str, path: str, payload: bytes = b"") -> bytes:
             penalties.append(json.loads(payload)["repeat_penalty"])
             return json.dumps({"choices": [{"message": {"content": replies.pop(0)}}]}).encode()
 

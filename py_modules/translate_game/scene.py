@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from difflib import SequenceMatcher
 from threading import Event
+from time import monotonic
 from typing import Any
 
 from .assets import Assets, Paths
@@ -28,12 +29,13 @@ SAME_WORD = 0.6  # Two short words can differ in one letter out of three.
 MISREAD = 0.93  # Of the characters. Stricter, because it compares one place with itself.
 MIN_MISREAD = 12
 MAX_MISSED = 3  # Readings in a row.
+HOLD = 15  # Seconds. After them a translated page shows, even if its check is not over.
 SAME_PAGE = 0.6  # Share of the lines that must be where they were.
 MAX_READ = 1000
 REMOTE_WORKERS = 4
 CLI_WORKERS = 2  # Each one is a whole program to start.
-# The local model answers a few texts at once faster than one numbered list, and shows them
-# one by one. Lists only pay off with the many short labels of a menu.
+# The local model answers a few texts at once faster than one numbered list. Lists only pay off
+# with the many short labels of a menu.
 LABEL = 80
 LABELS = 9
 
@@ -184,12 +186,14 @@ class Scene:
         roles: Roles,
         save: Callable[[dict[str, str]], Entries] | None,
         *,
-        together: bool = True,
+        steady: bool = False,
     ) -> None:
-        """With together, an automatic reading shows nothing until the whole page is ready.
+        """A page shows all at once, when every translation is ready.
 
-        The Deck needs it, because it must hide the translations to read the screen again.
+        With steady, the page before stays meanwhile, if most of it is still there. The Deck
+        cannot do it, because it must hide the translations to read the screen again.
         """
+        self.steady = steady
         self.roles = roles
         self.save = save
         pause = roles.timing.get("translation", [0])[0] / 1000
@@ -206,7 +210,7 @@ class Scene:
             roles.translate,
             timeout=roles.timeout,
             interval=pause,
-            together=roles.display == "replace" and together,
+            together=roles.display == "replace",
             translate_page=(
                 roles.translate_page
                 if roles.display == "replace" and (remote or local_lists)
@@ -219,11 +223,13 @@ class Scene:
             # Polish has other forms of a word for 2, 5 and 22.
             allow_numbers=not roles.rules and roles.language != "Polish",
         )
-        roles.preview = self.blocks.preview
         roles.known = self.blocks.known
         roles.waited = self.blocks.restart_limit
         roles.revised = self.blocks.revise
         self.blocks.passing = roles.passing
+        self.blocks.held = self._held
+        self._ready_at = 0.0  # When all the page was translated and only its check was missing.
+        self._last: tuple[list[dict[str, Any]], list[dict[str, Any]], list[Any]] | None = None
         self.area: list[float] = []  # Of the window, while blocks are read from it.
         self.raw = self.kept = 0
         self.lines: list[Line] = []  # Text of the page on screen, until it is hidden.
@@ -371,6 +377,7 @@ class Scene:
         self.area = area
         self.raw = len(lines)
         self.snapshot = self.roles.asked = snapshot
+        self._ready_at = 0.0
         units = self._units(self.lines)
         self.panels = gather(units, self.lines)
         inks(units)
@@ -429,6 +436,24 @@ class Scene:
             style["color"] = legible(style["color"], chosen["background"])
         return style | chosen | ({"customInk": True} if "color" in chosen else {})
 
+    def _held(self) -> bool:
+        """Tell whether a page the user asked for must wait for the check of its dialogue.
+
+        An automatic reading shows the translation first, because the game goes on.
+        """
+        if not self.snapshot or not self.roles.unchecked:
+            return False
+        self._ready_at = self._ready_at or monotonic()
+        return monotonic() - self._ready_at < HOLD
+
+    def _page_before(self) -> bool:
+        """Tell whether the last complete page can stay while a small part of it changes."""
+        if not (self.steady and self._last and self.blocks.waiting):
+            return False
+        old = self._last[2]
+        same = sum(self._nearest({"box": box}, self._shown) == text for text, box in old)
+        return same >= SAME_PAGE * len(old)
+
     def info(self) -> dict[str, Any]:
         self.sync()
         out: dict[str, Any] = {}
@@ -454,8 +479,8 @@ class Scene:
         if self.hidden:
             out["hidden"] = True
         elif self.area:
-            out["blocks"] = [self._placed(block) for block in self.blocks.items]
-            out["panels"] = [
+            blocks = [self._placed(block) for block in self.blocks.items]
+            panels = [
                 {
                     "box": panel["box"],
                     "room": panel["room"],
@@ -464,6 +489,11 @@ class Scene:
                 }
                 for panel in self.panels
             ]
+            if blocks:
+                self._last = (blocks, panels, self._shown)
+            elif self._last and self._page_before():
+                blocks, panels, _ = self._last
+            out["blocks"], out["panels"] = blocks, panels
             out["diag"] = self.blocks.outcome(self.raw, self.kept)
         elif self.paused_reading:
             out["diag"] = self.paused_reading.copy()
@@ -480,6 +510,7 @@ class Scene:
         self.texts = []
         self._shown = []
         self.panels = []
+        self._last = None
 
     def hide(self) -> None:
         """Take the translations away until a new text appears."""

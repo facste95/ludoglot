@@ -355,12 +355,8 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         blocks.feed([block(KEYS, TOP), block(DOOR, BOTTOM)], snapshot=True)
         await self.shown(blocks, translated(DOOR, BOTTOM))
         self.assertEqual(self.calls, [KEYS, DOOR])
-        blocks.preview(KEYS, "[Take")
-        self.assertIn(block("[Take", TOP), blocks.items)
         keys.set()
         await self.shown(blocks, translated(KEYS, TOP), translated(DOOR, BOTTOM))
-        blocks.preview(KEYS, "[Take")
-        self.assertIn(translated(KEYS, TOP), blocks.items)
 
     async def test_a_command_does_not_wait_for_the_automatic_interval(self) -> None:
         blocks = self.session(interval=TIMEOUT * 10)

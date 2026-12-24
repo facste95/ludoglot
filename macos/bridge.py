@@ -102,8 +102,8 @@ class Bridge:
         self.scene = Scene(
             roles,
             partial(Glossary(folder).learn, 1, target) if folder else None,
-            # The capture never includes the overlay, so every translation can show at once.
-            together=False,
+            # The capture never includes the overlay, so the page before can stay on screen.
+            steady=True,
         )
         if folder:
             try:

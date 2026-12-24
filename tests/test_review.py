@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from support import settled
 from translate_game import roles as roles_module
+from translate_game import scene as scene_module
 from translate_game.assets import Paths
 from translate_game.roles import Roles
 from translate_game.runtime import LocalRuntime
@@ -79,7 +80,7 @@ class ReviewTest(unittest.IsolatedAsyncioTestCase):
             )
             patcher.start()
             self.addCleanup(patcher.stop)
-        scene = Scene(roles, None, together=False)
+        scene = Scene(roles, None, steady=True)
         self.addAsyncCleanup(scene.close)
         return scene
 
@@ -95,7 +96,7 @@ class ReviewTest(unittest.IsolatedAsyncioTestCase):
     def shown(self, scene: Scene) -> list[str]:
         return [block["text"] for block in scene.info()["blocks"]]
 
-    async def test_the_draft_shows_at_once_and_its_correction_replaces_it(self) -> None:
+    async def test_the_page_shows_once_with_its_corrections(self) -> None:
         scene = await self.scene()
         self.answers = {CASE: RIGHT}
         self.gate.clear()
@@ -104,7 +105,8 @@ class ReviewTest(unittest.IsolatedAsyncioTestCase):
             while not self.requests:
                 await asyncio.sleep(0.001)
         self.assertTrue(scene.info()["review"]["active"])
-        self.assertIn(f"it:{CASE}", self.shown(scene)[0])
+        self.assertEqual(self.shown(scene), [])
+        self.assertEqual(scene.info()["diag"]["phase"], "translating")
         self.gate.set()
         await self.checked(scene)
         self.assertEqual(self.shown(scene), [f"TU - {RIGHT}", f"it:{GUARD}", "it:Load game"])
@@ -127,9 +129,10 @@ class ReviewTest(unittest.IsolatedAsyncioTestCase):
         pay, guild = "You owe me 14 coins, my friend.", "The Guild will never forget your name."
         self.answers = {pay: "Mi devi 40 monete, amico.", guild: "La Lega non ti dimenticherà."}
         await self.read(scene, pay, guild)
-        drafts = self.shown(scene)
         await self.checked(scene)
-        self.assertEqual(self.shown(scene), drafts)
+        self.assertEqual(
+            self.shown(scene), [f"it:{pay}", "it:The Gilda it:will never forget your name."]
+        )
         self.assertEqual((scene.roles.checked, scene.roles.corrected), (2, 0))
 
     async def test_a_failed_check_leaves_the_translation_and_says_why(self) -> None:
@@ -142,6 +145,37 @@ class ReviewTest(unittest.IsolatedAsyncioTestCase):
         await self.read(scene, GUARD)
         await self.checked(scene)
         self.assertEqual(len(self.requests), 1)
+
+    async def test_a_slow_check_does_not_keep_the_page_hidden_forever(self) -> None:
+        scene = await self.scene()
+        self.answers = {CASE: RIGHT}
+        self.gate.clear()
+        with patch.object(scene_module, "HOLD", 0.05):
+            await self.read(scene, CASE)
+            self.assertEqual(self.shown(scene), [])
+            await asyncio.sleep(0.06)
+            self.assertEqual(self.shown(scene), [f"it:{CASE}"])
+        self.gate.set()
+        await self.checked(scene)
+        self.assertEqual(self.shown(scene), [RIGHT])
+
+    async def test_an_automatic_page_stays_while_a_new_row_is_translated(self) -> None:
+        scene = await self.scene()
+        page = ["Load game", "Save game", "Options"]
+        for _ in range(2):
+            scene.page(rows(*page), AREA)
+        await settled(scene.blocks)
+        before = [f"it:{text}" for text in page]
+        self.assertEqual(self.shown(scene), before)
+        for _ in range(2):
+            scene.page(rows(*page, "Credits"), AREA)
+        self.assertEqual(self.shown(scene), before)
+        await settled(scene.blocks)
+        self.assertEqual(self.shown(scene), [*before, "it:Credits"])
+        # Another page never keeps the translations of this one.
+        for _ in range(2):
+            scene.page(rows("Inventory", "Journal", "Map"), AREA)
+        self.assertEqual(self.shown(scene), [])
 
     async def test_a_page_that_comes_back_is_checked_then(self) -> None:
         scene = await self.scene()

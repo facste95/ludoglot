@@ -567,6 +567,14 @@ import AppKit
     panel.setFrame(frame.cocoaFrame, display: false)
     canvas.panels = panels
     canvas.blocks = blocks
+    // The whole page arrives together, with a short fade instead of a flash.
+    if !panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      panel.alphaValue = 0
+      NSAnimationContext.runAnimationGroup {
+        $0.duration = 0.18
+        panel.animator().alphaValue = 1
+      }
+    }
     panel.orderFrontRegardless()
   }
 }

@@ -277,7 +277,6 @@ class Blocks:
         self._cache: dict[str, str] = {}
         self._numeric: dict[tuple[str, ...], str] = {}
         self._shown: dict[str, str] = {}
-        self._partial: dict[str, str] = {}
         # Only one-shot readings need an explicit second attempt. Automatic mode
         # gets a fresh observation after the retry delay.
         self._pending: dict[str, bool] = {}
@@ -291,6 +290,8 @@ class Blocks:
         self._limits: dict[asyncio.Task[Any], asyncio.Timeout] = {}
         # Tells the texts whose translation depends on the scene, so another day it can be wrong.
         self.passing: Callable[[str], bool] = lambda _: False
+        # Tells whether a page with all its translations must still wait for their corrections.
+        self.held: Callable[[], bool] = lambda: False
 
     def _lookup(self, text: str) -> str:
         if text in self._shown:
@@ -359,7 +360,6 @@ class Blocks:
         remaining = remaining - self._retry.keys()
         self._singles.intersection_update(remaining)
         self._pending = {s: retry for s, retry in self._pending.items() if s in remaining}
-        self._partial = {s: text for s, text in self._partial.items() if s in remaining}
         for row in self._visible:
             if row["text"] in remaining:
                 self._pending.setdefault(row["text"], snapshot)
@@ -384,13 +384,21 @@ class Blocks:
             self._touched.clear()
 
     def _waiting_for_page(self) -> bool:
+        if not self._together:
+            return False
         # Only confirmed labels participate. A changing counter must not block a stable page.
-        return self._together and any(
+        missing = any(
             "preset" not in row
             and row["text"] not in self._shown
             and row["text"] not in self._retry
             for row in self._visible
         )
+        return missing or self.held()
+
+    @property
+    def waiting(self) -> bool:
+        """Tell whether part of the page is ready, but the user does not see it yet."""
+        return not self._failed and self._waiting_for_page()
 
     def outcome(self, raw: int, kept: int) -> Reading:
         """Count ready labels even between polls, without raising a pending provider error."""
@@ -438,17 +446,8 @@ class Blocks:
         return [
             {**row, "text": value}
             for row in self._visible
-            if (
-                value := row.get("preset")
-                or self._shown.get(row["text"])
-                or self._partial.get(row["text"])
-            )
+            if (value := row.get("preset") or self._shown.get(row["text"]))
         ]
-
-    def preview(self, text: str, partial: str) -> None:
-        """Show the beginning of a translation that is still being written."""
-        if text in self._pending:
-            self._partial[text] = partial
 
     def revise(self, text: str, result: str) -> None:
         """Take the corrected version of a translation already made in this session."""
@@ -483,7 +482,6 @@ class Blocks:
             if len(self._touched) >= MAX_BLOCKS:
                 self._flush()
         self._pending.pop(text, None)
-        self._partial.pop(text, None)
         if any(row["text"] == text for row in self._visible):
             self._shown[text] = result
 
@@ -598,7 +596,6 @@ class Blocks:
         except Exception as error:  # noqa: BLE001 - prevent private text leaking from tasks
             if task not in self._jobs:
                 return
-            self._partial.pop(text, None)
             retry = self._pending.pop(text, False)
             if not self._on_screen([text]):
                 return  # It left the screen. If it comes back, it is asked for again.
@@ -647,7 +644,6 @@ class Blocks:
         until = asyncio.get_running_loop().time() + 15
         self._retry.update(dict.fromkeys(self._pending, until))
         self._pending.clear()
-        self._partial.clear()
 
     def clear_cache(self) -> None:
         self._flush()
@@ -663,7 +659,6 @@ class Blocks:
         self._retry.clear()
         self._visible.clear()
         self._shown.clear()
-        self._partial.clear()
         self._pending.clear()
         self.problem = ""
         if self._timer:

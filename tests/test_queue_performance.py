@@ -4,7 +4,6 @@ import asyncio
 import json
 import unittest
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 from support import settled
@@ -181,9 +180,7 @@ class BlocksSchedulingAndReuseTest(unittest.IsolatedAsyncioTestCase):
         peak = 0
         first_requests: list[str] = []
 
-        async def fake_request(
-            method: str, path: str, payload: bytes = b"", progress: Any = None
-        ) -> bytes:
+        async def fake_request(method: str, path: str, payload: bytes = b"") -> bytes:
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
@@ -346,9 +343,7 @@ class RuntimeFallbackAndLimitsTest(unittest.IsolatedAsyncioTestCase):
         peak = 0
         all_in = asyncio.Event()
 
-        async def fake_request(
-            method: str, path: str, payload: bytes = b"", progress: Any = None
-        ) -> bytes:
+        async def fake_request(method: str, path: str, payload: bytes = b"") -> bytes:
             nonlocal active, peak
             source = json.loads(payload)["messages"][0]["content"].rpartition("\n\n")[2]
             seen.append(source)
@@ -388,9 +383,7 @@ class RuntimeFallbackAndLimitsTest(unittest.IsolatedAsyncioTestCase):
         seen.clear()
         dup_text = "+10 HP, +20 HP, +30 HP"
 
-        async def dup_request(
-            method: str, path: str, payload: bytes = b"", progress: Any = None
-        ) -> bytes:
+        async def dup_request(method: str, path: str, payload: bytes = b"") -> bytes:
             source = json.loads(payload)["messages"][0]["content"].rpartition("\n\n")[2]
             seen.append(source)
             if source == dup_text:
@@ -417,9 +410,7 @@ class RuntimeFallbackAndLimitsTest(unittest.IsolatedAsyncioTestCase):
         gate = asyncio.Event()
         two_started = asyncio.Event()
 
-        async def fake_request(
-            method: str, path: str, payload: bytes = b"", progress: Any = None
-        ) -> bytes:
+        async def fake_request(method: str, path: str, payload: bytes = b"") -> bytes:
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
@@ -467,9 +458,7 @@ class RuntimeFallbackAndLimitsTest(unittest.IsolatedAsyncioTestCase):
                 active = 0
                 peak = 0
 
-                async def fake_request(
-                    method: str, path: str, payload: bytes = b"", progress: Any = None
-                ) -> bytes:
+                async def fake_request(method: str, path: str, payload: bytes = b"") -> bytes:
                     nonlocal active, peak
                     active += 1
                     peak = max(peak, active)

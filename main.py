@@ -230,7 +230,6 @@ class Plugin:
             scene = Scene(
                 roles,
                 partial(self.glossary.learn, identity, values["target"]) if identity else None,
-                together=not (values.get("manual") or values.get("onInput")),
             )
             self.running = Running(self.assets, session, values, roles, scene)
             return self._status()

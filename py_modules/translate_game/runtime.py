@@ -8,7 +8,6 @@ import re
 import secrets
 import sys
 from asyncio.subprocess import DEVNULL, Process
-from collections.abc import Callable
 from contextlib import suppress
 from contextvars import ContextVar
 from functools import cached_property
@@ -66,9 +65,6 @@ _REPEAT_CHAR = re.compile(r"(.)\1{9,}")
 _REPEAT_WORD = re.compile(r"\b(\w{2,})(?:\s+\1){3,}\b", re.IGNORECASE)
 _REPEAT_PHRASE = re.compile(r"(\b\w+(?:\s+\w+){1,5}\b)(?:[\s,;]+\1){2,}", re.IGNORECASE)
 _QUOTE_PAIRS = (('"', '"'), ("“", "”"), ("«", "»"))
-
-
-Progress = Callable[[str], None]
 
 
 def _normalize_caps(text: str) -> tuple[str, bool]:
@@ -172,18 +168,6 @@ def _answer(body: bytes) -> str:
     if not isinstance(content, str) or not content.strip():
         raise RuntimeError("Empty model response")
     return content.strip()
-
-
-def _delta(line: bytes) -> tuple[str, str | None]:
-    """Text and end reason of one streamed event."""
-    try:
-        choices = json.loads(line)["choices"]
-        if not choices:
-            return "", None
-        text = choices[0].get("delta", {}).get("content")
-        return text if isinstance(text, str) else "", choices[0].get("finish_reason")
-    except (ValueError, LookupError, TypeError, AttributeError):
-        raise RuntimeError("Unreadable model response") from None
 
 
 def _plan_chunks(sources: list[str], slots: int, busy: int = 0) -> list[list[str]]:
@@ -335,7 +319,6 @@ class LocalRuntime:
         text: str,
         language: str,
         glossary: dict[str, str] | None = None,
-        progress: Progress | None = None,
         before: list[tuple[str, str]] | None = None,
     ) -> str:
         """With before, Hy-MT3 continues a dialogue: the last lines and their translations."""
@@ -343,16 +326,12 @@ class LocalRuntime:
         self._inflight += 1
         try:
             if self._model_id != "hy-mt3":
-                raw = await self.generate(prompt(text, language, glossary), progress=progress)
+                raw = await self.generate(prompt(text, language, glossary))
                 return _clean_reply(text, raw)
             # Hy-MT3 often invents words on all-caps English UI labels. Keep acronyms,
             # mixed case and glossary-controlled spelling intact.
             prepared, was_caps = _normalize_caps(text) if not glossary else (text, False)
-            # Do not stream early when casing will change or numbers may require repair.
-            stream = progress if not was_caps and not has_numbers(prepared) else None
-            raw = await self.generate(
-                prompt(prepared, language, glossary), progress=stream, turns=turns
-            )
+            raw = await self.generate(prompt(prepared, language, glossary), turns=turns)
             reply = _clean_reply(prepared, raw)
             if was_caps:
                 reply = reply.upper()
@@ -429,13 +408,9 @@ class LocalRuntime:
         self,
         instruction: str,
         *,
-        progress: Progress | None = None,
         turns: list[tuple[str, str]] | None = None,
     ) -> str:
-        """Return the whole answer. Meanwhile, progress receives the text written so far.
-
-        Turns are earlier requests of the same conversation, each with its answer.
-        """
+        """Turns are earlier requests of the same conversation, each with its answer."""
         if not self._running():
             raise RuntimeError("Model not started")
         messages: list[dict[str, Any]] = []
@@ -450,12 +425,10 @@ class LocalRuntime:
             request["temperature"] = 0
             request["repeat_penalty"] = _REPEAT_PENALTY.get()
             request["max_tokens"] = min(1024, max(64, source_len * 3 + 48))
-        if progress:
-            request["stream"] = True
         payload = json.dumps(request).encode()
         try:
             async with self._slots:
-                body = await self._request("POST", "/v1/chat/completions", payload, progress)
+                body = await self._request("POST", "/v1/chat/completions", payload)
         except OSError as exc:
             raise RuntimeError("Model unreachable") from exc
         return _answer(body)
@@ -525,9 +498,7 @@ class LocalRuntime:
             await asyncio.sleep(HEALTH_INTERVAL)
         raise RuntimeError("Model loading interrupted")
 
-    async def _request(
-        self, method: str, path: str, payload: bytes = b"", progress: Progress | None = None
-    ) -> bytes:
+    async def _request(self, method: str, path: str, payload: bytes = b"") -> bytes:
         # HTTP/1.0 rules out chunked replies and ends each one by closing the connection.
         # A plain socket also ignores proxies and lets cancellation stop the generation.
         head = (
@@ -539,36 +510,13 @@ class LocalRuntime:
         try:
             writer.write(head.encode() + payload)
             await writer.drain()
-            reply = await (self._streamed(reader, progress) if progress else reader.read())
+            reply = await reader.read()
         finally:
             writer.close()
         headers, _, body = reply.partition(b"\r\n\r\n")
         if not headers.startswith(HTTP_OK):
             raise RuntimeError("The model rejected the request")
         return body
-
-    @staticmethod
-    async def _streamed(reader: asyncio.StreamReader, progress: Progress) -> bytes:
-        """Report the growing text, then return the same kind of reply as a plain request."""
-        reply = bytearray()
-        text = ""
-        reason = None
-        async for line in reader:
-            if not line.startswith(b"data: "):
-                if not text:
-                    reply += line  # Headers, or a server that does not stream.
-                continue
-            if line.strip() == b"data: [DONE]":
-                break
-            written, ended = _delta(line[6:])
-            reason = ended or reason
-            if written:
-                text += written
-                progress(text.strip())
-        if not text:
-            return bytes(reply)
-        choice = {"message": {"content": text}, "finish_reason": reason or "interrupted"}
-        return b"HTTP/1.1 200\r\n\r\n" + json.dumps({"choices": [choice]}).encode()
 
     async def _stop(self) -> None:
         if self._process is not None:

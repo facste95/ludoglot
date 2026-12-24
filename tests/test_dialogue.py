@@ -32,9 +32,7 @@ class DialogueTest(unittest.IsolatedAsyncioTestCase):
             await roles.start(PATHS)
         self.asked: dict[str, Turns] = {}
 
-        async def translate(
-            text: str, language: str, terms: object, progress: object, before: Turns
-        ) -> str:
+        async def translate(text: str, language: str, terms: object, before: Turns) -> str:
             self.asked[text] = before
             return f"it:{text}"
 
@@ -193,7 +191,7 @@ class DialogueTest(unittest.IsolatedAsyncioTestCase):
             patch.object(runtime, "_request", return_value=reply) as request,
         ):
             before = [("You stole it.", "L'hai rubato.")]
-            await runtime.translate("What is the charge?", "Italian", None, None, before)
+            await runtime.translate("What is the charge?", "Italian", None, before)
         messages = json.loads(request.call_args.args[2])["messages"]
         self.assertEqual([m["role"] for m in messages], ["user", "assistant", "user"])
         self.assertTrue(messages[0]["content"].endswith("You stole it."))

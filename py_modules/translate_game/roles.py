@@ -195,7 +195,6 @@ class Roles:
         self._next_analysis = 0.0
         self.runtimes: dict[str, LocalRuntime] = {}
         # Receives the text of a translation while the local model is still writing it.
-        self.preview: Callable[[str, str], None] | None = None
         # Finds a translation already made in this session.
         self.known: Callable[[str], str] | None = None
         # Restarts the time limit of a request that has waited for another one.
@@ -490,15 +489,12 @@ class Roles:
                 return self.story.apply(reply, source, joint=True)
             terms.update(hints)
             if not self.translation.remote and not summary and not previous:
-                # With mandatory terms the answer can be rejected, so it is not shown early.
-                show = self.preview if source == cleaned and not hints else None
-                progress = partial(show, text) if show else None
                 # A fragment between two buttons is not a sentence that continues the dialogue.
                 before = turns if source == cleaned else []
-                if names and (reply := await self._keeping(source, hints, names, progress, before)):
+                if names and (reply := await self._keeping(source, hints, names, before)):
                     return reply
                 reply = await self.runtimes[self.translation.model].translate(
-                    source, self.language, hints, progress, before
+                    source, self.language, hints, before
                 )
                 # The runtime repairs numbers only in a text without terms. Without an answer,
                 # render() joins the terms and the parts between them, each one checked.
@@ -546,7 +542,6 @@ class Roles:
         source: str,
         hints: dict[str, str],
         names: dict[str, str],
-        progress: Callable[[str], None] | None,
         before: list[tuple[str, str]],
     ) -> str:
         """Translate a text with its names intact, or return nothing when that spoils it.
@@ -555,7 +550,7 @@ class Roles:
         """
         runtime = self.runtimes[self.translation.model]
         try:
-            reply = await runtime.translate(source, self.language, names | hints, progress, before)
+            reply = await runtime.translate(source, self.language, names | hints, before)
         except RuntimeError:
             return ""
         sound = (
@@ -602,6 +597,11 @@ class Roles:
     @property
     def checking(self) -> bool:
         return self.reviews and bool(self._analysis and not self._analysis.done())
+
+    @property
+    def unchecked(self) -> bool:
+        """Tell whether a correction of the dialogue on screen can still arrive."""
+        return self.checking and any(text in self._drafts for text in self._prose)
 
     async def _settled(self) -> None:
         """Wait until the whole page has its drafts, because one request can check them all."""

@@ -1081,7 +1081,7 @@ import SwiftUI
       } else {
         status =
           blocks.isEmpty
-          ? "Scan requested…" : "Press \(readLabel) to hide this, or to translate new text."
+          ? waitingPage : "Press \(readLabel) to hide this, or to translate new text."
       }
     } else if onInput {
       status = Self.waitingForInput
@@ -1097,6 +1097,11 @@ import SwiftUI
     pageOverlay.show(blocks, panels: reply["panels"] as? [Message] ?? [], on: window.frame)
   }
   private var lastMessage = ""
+  /// A page shows only when all of it is ready, so until then the status says what is missing.
+  private var waitingPage: String {
+    if checking { return "Checking the dialogue…" }
+    return working ? "Translating the page…" : "Scan requested…"
+  }
   private static let waitingForInput = "Reading after each key, click or controller button."
 
   private func request(_ command: String, _ data: Message = [:]) {

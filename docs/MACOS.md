@@ -120,7 +120,7 @@ The sidebar has five tabs: **Window**, **Modes**, **Accounts**, **Shortcuts** an
 ### Translation in place
 
 - The app translates several blocks of text at the position read by OCR.
-- The lines of a single piece of dialogue or choice become one block, up to 96 blocks per reading. Each block appears as soon as it is ready, at the position of the original, including with **Custom**. Isolated numbers and indicators such as `FPS`, `CPU`, `GPU`, `°C` and `ms` are discarded. A changing counter does not stop the other text from being translated.
+- The lines of a single piece of dialogue or choice become one block, up to 96 blocks per reading. The page appears all at once, when every translation is ready, with each block at the position of the original, including with **Custom**. In the automatic modes the page before stays while a small part of it changes. Isolated numbers and indicators such as `FPS`, `CPU`, `GPU`, `°C` and `ms` are discarded. A changing counter does not stop the other text from being translated.
 - Paragraphs in the same column share a single background. Each one stays where its original is, with the same indentation, row spacing and text width as in the game. If a translation is longer, all the text of the column first gets up to 15% smaller, then only the long paragraph gets up to 25% smaller. Only after that do paragraphs move to use the free space. Menu items stay separate, and a longer translation uses the free space next to it.
 - The Mac measures the background and letter colors of each line and reuses them, except for colors chosen in **Base style**. An unreadable color is corrected. To cover the edges of the letters, it reserves up to two pixels inside the chosen area, only if nearby lines leave room. In columns it recognizes shared margins. If a separate text does not fit, it uses the free space below the block, then reduces the font size, and finally shows several pages. Each page stays visible for 3.5 to 18 seconds, depending on the amount of text.
 
@@ -300,7 +300,8 @@ The translation appears on the Mac, over the preview window, and not on the TV. 
 | `No text detected. Check the selected area.` | OCR found no lines. Check the area or go back to **Entire window**. |
 | `3 lines detected · No translatable text.` | Only discarded lines were read, for example numbers and counters. The number changes with the reading. |
 | `Waiting for stable text.` | The text is changing. Translation starts when it stops. |
-| `Translating…` | The request to the model is in progress. |
+| `Translating…` | The request to the model is in progress. The page shows when all of it is ready. |
+| `Checking the dialogue…` | The page is translated, and the context model is correcting its dialogue. After 15 seconds the page shows anyway. |
 | `Translated blocks · 2 of 3` | Blocks shown out of the total translatable blocks. |
 | `Waiting to retry.` | A temporary error. Ludoglot is retrying. |
 | `Translation failed. Check the service and model.` | The model or service returned an error. |

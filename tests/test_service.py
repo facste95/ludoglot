@@ -149,7 +149,6 @@ class FakeRuntime:
         text: str,
         language: str,
         glossary: dict[str, str] | None = None,
-        progress: Callable[[str], None] | None = None,
         before: list[tuple[str, str]] | None = None,
     ) -> str:
         self._deck.translated.append(text)

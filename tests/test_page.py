@@ -80,12 +80,12 @@ class PageTest(unittest.IsolatedAsyncioTestCase):
                     self.assertAlmostEqual(item["box"][0], 0.55)
                     self.assertEqual(item["text"], "Tradotto")
                 self.assertFalse((await bridge.handle({"cmd": "pause"})).get("blocks"))
-                # Known rows appear at once at their current positions, new ones when ready.
+                # Known rows wait for the new ones, then all show at their current positions.
                 moved = {"text": "Leave", "box": [0.4, 0.8, 0.3, 0.05]}
                 other = {"text": "Speak", "box": [0.1, 0.3, 0.3, 0.05]}
                 shot = {**feed, "snapshot": True, "blocks": [moved, other]}
                 again = await bridge.handle(shot)
-                self.assertEqual(len(again["blocks"]), 1)
+                self.assertEqual(again["blocks"], [])
                 for _ in range(20):
                     await asyncio.sleep(0)
                 ready = await bridge.handle({"cmd": "status"})
