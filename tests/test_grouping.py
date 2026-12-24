@@ -91,6 +91,19 @@ class ParagraphsTest(unittest.TestCase):
             self.assertAlmostEqual(value, expected)
         self.assertEqual((unit["line"], unit["rows"]), (HEIGHT, 2))
 
+    def test_a_block_knows_the_width_of_its_letters_and_how_far_it_hangs(self) -> None:
+        rows = column("RUBY - The gate is closed and", "nobody has the key.")
+        rows[1]["box"][0] += 0.01
+        unit = paragraphs(rows)[0]
+        self.assertAlmostEqual(unit["indent"], 0.01)
+        # Letters are about half as wide as the size of their font.
+        self.assertTrue(1.7 * CHARACTER < unit["em"] < 2.4 * CHARACTER, unit["em"])
+        wide = paragraphs([{**rows[0], "box": [0.1, 0.1, 58 * CHARACTER, HEIGHT]}])[0]
+        self.assertAlmostEqual(
+            wide["em"], 2 * paragraphs([rows[0]])[0]["em"] * 29 / len(rows[0]["text"])
+        )
+        self.assertNotIn("indent", wide)
+
     def test_a_centred_paragraph_keeps_a_name_and_a_short_last_line(self) -> None:
         def centred(*texts: str) -> list[dict[str, Any]]:
             return [

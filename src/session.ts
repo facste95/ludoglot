@@ -15,6 +15,10 @@ export type Block = {
   box: number[];
   line?: number;
   rows?: number;
+  /** The font size that makes the text as wide as the original, in widths of the screen. */
+  em?: number;
+  /** How far below its speaker or number a reply hangs, in widths of the screen. */
+  indent?: number;
   room?: number;
   style?: Record<string, unknown>;
 };

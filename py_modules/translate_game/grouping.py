@@ -3,6 +3,7 @@
 import re
 from itertools import pairwise
 from typing import Any
+from unicodedata import east_asian_width
 
 # A whole paragraph is one request, so its sentences keep their meaning. Still a bounded one.
 MAX_BLOCK = 1200
@@ -76,6 +77,7 @@ OPEN_WORDS = frozenset(
     }
 )
 WORD = re.compile(r"[^\W\d_]+")
+NARROW = frozenset("filtrjI.,:;'’!|()[] ")
 METERS = frozenset(
     {
         "avg",
@@ -249,6 +251,36 @@ def union(boxes: list[list[float]]) -> list[float]:
     return [left, top, right - left, bottom - top]
 
 
+def _ems(text: str) -> float:
+    """About how wide a text is in the plain font of the overlay, for a font size of 1."""
+    total = 0.0
+    for character in text:
+        if character in NARROW:
+            total += 0.27
+        elif character in "mwMW":
+            total += 0.83
+        elif east_asian_width(character) in "WF":
+            total += 1
+        else:
+            total += 0.64 if character.isupper() or character.isdigit() else 0.52
+    return total
+
+
+def _letters(lines: list[Line]) -> float:
+    """The font size, in widths of the area, that makes the text as wide as on the screen.
+
+    The height of a row depends on the font of the game, so alone it often gives letters too wide.
+    """
+    return float(sum(line["box"][2] for line in lines) / sum(_ems(line["text"]) for line in lines))
+
+
+def _hanging(lines: list[Line]) -> float:
+    """How much further right than the first row the other ones start. Negative if further left."""
+    if len(lines) < 2:
+        return 0
+    return float(min(line["box"][0] for line in lines[1:]) - lines[0]["box"][0])
+
+
 def block(lines: list[Line]) -> Line:
     """One unit to translate. The number or speaker stays apart, because models alter both."""
     text = _joined(lines)
@@ -259,9 +291,12 @@ def block(lines: list[Line]) -> Line:
         "box": union([line["box"] for line in lines]),
         "line": heights[len(heights) // 2],
         "rows": len(lines),
+        "em": _letters(lines),
     }
     if lead:
         result["lead"] = lead
+        if (indent := _hanging(lines)) > 0:
+            result["indent"] = indent
     # The longest line has the most samples behind its colours.
     longest = max(lines, key=lambda line: len(line["text"]))
     result |= {key: longest[key] for key in ("background", "ink") if key in longest}

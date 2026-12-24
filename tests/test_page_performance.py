@@ -138,8 +138,10 @@ class PagePerformanceTest(unittest.IsolatedAsyncioTestCase):
                 [0, 0, 1, 1],
                 snapshot=True,
             )
+            blocks = scene.info()["blocks"]
+            self.assertGreater(blocks[0].pop("em"), 0)
             self.assertEqual(
-                scene.info()["blocks"],
+                blocks,
                 [
                     {
                         "text": "Salva",

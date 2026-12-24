@@ -5,16 +5,17 @@ import { labelLook } from "./display";
 
 const story: Record<string, { label: string; description: string }> = {
   context: {
-    label: "Follow the story",
-    description: "Notes on who is present and what happens help with later dialogue.",
+    label: "Remember the dialogue",
+    description:
+      "Keeps notes on who is present and what happens, so the next lines have the right tone.",
   },
   suggest: {
-    label: "Suggest names and terms",
-    description: "Finds the names of characters, places and special objects.",
+    label: "Suggest names",
+    description: "Proposes characters and places. Nothing changes until you accept one.",
   },
   autoAdd: {
-    label: "Add them automatically",
-    description: "They advise the model. Only your own rules are always obeyed.",
+    label: "Accept names automatically",
+    description: "Saves them without asking. They only advise the model, unlike your own rules.",
   },
 };
 const fonts = { sans: "Sans serif", serif: "Serif", mono: "Monospace" };
@@ -40,9 +41,14 @@ function timingOptions(value: number, timeout: boolean) {
   return values.sort((a, b) => a - b).map((data) => ({ data, label: String(data) }));
 }
 
+/** Hy-MT3 translates each text on its own, with the lines before it and without any notes. */
+const readsNotes = (ai: AI) =>
+  ai.translation.provider !== "local" || ai.translation.model !== "hy-mt3";
+
 function timingRows(ai: AI, manual: boolean) {
   const separateAnalysis =
-    !["off", "joint"].includes(ai.analysis.provider) && ai.story?.some((key) => key !== "autoAdd");
+    !["off", "joint"].includes(ai.analysis.provider) &&
+    ai.story?.some((key) => key === "suggest" || (key === "context" && readsNotes(ai)));
   return [
     { key: "ocr", title: "OCR", fields: manual ? [1] : [0, 1] },
     { key: "translation", title: "Translation", fields: [0, 1] },
@@ -81,8 +87,11 @@ export function Options({
       <ToggleField
         label={label}
         description={description}
-        checked={selected.includes(id)}
-        disabled={id === "autoAdd" && !selected.includes("suggest")}
+        checked={selected.includes(id) && (id !== "context" || readsNotes(ai))}
+        disabled={
+          (id === "autoAdd" && !selected.includes("suggest")) ||
+          (id === "context" && !readsNotes(ai))
+        }
         onChange={(on) =>
           change({
             story: on
@@ -98,8 +107,8 @@ export function Options({
       {ai.analysis.provider !== "off" && (
         <PanelSection title="Context">
           {checks}
-          {ai.translation.model === "hy-mt3" && (
-            <Row>Hy-MT3 reads the last lines by itself, and does not use the notes.</Row>
+          {!readsNotes(ai) && (
+            <Row>Hy-MT3 already reads the last lines by itself, so it does not use the notes.</Row>
           )}
         </PanelSection>
       )}

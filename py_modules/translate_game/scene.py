@@ -411,7 +411,9 @@ class Scene:
         # A model can break a line where the screen did. The overlay wraps the text by itself.
         placed = {"text": lead + " ".join(block["text"].split()), "box": block["box"]}
         placed |= {
-            key: block[key] for key in ("line", "rows", "room", "panel", "sides") if key in block
+            key: block[key]
+            for key in ("line", "rows", "em", "indent", "room", "panel", "sides")
+            if key in block
         }
         look: dict[str, Any] = {
             key: block[key] for key in ("align", "background", "color") if key in block

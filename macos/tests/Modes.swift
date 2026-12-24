@@ -26,14 +26,14 @@ extension Check {
     let simple = try await labels()
     precondition(
       simple.contains("modes") && !simple.contains("analysis and timing"), "mode navigation")
-    precondition(!simple.contains("follow the story"))
+    precondition(!simple.contains("remember the dialogue"))
     precondition(simple.contains("context") && !simple.contains("deep analysis"), simple)
     state.translation.model = "gemma4-e2b"
     state.linked = true
     state.manual = true
     let linked = try await labels()
     precondition(
-      linked.contains("follow the story") && linked.contains("suggest names"),
+      linked.contains("remember the dialogue") && linked.contains("suggest names"),
       "the single model still has the options of the context")
   }
 
@@ -80,6 +80,11 @@ extension Check {
     state.manual = false
     precondition(state.timingRows.first?.showInterval == true)
     state.analysis.provider = "local"
+    precondition(!state.readsNotes && state.timingRows.map(\.key) == always, "nobody reads the notes")
+    state.extras.story = ["context", "suggest"]
+    precondition(state.timingRows.map(\.key) == always + ["analysis"])
+    state.extras.story = ["context"]
+    state.translation.model = "qwen3"
     precondition(state.timingRows.map(\.key) == always + ["analysis"])
     state.extras.story = []
     precondition(state.timingRows.map(\.key) == always)

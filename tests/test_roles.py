@@ -260,7 +260,7 @@ class RolesTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_close_ends_the_analysis_and_the_local_model(self) -> None:
         self.gemini.release.clear()
-        roles = await self.started(ai(HY, GEMINI))
+        roles = await self.started(ai(QWEN, GEMINI))
         await self.analysis_held(roles)
         await asyncio.wait_for(roles.close(), TIMEOUT)
         self.assertEqual(self.gemini.running, 0)

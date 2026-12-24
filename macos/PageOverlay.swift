@@ -83,14 +83,15 @@ import AppKit
       var place = zone
       if rows == 1, let sides = block["sides"] as? [Double], sides.count == 2 {
         let needed = (text as NSString).size(withAttributes: [
-          .font: Self.font(style, size(style, line: height))
+          .font: Self.font(style, size(block, style, line: height))
         ]).width * Self.slightlySmaller + 6
         place = Self.widened(
           zone, to: needed, from: sides[0] * bounds.width, until: sides[1] * bounds.width,
           align: style["align"] as? String ?? "center")
       }
       drawLabel(
-        text, style: style, in: place, line: height, rows: rows, room: room(block, zone))
+        text, style: style, in: place, wanted: size(block, style, line: height), rows: rows,
+        room: room(block, zone))
     }
   }
 
@@ -164,16 +165,41 @@ import AppKit
     var pages: [Range<Int>]
   }
 
+  /// How much smaller the text can get before a paragraph leaves the place of its original:
+  /// all of them together first, then only the ones that are still too long.
+  private static let together: CGFloat = 0.85
+  private static let alone: CGFloat = 0.75
+
+  /// The scale of each paragraph that keeps all of them in their own places, if there is one.
+  static func inPlace(
+    _ places: [CGFloat], smallest: CGFloat, height: (Int, CGFloat) -> CGFloat
+  ) -> [CGFloat]? {
+    func fits(_ i: Int, _ scale: CGFloat) -> Bool { height(i, scale) <= places[i] }
+    var shared: CGFloat = 1
+    let floor = max(smallest, together)
+    while shared > floor, !places.indices.allSatisfy({ fits($0, shared) }) {
+      shared = max(floor, shared - 0.03)
+    }
+    var scales = places.map { _ in shared }
+    for i in places.indices where !fits(i, shared) {
+      while !fits(i, scales[i]) {
+        guard scales[i] > max(smallest, alone) else { return nil }
+        scales[i] = max(smallest, alone, scales[i] - 0.03)
+      }
+    }
+    return scales
+  }
+
   /// Places the paragraphs of a panel one after the other. Each one stays where its original is,
   /// unless a longer translation above pushes it down or the end of the panel pushes it up.
   static func stack(
-    _ wanted: [CGRect], top: CGFloat, limit: CGFloat, smallest: CGFloat,
+    _ wanted: [CGRect], top: CGFloat, limit: CGFloat, largest: CGFloat = 1, smallest: CGFloat,
     height: (Int, CGFloat) -> CGFloat
   ) -> Stack {
     func gap(_ i: Int) -> CGFloat {
       min(max(2, wanted[i].minY - wanted[i - 1].maxY), max(4, wanted[i].height * 0.6))
     }
-    var scale: CGFloat = 1
+    var scale = max(largest, smallest)
     while true {
       let heights = wanted.indices.map { height($0, scale) }
       // Keep the text at its intended size by using spare paragraph spacing first.
@@ -223,12 +249,14 @@ import AppKit
     var zones: [CGRect] = []
     var sizes: [CGFloat] = []
     var styles: [Message] = []
+    var lines: [CGFloat] = []
     for i in members {
       let zone = rect(blocks[i])
       let style = blocks[i]["style"] as? Message ?? [:]
       let rows = blocks[i]["rows"] as? Int ?? 1
       let line = (blocks[i]["line"] as? Double).map { $0 * bounds.height }
-      sizes.append(size(style, line: line ?? zone.height / CGFloat(rows)))
+      lines.append(line ?? zone.height / CGFloat(rows))
+      sizes.append(size(blocks[i], style, line: lines[lines.count - 1]))
       styles.append(style)
       // Translations are often longer, so each paragraph can use the whole width of the column.
       switch style["align"] as? String ?? "left" {
@@ -243,15 +271,47 @@ import AppKit
     // A dense paragraph is easier to read on two pages than in a tiny font.
     // Respect small originals and an explicit choice of type size.
     let floorSize = max(Self.minimumSize, min(14, bounds.height * 0.016))
-    func content(_ i: Int, _ scale: CGFloat) -> NSAttributedString {
+    func content(_ i: Int, _ scale: CGFloat, line: CGFloat = 0) -> NSAttributedString {
       attributed(
         blocks[members[i]]["text"] as? String ?? "", style: styles[i], on: background,
-        size: min(sizes[i], max(floorSize, sizes[i] * scale)), align: styles[i]["align"] as? String ?? "left")
+        size: min(sizes[i], max(floorSize, sizes[i] * scale)),
+        align: styles[i]["align"] as? String ?? "left", line: line,
+        indent: (blocks[members[i]]["indent"] as? Double ?? 0) * bounds.width)
     }
     let smallest = min(1, floorSize / (sizes.max() ?? floorSize))
-    let stack = Self.stack(zones, top: area.minY + 2, limit: bottom, smallest: smallest) { i, scale in
+    let measure = { (i: Int, scale: CGFloat) in
       Self.height(content(i, scale), width: zones[i].width)
     }
+    let places = zones.indices.map { i -> CGFloat in
+      guard i + 1 < zones.count else { return bottom - zones[i].minY }
+      // Paragraphs that are apart in the game keep a little of that space.
+      let gap = max(0, zones[i + 1].minY - zones[i].maxY)
+      return zones[i + 1].minY - zones[i].minY - min(gap, lines[i] * 0.2)
+    }
+    if let scales = Self.inPlace(places, smallest: smallest, height: measure) {
+      let shape = NSBezierPath(roundedRect: area, xRadius: 4, yRadius: 4)
+      background.withAlphaComponent(opacity(base)).setFill()
+      shape.fill()
+      // The rows of the game are often further apart. Use the same distance while there is space.
+      let pitch = zones.indices.map { i -> CGFloat in
+        let rows = CGFloat(blocks[members[i]]["rows"] as? Int ?? 1)
+        return rows > 1 ? (zones[i].height - lines[i]) / (rows - 1) : 0
+      }.max() ?? 0
+      for (i, scale) in scales.enumerated() {
+        let single = Self.height(attributed("X", style: styles[i], on: background,
+          size: min(sizes[i], max(floorSize, sizes[i] * scale)), align: "left"), width: 1000)
+        let rows = max(1, (measure(i, scale) / single).rounded())
+        let line = max(single, min(pitch, floor(places[i] / rows)))
+        content(i, scale, line: line).draw(
+          with: CGRect(
+            x: zones[i].minX, y: zones[i].minY + min(0, (lines[i] - line) / 2),
+            width: zones[i].width, height: .greatestFiniteMagnitude), options: Self.drawing)
+      }
+      return
+    }
+    let stack = Self.stack(
+      zones, top: area.minY + 2, limit: bottom, largest: Self.together, smallest: smallest,
+      height: measure)
     // A single paragraph may already exceed the entire panel at minimum size.
     // Show its continuation before advancing to the next group of paragraphs.
     var pages: [(Range<Int>, NSRange?)] = []
@@ -305,10 +365,18 @@ import AppKit
     CGFloat(max(0, min(100, style["opacity"] as? Int ?? 100))) / 100
   }
 
-  private func size(_ style: Message, line: CGFloat) -> CGFloat {
+  private func size(_ block: Message, _ style: Message, line: CGFloat) -> CGFloat {
     // A chosen size refers to a surface 800 points high.
     let chosen = (style["size"] as? NSNumber).map { CGFloat($0.doubleValue) * bounds.height / 800 }
-    return max(Self.minimumSize, chosen ?? min(60, line * 0.82))
+    let em = (block["em"] as? Double).map { CGFloat($0) * bounds.width }
+    return max(Self.minimumSize, chosen ?? min(60, Self.natural(line: line, em: em)))
+  }
+
+  /// The size that gives the text both the height and the width it has in the game. A narrow font
+  /// would otherwise be replaced by letters that take one more row. Very thin fonts stay readable.
+  static func natural(line: CGFloat, em: CGFloat?) -> CGFloat {
+    let tall = line * 0.82
+    return em.map { min(tall, max($0, tall * 0.7)) } ?? tall
   }
 
   private static func font(_ style: Message, _ size: CGFloat) -> NSFont {
@@ -341,16 +409,23 @@ import AppKit
   }
 
   private func attributed(
-    _ text: String, style: Message, on background: NSColor, size: CGFloat, align: String
+    _ text: String, style: Message, on background: NSColor, size: CGFloat, align: String,
+    line: CGFloat = 0, indent: CGFloat = 0
   ) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = align == "right" ? .right : align == "center" ? .center : .left
-    return NSAttributedString(
-      string: text,
-      attributes: [
-        .font: Self.font(style, size), .foregroundColor: ink(style, on: background),
-        .paragraphStyle: paragraph,
-      ])
+    if align == "left" { paragraph.headIndent = indent }
+    let font = Self.font(style, size)
+    var attributes: [NSAttributedString.Key: Any] = [
+      .font: font, .foregroundColor: ink(style, on: background), .paragraphStyle: paragraph,
+    ]
+    if line > 0 {
+      paragraph.minimumLineHeight = line
+      paragraph.maximumLineHeight = line
+      // AppKit adds all the extra space above the letters.
+      attributes[.baselineOffset] = max(0, line - (font.ascender - font.descender)) / 2
+    }
+    return NSAttributedString(string: text, attributes: attributes)
   }
 
   // A repeated edge is a better guide than the centre of each individual OCR box.
@@ -431,10 +506,9 @@ import AppKit
   }
 
   private func drawLabel(
-    _ text: String, style: Message, in zone: CGRect, line: CGFloat, rows: Int, room: CGFloat
+    _ text: String, style: Message, in zone: CGRect, wanted: CGFloat, rows: Int, room: CGFloat
   ) {
     let bg = color(style["background"], fallback)
-    let wanted = size(style, line: line)
     let width = max(1, zone.width - 4)
     let fit = Self.fit(
       text, wanted: wanted, width: width, height: zone.height, room: room, rows: rows,

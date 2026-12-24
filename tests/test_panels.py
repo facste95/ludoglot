@@ -55,6 +55,7 @@ class PanelsTest(unittest.TestCase):
         self.assertEqual({unit["panel"] for unit in found}, {0})
         self.assertEqual(len({unit["line"] for unit in found}), 1)
         self.assertEqual([unit["color"] for unit in found], [PALE, PALE, RED, RED])
+        self.assertEqual(len({unit["em"] for unit in found}), 1)
 
     def test_a_menu_is_not_a_panel(self) -> None:
         found = paragraphs(MENU)

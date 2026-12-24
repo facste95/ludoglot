@@ -158,9 +158,10 @@ class Roles:
         self.rules: dict[str, str] = {}  # Of the user, always obeyed.
         self.terms: dict[str, str] = {}  # Chosen by a model, only advice for the next requests.
         self.adopt(rules, automatic)
-        self.story = Narrative(
-            story(config.get("story", ["context"])), language, self.rules, self.terms
-        )
+        options = story(config.get("story", ["context"]))
+        if not self._reads_context:  # Notes that nobody reads would only cost requests.
+            options = [option for option in options if option != "context"]
+        self.story = Narrative(options, language, self.rules, self.terms)
         self.suggestions = self.story.suggestions
         self.warning = ""
         self._generation = 0

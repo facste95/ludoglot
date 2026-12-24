@@ -386,7 +386,7 @@ test("modes group only the effective providers, their options and timing", async
   };
 
   assert.ok(titles().includes("Modes"));
-  assert.equal(field("Follow the story"), undefined);
+  assert.equal(field("Remember the dialogue"), undefined);
   await set("Frequency and timeouts", true);
   assert.ok(field("OCR · interval (ms)"));
   assert.equal(field("Context · timeout (s)"), undefined);
@@ -395,18 +395,23 @@ test("modes group only the effective providers, their options and timing", async
   assert.ok(field("OCR · timeout (s)"));
   assert.ok(field("Translation · timeout (s)"));
   await provider(1, "local");
-  assert.equal(field("Follow the story").checked, true);
-  assert.equal(field("Add them automatically").disabled, true);
-  assert.ok(field("Context · interval (ms)"));
-  await set("Follow the story", false);
+  // Hy-MT3 cannot read the notes, so nobody writes them.
+  assert.equal(field("Remember the dialogue").disabled, true);
+  assert.equal(field("Remember the dialogue").checked, false);
   assert.equal(field("Context · interval (ms)"), undefined);
-  await set("Suggest names and terms", true);
-  assert.equal(field("Add them automatically").disabled, false);
-  assert.ok(field("Context · interval (ms)"));
   await set("Local model", { data: "qwen3" });
+  assert.equal(field("Remember the dialogue").disabled, false);
+  assert.equal(field("Remember the dialogue").checked, true);
+  assert.equal(field("Accept names automatically").disabled, true);
+  assert.ok(field("Context · interval (ms)"));
+  await set("Remember the dialogue", false);
+  assert.equal(field("Context · interval (ms)"), undefined);
+  await set("Suggest names", true);
+  assert.equal(field("Accept names automatically").disabled, false);
+  assert.ok(field("Context · interval (ms)"));
   await provider(1, "joint");
   assert.equal(field("Context · timeout (s)"), undefined);
-  assert.ok(field("Follow the story"));
+  assert.ok(field("Remember the dialogue"));
   await set("Translate to", { data: "fr" });
   assert.equal(field("Local model").selectedOption, "qwen3");
 });
@@ -420,14 +425,14 @@ test("a single model restores the other roles and asks for the consent again", a
   await render();
   field("One model for everything").onChange(true);
   await render();
-  assert.ok(field("Follow the story"));
+  assert.ok(field("Remember the dialogue"));
   assert.equal(view.elements.filter((e) => e.props.label === "Provider").length, 1);
   field("Allow text sharing for this session").onChange(true);
   await render();
   field("One model for everything").onChange(false);
   await render();
   assert.equal(field("Allow text sharing for this session").checked, false);
-  assert.equal(field("Follow the story"), undefined);
+  assert.equal(field("Remember the dialogue"), undefined);
 });
 
 test("a saved custom interval stays selectable and a preset changes the effective timings", async (t) => {
@@ -505,6 +510,8 @@ test("the preset describes visible timings while preserving hidden custom values
   await render();
   assert.equal(field("Reading preset").selectedOption, 500);
   view.elements.filter((e) => e.props.label === "Provider")[1].props.onChange({ data: "local" });
+  await render();
+  field("Suggest names").onChange(true);
   await render();
   assert.equal(field("Reading preset").selectedOption, -1);
   field("Frequency and timeouts").onChange(true);

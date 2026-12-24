@@ -91,6 +91,19 @@ test("a label grows into the free space before its text gets smaller", () => {
   assert.deepEqual(huge.style, { fontSize: "11px", height: "160px" });
 });
 
+test("the text is as wide as the original, without getting taller or too small", () => {
+  const size = (em, chosen) => {
+    const node = label(5);
+    fitLabel(node, 800, { height: 0.05, line: 0.025, em, size: chosen }, 1280);
+    return Number.parseFloat(node.style.fontSize);
+  };
+  assert.equal(size(undefined), 18);
+  assert.equal(size(15 / 1280), 15);
+  assert.equal(size(40 / 1280), 18);
+  assert.equal(size(5 / 1280), 12.6);
+  assert.equal(size(15 / 1280, 20), 20);
+});
+
 test("a chosen text size replaces the size of the original text", () => {
   const node = label(20);
   fitLabel(node, 1600, { height: 0.05, line: 0.025, size: 20 });
@@ -110,11 +123,14 @@ test("panel blocks share a scale, retain free gaps and move up to fit", async ()
     fit([2, 1]).items.map((v) => v.top),
     [0, 64],
   );
-  const pushed = fit([4, 1]);
-  assert.equal(pushed.items[1].top, 80);
-  assert.equal(pushed.height, 96);
+  const inside = fit([3.5, 1]);
+  assert.equal(inside.items[1].top, 64);
+  assert.ok(inside.items[0].size < 20 && inside.items[0].size >= 16);
+  const pushed = fit([4.5, 1]);
+  assert.equal(pushed.items[1].top, 72);
+  assert.equal(pushed.height, 84.8);
   const up = fit([2, 3]);
-  assert.equal(up.items[1].top, 52);
+  assert.ok(up.items[1].top < 64 && up.items[1].top + up.items[1].height === 100);
   const shrunk = fit([4, 3]);
   const [a, b] = shrunk.items;
   assert.ok(a.size < 20 && b.size >= 11);

@@ -88,6 +88,8 @@ enum WindowOCR {
     var box: [Double] = []
     var lines: [Message] = []
     var timedOut = false
+    /// The rows whose end was not read well: the part that is right, and their place.
+    var doubts: [(start: String, box: CGRect)] = []
   }
   typealias Candidate = (text: String, confidence: Float, box: CGRect)
 
@@ -112,6 +114,45 @@ enum WindowOCR {
       return result(hits, threshold: accurate ? 0.7 : 0.5)
     } catch {
       return ProcessInfo.processInfo.systemUptime >= end - 0.02 ? Result(timedOut: true) : nil
+    }
+  }
+
+  /// The accurate recognizer sometimes ends a row with Vietnamese letters, as in "caseạii" for
+  /// `case?"`. Returns the text before them, which is right, or nothing for a good row.
+  static func beforeGarble(_ text: String) -> String? {
+    guard let at = text.firstIndex(where: { $0.unicodeScalars.contains { (0x1EA0...0x1EF9).contains($0.value) } })
+    else { return nil }
+    var start = String(text[..<at])
+    if start.hasSuffix("ei") { start.removeLast() }  // The first stroke of the wrong letters.
+    return start.filter(\.isLetter).count > 1 && start.allSatisfy(\.isASCII) ? start : nil
+  }
+
+  /// Reads these rows again, each one alone. A sentence would lose its last word, or gain a wrong one.
+  static func again(_ image: CGImage, _ vocabulary: [String], _ result: inout Result) {
+    let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    for (start, box) in result.doubts.prefix(8) {
+      let row = CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
+      let place = row.scaled(to: whole.size)
+      var text = start
+      // The result changes with the margins.
+      for (across, down) in [(1.0, 0.3), (0.6, 0.15), (0.2, 0.1)] {
+        let part = place.insetBy(dx: -place.height * across, dy: -place.height * down).integral
+        guard let crop = image.cropping(to: part.intersection(whole)) else { continue }
+        let found = recognize(timeout: 2, accurate: true, vocabulary: vocabulary) { request in
+          try VNImageRequestHandler(cgImage: crop).perform([request])
+          return (request.results ?? []).compactMap { row in
+            row.topCandidates(1).first.map { ($0.string, $0.confidence, row.boundingBox) }
+          }
+        }
+        if let better = found?.lines.compactMap({ $0["text"] as? String })
+          .first(where: { beforeGarble($0) == nil && $0.hasPrefix(start.prefix(4)) })
+        {
+          text = better
+          break
+        }
+      }
+      result.lines.append(["text": text, "box": [row.minX, row.minY, row.width, row.height] as [Double]])
+      result.text += " " + text
     }
   }
 
@@ -141,9 +182,15 @@ enum WindowOCR {
   private static func result(_ hits: [Candidate], threshold: Float) -> Result {
     var result = Result()
     var frame = CGRect.null
-    for hit in hits where hit.confidence >= threshold {
+    for hit in hits {
       let b = hit.box.intersection(Selection.unit)
       guard !b.isEmpty else { continue }
+      if let start = beforeGarble(hit.text) {
+        result.doubts.append((start, b))
+        frame = frame.union(b)
+        continue
+      }
+      guard hit.confidence >= threshold else { continue }
       result.lines.append([
         "text": hit.text, "box": [b.minX, 1 - b.maxY, b.width, b.height] as [Double],
       ])
@@ -365,6 +412,7 @@ enum WindowOCR {
           })
       else { return nil }
       if result.timedOut { return result }
+      if accurate { again(area, vocabulary, &result) }
       // Vision also reads the decorations written along a side of the screen, and turns them.
       result.lines.removeAll {
         guard let box = $0["box"] as? [Double], let text = $0["text"] as? String else { return true }

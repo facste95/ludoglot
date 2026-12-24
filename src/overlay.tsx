@@ -92,23 +92,23 @@ const recentlyHidden = new Map<string, { started: number; timer: ReturnType<type
 
 function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { text, style, line, rows = 1, room } = block;
+  const { text, style, line, rows = 1, room, em, indent = 0 } = block;
   const height = block.box[3];
   const place = JSON.stringify([block.box, block.sides]);
   useLayoutEffect(() => {
     const node = ref.current;
     const view = node?.ownerDocument.defaultView;
     if (!node || !view || panel) return;
-    const label = { height, line, rows, room, size: style?.size };
+    const label = { height, line, rows, room, em, size: style?.size };
     const { box, sides } = block;
     const fit = () => {
       if (rows < 2 && sides) widenLabel(node, view, { ...label, box, sides, align: style?.align });
-      fitLabel(node, view.innerHeight, label);
+      fitLabel(node, view.innerHeight, label, view.innerWidth);
     };
     fit();
     view.addEventListener("resize", fit);
     return () => view.removeEventListener("resize", fit);
-  }, [panel, text, place, height, line, rows, room, style?.size, style?.font]);
+  }, [panel, text, place, height, line, rows, room, em, style?.size, style?.font]);
   useEffect(() => {
     const node = ref.current;
     const view = node?.ownerDocument.defaultView;
@@ -170,6 +170,10 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
           : {}),
         boxSizing: "border-box",
         padding: "0 2px",
+        // The rows after the first one hang below the speaker, as in the game.
+        ...(panel && indent && align !== "right" && align !== "center"
+          ? { paddingLeft: `calc(2px + ${indent * 100}vw)`, textIndent: `${-indent * 100}vw` }
+          : {}),
         overflow: "hidden",
         overflowWrap: "anywhere",
         fontWeight: 500,
@@ -199,13 +203,20 @@ function Column({
     if (!node || !view) return;
     const labels = Array.from(node.children) as HTMLElement[];
     const fit = () => {
-      const plan = placePanel(panel, blocks, view.innerHeight, complete, (sizes) => {
-        labels.forEach((label, i) => {
-          label.style.height = "auto";
-          label.style.fontSize = `${sizes[i]}px`;
-        });
-        return labels.map((label) => label.scrollHeight);
-      });
+      const plan = placePanel(
+        panel,
+        blocks,
+        view.innerHeight,
+        complete,
+        (sizes) => {
+          labels.forEach((label, i) => {
+            label.style.height = "auto";
+            label.style.fontSize = `${sizes[i]}px`;
+          });
+          return labels.map((label) => label.scrollHeight);
+        },
+        view.innerWidth,
+      );
       const color = labelLook(panel.style).background;
       const strips = plan.background.map(
         ([top, bottom]) =>

@@ -161,6 +161,27 @@ extension Check {
 }
 
 extension Check {
+  /// Vision sometimes writes `case?"` as "caseạii", in a short row or at the end of a long one.
+  static func checkGarble() {
+    precondition(WindowOCR.beforeGarble("caseạii") == "case")
+    precondition(WindowOCR.beforeGarble("mysterious caseiẠạẠi") == "mysterious case")
+    for good in ["case?\"", "KIM KITSURAGI", "01Ả12", "Café"] {
+      precondition(WindowOCR.beforeGarble(good) == nil, good)
+    }
+    var result = WindowOCR.recognize(timeout: 1, accurate: true) { _ in
+      [("Would you say this is a", 1, CGRect(x: 0, y: 0.6, width: 0.5, height: 0.1)),
+       ("caseạii", 0.3, CGRect(x: 0, y: 0.4, width: 0.1, height: 0.1))]
+    }!
+    precondition(result.lines.count == 1 && result.doubts.first?.start == "case")
+    precondition(abs(result.box[3] - 0.3) < 0.001, "\(result.box)")
+    // An empty picture cannot say more, so the part that was right stays.
+    let blank = CGContext(
+      data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    WindowOCR.again(blank.makeImage()!, [], &result)
+    precondition(result.lines.last?["text"] as? String == "case", "\(result.lines)")
+  }
+
   @MainActor static func checkRowBounds() {
     let rows = [90, 144, 120].enumerated().map { n, w in
       CGRect(x: 40, y: n * 30, width: w, height: 20)

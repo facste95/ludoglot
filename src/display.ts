@@ -63,12 +63,21 @@ export function labelBounds([x, y, w, h]: number[]) {
 }
 
 const MIN_FONT = 11;
-type Room = { height: number; line?: number; rows?: number; room?: number; size?: unknown };
-function fontSize(screen: number, label: Room) {
+type Room = {
+  height: number;
+  line?: number;
+  rows?: number;
+  room?: number;
+  size?: unknown;
+  em?: number;
+};
+function fontSize(screen: number, across: number, label: Room) {
   // A chosen size refers to the 800 pixels of the Deck screen.
-  return typeof label.size === "number"
-    ? (label.size * screen) / 800
-    : Math.min(36, Math.max(12, (label.line ?? label.height) * screen * 0.9));
+  if (typeof label.size === "number") return (label.size * screen) / 800;
+  const tall = (label.line ?? label.height) * screen * 0.9;
+  // With the width of the original too, a narrow font does not become one more row.
+  const natural = label.em ? Math.min(tall, Math.max(label.em * across, tall * 0.7)) : tall;
+  return Math.min(36, Math.max(12, natural));
 }
 /** A longer word takes the free space beside its label before it gets much smaller. In pixels. */
 export function widened(
@@ -97,7 +106,7 @@ export function widenLabel(
   const across = view.innerWidth;
   node.style.left = `${x * across}px`;
   node.style.width = `${w * across}px`;
-  node.style.fontSize = `${fontSize(view.innerHeight, label)}px`;
+  node.style.fontSize = `${fontSize(view.innerHeight, across, label)}px`;
   node.style.whiteSpace = "nowrap";
   // A label looks better a little smaller than far outside its place.
   const needed = node.scrollWidth * 0.94;
@@ -108,10 +117,10 @@ export function widenLabel(
   node.style.width = `${place.width}px`;
 }
 /** Use the size of the original text, then the free space below it, and only then smaller text. */
-export function fitLabel(node: HTMLElement, screen: number, label: Room) {
+export function fitLabel(node: HTMLElement, screen: number, label: Room, across = 0) {
   const height = label.height * screen;
   const room = Math.max(height, (label.room ?? 0) * screen);
-  const wanted = fontSize(screen, label);
+  const wanted = fontSize(screen, across, label);
   // A menu entry looks better slightly smaller than on two lines.
   const growing = (label.rows ?? 1) > 1 ? wanted : wanted * 0.75;
   for (let size = wanted; ; size = Math.max(MIN_FONT, size - 1)) {
@@ -298,7 +307,15 @@ export function chord(name: Shortcut) {
 }
 
 type Column = { box: number[]; room: number; style?: Record<string, unknown> };
-type Paragraph = { box: number[]; line?: number; room?: number; style?: Record<string, unknown> };
+type Paragraph = {
+  box: number[];
+  line?: number;
+  room?: number;
+  em?: number;
+  style?: Record<string, unknown>;
+};
+/** How much smaller the text can get before a paragraph leaves the place of its original. */
+const IN_PLACE = 0.8;
 
 /** Coordinates are pixels relative to the panel. Measure all paragraphs in one browser layout. */
 export function placePanel(
@@ -307,6 +324,7 @@ export function placePanel(
   screen: number,
   complete: boolean,
   measure: (sizes: number[]) => number[],
+  across = 0,
 ) {
   const height = panel.box[3] * screen;
   const limit = Math.max(height, panel.room * screen);
@@ -315,9 +333,10 @@ export function placePanel(
     Math.min((tops[i + 1] ?? limit) - tops[i], (b.room ?? b.box[3]) * screen),
   );
   const wanted = blocks.map((b) =>
-    fontSize(screen, {
+    fontSize(screen, across, {
       height: b.box[3],
       line: b.line,
+      em: b.em,
       size: b.style?.size ?? panel.style?.size,
     }),
   );
@@ -328,7 +347,10 @@ export function placePanel(
     const scale = Math.max(minimum, 1 - step / largest);
     const sizes = wanted.map((size) => Math.max(MIN_FONT, size * scale));
     const measured = measure(sizes);
-    const fits = complete ? total(measured) <= limit : measured.every((h, i) => h <= rooms[i]);
+    // Keep each paragraph where its original is, if a little less size is enough.
+    const placed = measured.every((h, i) => h <= rooms[i]);
+    const fits =
+      placed || (complete && scale <= Math.max(IN_PLACE, minimum) && total(measured) <= limit);
     if (!fits && scale > minimum) continue;
     // At minimum size give short choices their full height before paging longer paragraphs.
     let heights = measured;

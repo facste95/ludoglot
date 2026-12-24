@@ -141,6 +141,7 @@ import SwiftUI
     checkArea(state)
     checkSelection()
     checkPickerFit()
+    checkGarble()
     checkRowBounds()
     checkParagraphs()
     checkLinkedModel(state)

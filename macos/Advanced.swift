@@ -62,6 +62,9 @@ struct Extras {
 }
 
 extension MacState {
+  /// Hy-MT3 translates each text on its own, with the lines before it and without any notes.
+  var readsNotes: Bool { translation.provider != "local" || translation.model != "hy-mt3" }
+
   /// The preset automatic reading would use, whether or not it is on.
   var activePreset: String? {
     ["balanced", "fast", "eco"].first { name in
@@ -85,7 +88,7 @@ extension MacState {
   var timingRows: [(key: String, title: String, showInterval: Bool)] {
     var rows = [("ocr", "OCR", !manual && !onInput), ("translation", "Translation", true)]
     if !["off", "joint"].contains(effectiveAnalysis.provider),
-      extras.story.contains(where: { $0 != "autoAdd" })
+      extras.story.contains(where: { $0 == "suggest" || $0 == "context" && readsNotes })
     {
       rows.append(("analysis", "Context", true))
     }
@@ -98,16 +101,16 @@ extension MacState {
   @ObservedObject var state: MacState
   private let choices = [
     (
-      "context", "Follow the story",
-      "Short notes on the scene and on who is speaking, for this session only."
+      "context", "Remember the dialogue",
+      "Keeps short notes on who is present and what is happening, so the next lines are translated with the right meaning and tone. Forgotten when you stop."
     ),
     (
-      "suggest", "Suggest names and terms",
-      "Lists the names of the game in Glossary, for you to choose."
+      "suggest", "Suggest names",
+      "Looks for characters and places and proposes their translation. Nothing changes until you accept one in Glossary."
     ),
     (
-      "autoAdd", "Add them automatically",
-      "Added terms only advise the model. Your own rules are always followed."
+      "autoAdd", "Accept names automatically",
+      "Saves them in Glossary without asking you. They only advise the model, while your own rules are always followed."
     ),
   ]
 
@@ -115,12 +118,13 @@ extension MacState {
     ForEach(choices, id: \.0) { key, title, detail in
       Toggle(isOn: flag(key)) {
         Text(title)
-        Text(detail)
-      }.disabled(key == "autoAdd" && !state.extras.story.contains("suggest"))
-    }
-    if state.translation.provider == "local" && state.translation.model == "hy-mt3" {
-      Text("Hy-MT3 translates each text on its own and does not use the notes on the story.")
-        .font(.callout).foregroundStyle(.secondary)
+        Text(
+          key == "context" && !state.readsNotes
+            ? "Not used by Hy-MT3, which already reads the previous lines by itself. Choose another translation model to use it."
+            : detail)
+      }.disabled(
+        key == "context" && !state.readsNotes
+          || key == "autoAdd" && !state.extras.story.contains("suggest"))
     }
     if state.effectiveAnalysis.provider == "joint" && !state.linked {
       Text("Uses the translation model and its timing.").foregroundStyle(.secondary)
@@ -129,7 +133,7 @@ extension MacState {
 
   private func flag(_ key: String) -> Binding<Bool> {
     Binding(
-      get: { state.extras.story.contains(key) },
+      get: { state.extras.story.contains(key) && (key != "context" || state.readsNotes) },
       set: { on in
         var next = state.extras.story.filter { $0 != key }
         if on {

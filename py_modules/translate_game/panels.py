@@ -127,8 +127,17 @@ def _look(column: _Column) -> str | None:
     units = column.units
     prose = [unit for unit in units if _is_prose(unit)]
     height = sorted(unit["line"] for unit in prose)[len(prose) // 2]
+    # Every paragraph has the same font. The longest texts measure it best.
+    letters = sum(len(unit["text"]) for unit in prose)
+    em = sum(unit["em"] * len(unit["text"]) for unit in prose) / letters
     for unit in prose:
         unit["line"] = height
+        unit["em"] = em
+    # A reply on one row can wrap once translated. Then it hangs like the others.
+    hanging = sorted(unit["indent"] for unit in units if "indent" in unit)
+    for unit in prose if hanging else []:
+        if "lead" in unit and unit["rows"] == 1:
+            unit["indent"] = hanging[len(hanging) // 2]
     labels = [unit for unit in units if not _is_prose(unit)]
     _even(
         labels,

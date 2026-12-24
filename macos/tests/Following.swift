@@ -193,6 +193,20 @@ extension Check {
     precondition(TranslationCanvas.readingTime(20) == 3.5)
     precondition(TranslationCanvas.readingTime(170) == 10)
     precondition(TranslationCanvas.readingTime(1000) == 18)
+    // The places of the originals first: all the text a little smaller, then only the long one.
+    func inPlace(_ heights: [CGFloat]) -> [CGFloat]? {
+      TranslationCanvas.inPlace([40, 40, 40], smallest: 0.5) { i, scale in heights[i] * scale }
+    }
+    precondition(inPlace([30, 40, 30]) == [1, 1, 1])
+    let even = inPlace([30, 44, 30])!
+    precondition(even[1] < 1 && even[1] > 0.85 && Set(even).count == 1, "one size \(even)")
+    let one = inPlace([30, 50, 30])!
+    precondition(one[0] == 0.85 && one[2] == 0.85 && one[1] < 0.81, "only the long one \(one)")
+    precondition(inPlace([30, 60, 30]) == nil, "too long for its place")
+    precondition(TranslationCanvas.natural(line: 20, em: nil) == 16.4)
+    precondition(TranslationCanvas.natural(line: 20, em: 14) == 14, "as wide as in the game")
+    precondition(TranslationCanvas.natural(line: 20, em: 30) == 16.4, "never taller")
+    precondition(TranslationCanvas.natural(line: 20, em: 5) > 11, "still readable")
     let smaller = stack(60, limit: 120)
     precondition(smaller.scale < 1 && smaller.pages.count == 1 && smaller.tops[0] >= -0.5)
     let long = stack(150, limit: 100)
