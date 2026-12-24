@@ -65,21 +65,9 @@ export function readingPreset(ai: AI) {
   });
 }
 
-export function Options({
-  ai,
-  change,
-  anonymous,
-  manual,
-}: {
-  ai: AI;
-  manual: boolean;
-  change: (patch: Partial<AI>) => void;
-  anonymous: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [baseOpen, setBaseOpen] = useState(false);
-  const base = ai.baseStyle ?? {};
-  const rows = timingRows(ai, manual);
+type Options = { ai: AI; change: (patch: Partial<AI>) => void };
+export function ContextOptions({ ai, change }: Options) {
+  if (ai.analysis.provider === "off") return null;
   const selected = ai.story ?? [];
   const checks = Object.entries(story).map(([id, { label, description }]) => (
     <Row key={id}>
@@ -102,101 +90,113 @@ export function Options({
       />
     </Row>
   ));
+  return <PanelSection>{checks}</PanelSection>;
+}
+
+export function ScreenOptions({
+  ai,
+  change,
+  anonymous,
+  manual,
+}: Options & {
+  manual: boolean;
+  anonymous: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [baseOpen, setBaseOpen] = useState(false);
+  const base = ai.baseStyle ?? {};
+  const rows = timingRows(ai, manual);
   return (
-    <>
-      {ai.analysis.provider !== "off" && <PanelSection title="Context">{checks}</PanelSection>}
-      <PanelSection title="Base style">
-        <Row>
-          <ToggleField
-            label="Font, colors and opacity"
-            checked={baseOpen}
-            description={
-              anonymous
-                ? "Temporary for this session."
-                : "Saved for this game when translation starts."
-            }
-            onChange={setBaseOpen}
-          />
-        </Row>
-        {baseOpen && (
-          <>
-            <Row>
-              <div style={{ ...labelLook({ ...base, customInk: !!base.color }), padding: "8px" }}>
-                Sample text
-              </div>
-            </Row>
-            <Row>
+    <PanelSection>
+      <Row>
+        <ToggleField
+          label="Font, colors and opacity"
+          checked={baseOpen}
+          description={
+            anonymous
+              ? "Temporary for this session."
+              : "Saved for this game when translation starts."
+          }
+          onChange={setBaseOpen}
+        />
+      </Row>
+      {baseOpen && (
+        <>
+          <Row>
+            <div style={{ ...labelLook({ ...base, customInk: !!base.color }), padding: "8px" }}>
+              Sample text
+            </div>
+          </Row>
+          <Row>
+            <DropdownItem
+              label="Font"
+              selectedOption={base.font ?? "sans"}
+              rgOptions={list(fonts)}
+              onChange={(o) => change({ baseStyle: { ...base, font: o.data } })}
+            />
+          </Row>
+          <Row>
+            <DropdownItem
+              label="Text size"
+              description="Long translations may still use smaller text."
+              selectedOption={base.size ?? 0}
+              rgOptions={[
+                { data: 0, label: "Same as the game" },
+                ...sizes.map((data) => ({ data, label: String(data) })),
+              ]}
+              onChange={(o) => change({ baseStyle: { ...base, size: o.data || undefined } })}
+            />
+          </Row>
+          {(["color", "background"] as const).map((key) => (
+            <Row key={key}>
               <DropdownItem
-                label="Font"
-                selectedOption={base.font ?? "sans"}
-                rgOptions={list(fonts)}
-                onChange={(o) => change({ baseStyle: { ...base, font: o.data } })}
+                label={key === "color" ? "Text color" : "Background"}
+                selectedOption={base[key] ?? ""}
+                rgOptions={list(colors)}
+                onChange={(o) => change({ baseStyle: { ...base, [key]: o.data || undefined } })}
               />
             </Row>
-            <Row>
+          ))}
+          <Row>
+            <DropdownItem
+              label="Background opacity"
+              selectedOption={base.opacity ?? 100}
+              rgOptions={Array.from({ length: 11 }, (_, i) => ({
+                data: i * 10,
+                label: `${i * 10}%`,
+              }))}
+              onChange={(o) => change({ baseStyle: { ...base, opacity: o.data } })}
+            />
+          </Row>
+          {(base.opacity ?? 100) < 80 && <Row>The original text may show through.</Row>}
+        </>
+      )}
+
+      <Row>
+        <ToggleField label="Frequency and timeouts" checked={expanded} onChange={setExpanded} />
+      </Row>
+      {expanded &&
+        rows.map(({ key, title, fields }) => {
+          const pair = ai.timing?.[key];
+          if (!pair) return null;
+          return fields.map((i) => (
+            <Row key={key + i}>
               <DropdownItem
-                label="Text size"
-                description="Long translations may still use smaller text."
-                selectedOption={base.size ?? 0}
-                rgOptions={[
-                  { data: 0, label: "Same as the game" },
-                  ...sizes.map((data) => ({ data, label: String(data) })),
-                ]}
-                onChange={(o) => change({ baseStyle: { ...base, size: o.data || undefined } })}
+                label={title + (i ? " · timeout (s)" : " · interval (ms)")}
+                selectedOption={pair[i]}
+                rgOptions={timingOptions(pair[i], i === 1)}
+                onChange={(o) =>
+                  change({
+                    timing: {
+                      ...ai.timing,
+                      [key]: pair.map((v, j) => (j === i ? o.data : v)),
+                    },
+                  })
+                }
               />
             </Row>
-            {(["color", "background"] as const).map((key) => (
-              <Row key={key}>
-                <DropdownItem
-                  label={key === "color" ? "Text color" : "Background"}
-                  selectedOption={base[key] ?? ""}
-                  rgOptions={list(colors)}
-                  onChange={(o) => change({ baseStyle: { ...base, [key]: o.data || undefined } })}
-                />
-              </Row>
-            ))}
-            <Row>
-              <DropdownItem
-                label="Background opacity"
-                selectedOption={base.opacity ?? 100}
-                rgOptions={Array.from({ length: 11 }, (_, i) => ({
-                  data: i * 10,
-                  label: `${i * 10}%`,
-                }))}
-                onChange={(o) => change({ baseStyle: { ...base, opacity: o.data } })}
-              />
-            </Row>
-            {(base.opacity ?? 100) < 80 && <Row>The original text may show through.</Row>}
-          </>
-        )}
-      </PanelSection>
-      <PanelSection title="Timing">
-        <Row>
-          <ToggleField label="Frequency and timeouts" checked={expanded} onChange={setExpanded} />
-        </Row>
-        {expanded &&
-          rows.map(({ key, title, fields }) => {
-            const pair = ai.timing?.[key];
-            if (!pair) return null;
-            return fields.map((i) => (
-              <Row key={key + i}>
-                <DropdownItem
-                  label={title + (i ? " · timeout (s)" : " · interval (ms)")}
-                  selectedOption={pair[i]}
-                  rgOptions={timingOptions(pair[i], i === 1)}
-                  onChange={(o) =>
-                    change({
-                      timing: {
-                        ...ai.timing,
-                        [key]: pair.map((v, j) => (j === i ? o.data : v)),
-                      },
-                    })
-                  }
-                />
-              </Row>
-            ));
-          })}
-      </PanelSection>
-    </>
+          ));
+        })}
+    </PanelSection>
   );
 }

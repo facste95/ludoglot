@@ -1,6 +1,6 @@
 # Ludoglot on Steam Deck (Decky Loader)
 
-> **Test status.** On a Steam Deck in Gaming Mode, downloads, screen capture, text recognition and translation with `Hy-MT3 1.8B` were checked with pictures of a game. The panel was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area outline, the overlay with menus closed and the controller still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
+> **Test status.** On a Steam Deck in Gaming Mode, downloads, screen capture, text recognition and translation with `Hy-MT3 1.8B` were checked with pictures of a game. The panel was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area picker, the overlay with menus closed and the controller still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
 
 Use this guide to install the test ZIP `Ludoglot.zip` and check it in Gaming Mode, without modifying SteamOS and without root privileges.
 
@@ -47,7 +47,7 @@ With a game open, the panel title shows the game name followed by **Ludoglot** a
 
 ## 4. Sources, sizes, local catalog and removal
 
-The ZIP contains no binaries or models. The **Installation on this Deck** section shows the components needed by the roles you chose and the **Local catalog** selector, which also lists models that are installed but not selected. Under its button you see the size, or the space needed and the free space. The sources are in the table below. The required space includes a reserve of 128 MiB (~134 MB) for extracting `llama-server`. The shared engine and OCR are stored only once.
+The ZIP contains no binaries or models. The **Model** tab shows the components needed by the roles you chose and the **Local catalog** selector, which also lists models that are installed but not selected. Under its button you see the size, or the space needed and the free space. The sources are in the table below. The required space includes a reserve of 128 MiB (~134 MB) for extracting `llama-server`. The shared engine and OCR are stored only once.
 
 | Choice | Downloaded files | Download size | Official source |
 |---|---|---|---|
@@ -71,7 +71,15 @@ The ZIP contains no binaries or models. The **Installation on this Deck** sectio
 
 The panel is designed for the controller in the Quick Access menu (`...`). The physical test is still to be done. You can change settings only while the session is stopped.
 
-From the top, the panel shows the title with the version, the consents and **Start**, then **Screen**, **Languages**, **Modes**, **Installation on this Deck** and **Glossary**.
+Use left and right on the tab row and press **A** to open a tab. Ludoglot remembers the tab until you start a session, which returns you to **Play**.
+
+- **Play** shows languages, permissions, session controls and the last reading.
+- **Screen** sets the reading area, preset, OCR, delay, appearance and timing.
+- **Keys** sets the shortcuts.
+- **Model** selects the translation and context services and manages downloads.
+- **Words** manages profiles, saved translations, rules and suggestions.
+
+Without a game, **Play** explains how to begin and **Model** offers local downloads. During play, only session controls and status appear.
 
 ### Basic start (local and offline)
 
@@ -79,31 +87,31 @@ For the first test, choose a still screen with a simple English sentence.
 
 1. Start an **offline game**. *Path of Exile 2* (AppID `2694490`) is excluded.
 2. Open Quick Access (`...`), then **Ludoglot**.
-3. In **Screen**, leave **Area to read** on **Entire screen**.
-4. In **Languages**, check **Translate to**. The default is `Italian`.
-5. In **Installation on this Deck**, install `Hy-MT3 1.8B` with **Download and install**.
-6. At the top, turn on **Confirm offline play**. Below it you see `Read the entire screen` or `Read the selected area`.
+3. In **Screen**, check that **Choose area** shows **Entire screen**.
+4. In **Play**, check **Translate to**. The default is `Italian`.
+5. In **Model**, install `Hy-MT3 1.8B` with **Download and install**.
+6. In **Play**, turn on **Confirm offline play**. Below it you see `Read the entire screen` or `Read the selected area`.
 7. Press **Start** and close the Quick Access menu right away.
 8. To stop, reopen Quick Access, then **Ludoglot**, then **Stop**. **Stop** closes capture, OCR and the model process, clears the overlay and keeps the downloaded files.
 
-### Screen section
+### Screen
 
-- **Area to read.** The only choices are **Entire screen** and **Custom**.
-  - **Entire screen** is the default. It reads the text blocks across the whole screen and translates them in place.
-  - **Custom** shows an outline over the game and a thumbnail in the panel. Use the controller to adjust the four percentage sliders **Left**, **Top**, **Width** and **Height**. The step is 1% and the minimum size is 5%.
-  - **Confirm area** applies the rectangle. **Cancel** discards it. Until you choose, **Start** stays blocked with `Confirm or cancel the selection.`
-  - **Edit area** reopens the sliders on an area you already confirmed.
-  - Adjusting the area does not start any reading and sends nothing. OCR stays inside the confirmed area. An unconfirmed selection is discarded if you close the panel or change game.
-- **Reading preset.** Choose **Manual**, **On input** or an automatic frequency: **Fast**, **Balanced** (default) or **Power saver**.
-- **Shortcuts.** **Shortcut** translates in **Manual** and defaults to **L4 + R4**. **Hide shortcut** turns the translation off or back on in every mode and defaults to **L5 + R5**. **Open or stop shortcut** is off at first. During a session it stops it. Before one, it opens Decky, where you confirm offline play and press **Start**. A shortcut never confirms for you.
-  - With **Record shortcut** you record one to four buttons.
-  - **Record on device** appears if the plugin can read `/dev/input`. It adds a combination of a keyboard, a mouse or a gamepad that Steam does not forward, and the buttons keep working. These combinations work only during a session. **Remove device combination** deletes it.
-  - A combination contained in another one, such as **L1** and **L1 + Y**, is refused. Connected controllers appear with their own name.
-- **Wait 5 seconds.** It is on at first. The countdown begins at **Start**. Reading begins only when the delay has passed and all Steam menus are closed.
+- **Choose area** closes Quick Access and takes one local picture of the game. If the picture is unavailable, the picker shows a grid. The picture stays in memory only until you leave the picker. No OCR or translation runs.
+- Move the rectangle with the D-pad. A tap moves 1% and holding moves faster. Press **X** to switch between **Move** and **Resize**. Resize moves the bottom right corner. The minimum width and height are 5%.
+- Press **Y** for the whole screen. **A** confirms and **B** cancels. Either returns you to the game. Reopen Ludoglot to continue. Changing games discards an unfinished selection. You cannot start until you confirm or cancel.
+- With touch or a mouse, drag inside to move, a corner to resize or empty space to draw. Try **Bottom third** for subtitles, **Centre** or **Whole**.
+- **Reading preset** offers **Manual**, **On input**, **Fast**, **Balanced** (default) and **Power saver**.
+- **Wait 5 seconds** is on at first. The countdown begins at **Start**. Reading begins after the delay and once all Steam menus are closed.
+
+### Keys
+
+- **Translate** appears in **Manual** and defaults to **L4 + R4**. **Hide/show** defaults to **L5 + R5**. **Open/stop** starts at **None**. It opens Decky before a session and stops a running session. A shortcut never confirms for you.
+- Open an action to choose a preset, **None** or **Record buttons…**. Press one to four buttons and release, or choose **Cancel**. Combinations that overlap completely, such as **L1** and **L1 + Y**, are refused.
+- With a readable device, **Record keyboard or mouse…** adds a second combination during a session. Choose **Remove** followed by the combination to delete it.
 
 ### In-place translation and automatic refresh
 
-- **Enhanced OCR.** It is on for a new game, because the text on this screen is often small and over a drawn background. Before reading, Tesseract receives the area with contrast adapted zone by zone and at double size. Coordinates and colors stay the original ones. If reading slows down or some words disappear, try **Custom** on a smaller area or turn the filter off. The choice is saved per game when you start a session with a profile.
+- **Enhanced OCR.** It is on for a new game, because the text on this screen is often small and over a drawn background. Before reading, Tesseract receives the area with contrast adapted zone by zone and at double size. Coordinates and colors stay the original ones. If reading slows down or some words disappear, select a smaller area or turn the filter off. The choice is saved per game when you start a session with a profile.
 - **Several blocks in place.** Tesseract `5.5.6` extracts text and coordinates. The lines of one piece of dialogue or one choice become a block, up to 96 per reading, in the position of the original. The whole page appears together, when every translation is ready. Isolated numbers and counters such as `FPS`, `CPU`, `GPU` and temperatures are discarded. Each stable block appears in its own area with the height and width of the original letters. In a column of dialogue a longer translation first gets up to 20% smaller to stay in its place. Then the text uses the free space below it, reduces the font size further, and finally scrolls if the text does not fit.
 - **Cycle without rereading.** To avoid translating its own overlay, capture stops for about 3.6 s after the blocks are shown. Then the overlay is hidden and reading resumes after two clean frames. The cycle continues even if the scene does not change.
 - **Result of the last reading.** During an active session, a line at the top of the panel tells you what happened in the last reading. It stays visible when you reopen the menu and reading pauses. It shows only counts and fixed messages, never the text that was read.
@@ -112,7 +120,7 @@ For the first test, choose a still screen with a simple English sentence.
 
 - **On input** reads after a press, once the controls have been idle for 0.35 s. If the text looks incomplete, it repeats the reading up to three times.
 - **Hide translation** in the panel, or its shortcut, stops OCR and translations without unloading the model. **Show translation** resumes them.
-- The plugin receives button presses from Steam. If Steam does not forward them during play, it reads `/dev/input` passively, when the system allows it. It counts presses and remembers only the buttons in your shortcuts.
+- During play the plugin also reads `/dev/input` passively, when the system allows it. It counts presses and remembers only the buttons in your shortcuts.
 
 ### Manual reading and session cache
 
@@ -120,9 +128,9 @@ For the first test, choose a still screen with a simple English sentence.
 - The first press in the game reads once and translates in place. With a translation on screen, the next press removes it and reads again. New text is translated. If the page is the same, the screen stays clear.
 - If the reading finds no blocks or the request fails, the next command tries again. An error does not close the session.
 - Opening a Steam menu or losing the foreground hides the overlay immediately.
-- **Translation cache.** Under **Installation on this Deck**, **Keep on this Deck** saves 500, 5,000 or 20,000 translated lines of the game, so they are ready the next time you play. The file has the translated text and fingerprints of the lines, without images or keys. The lines unused for longest are removed first. **Session only** (default) erases them and saves nothing. **Clear cache** erases every language of the game and keeps the limit. With **No profile** nothing is saved.
+- **Translation cache.** In **Words**, **Keep on this Deck** saves 500, 5,000 or 20,000 translated lines of the game, so they are ready the next time you play. The file has the translated text and fingerprints of the lines, without images or keys. The lines unused for longest are removed first. **Session only** (default) erases them and saves nothing. **Clear cache** erases every language of the game and keeps the limit. With **No profile** nothing is saved.
 - The cache compares the text of each block within the session. Unchanged text is reused immediately, even in another position.
-- Controller commands are passive and send no input to the game. The combination may match buttons the game already uses, or Steam may not forward it during play. Choose buttons the game does not use. As an alternative, open the panel during an active session, press **Translate when the menu closes** and go back to the game.
+- Controller commands are passive and send no input to the game. The combination may match buttons the game already uses. Choose buttons the game does not use. As an alternative, open the panel during an active session, press **Translate when the menu closes** and go back to the game.
 - This mode has not been tested on a physical Steam Deck.
 
 #### How to check Enhanced OCR
@@ -131,11 +139,11 @@ Open a still menu with small characters, select **Manual** and try first with th
 
 In tests run by the Opus model with Tesseract on 72 synthetic images at 1280 × 800, the share of correct words went from 81% to 98%. On another 46 images with different fonts it went from 83% to 99%. These are emulated tests. Speed, power consumption and results with the fonts of real games still have to be measured on the Deck. The filter applies to readings with coordinates, while old single-band profiles keep using the original reading.
 
-### Modes section
+### Model and Screen
 
-**Modes** brings together translation, context, appearance and timing.
+Choose translation and context in **Model**. Open **Screen** for appearance and timing.
 
-- **Base style.** Choose the font (**Sans serif**, **Serif**, **Monospace**), size, text color, background and opacity. **Same as the game** follows the size of the original text. A size you choose applies to a screen 800 pixels high and adapts to others. If a long translation does not fit, the font size is still reduced. **Automatic** follows the game's background color. With reduced opacity the original text may show through. Start the translation to save the style in the profile. Without a profile the change is temporary.
+- **Font, colors and opacity.** Choose the font (**Sans serif**, **Serif**, **Monospace**), size, text color, background and opacity. **Same as the game** follows the size of the original text. A size you choose applies to a screen 800 pixels high and adapts to others. If a long translation does not fit, the font size is still reduced. **Automatic** follows the game's background color. With reduced opacity the original text may show through. Start the translation to save the style in the profile. Without a profile the change is temporary.
 - **Paragraphs and menus with Hy-MT3.** Normally each paragraph and each choice is sent whole. To preserve keys and placeholders, the parts of the text around these symbols are translated separately. On the Deck, requests are sent one at a time. Short menu labels are sent in numbered groups of at most 16.
 - **Reasoning effort in the APIs.** With OpenAI `gpt-6-luna` and Claude `claude-haiku-5-5`, choose `none` to turn reasoning off. For Haiku, the minimum effort `low` is also set. **Default** leaves the choice to the service. Use it if the model does not support this parameter.
 - **Translation.** In **Provider** choose **On this Deck**, **Google Translate · Cloud API**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (including Ollama), **Codex CLI · OpenAI** or **Claude Code CLI · Anthropic**. The local models are `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` and `Gemma 4 E2B · experimental`.
@@ -153,7 +161,7 @@ Several local models together use more RAM. If no role is local, you only need t
 #### Google Translate · Cloud API
 
 1. Enable the [Cloud Translation API](https://console.cloud.google.com/apis/library/translate.googleapis.com) in your Google Cloud project. Check billing, quotas and [per-character pricing](https://cloud.google.com/translate/pricing). Create a key restricted to this API.
-2. In **Modes → Translation** choose **Google Translate · Cloud API**. Enter the key in **Cloud Translation API key**. It is saved on the Deck and sent in the HTTPS header. The profile can remember the service, the fixed model `nmt` and the chosen limit.
+2. In **Model → Translation** choose **Google Translate · Cloud API**. Enter the key in **Cloud Translation API key**. It is saved on the Deck and sent in the HTTPS header. The profile can remember the service, the fixed model `nmt` and the chosen limit.
 3. Choose **Character limit per session**. The default limit is 10,000 characters. You can also choose 1,000, 50,000, 100,000 or **Unlimited**. The session shows the count and reports blocked requests. If the group of texts exceeds what is left, Ludoglot stops it before sending. The counter also includes failed attempts. A new session starts again from zero.
 4. Choose the target language and allow text to be sent for the session. Try **Manual** on a still page before using automatic reading. To go back offline, choose a local model for any analyses too.
 
@@ -194,7 +202,7 @@ With **Reading preset** you can switch to **Manual** without losing custom timin
 
 ### Profile and glossary
 
-**Glossary profile** is at the bottom of **Installation on this Deck**.
+**Glossary profile** is in **Words**.
 
 - `Automatic · <Game>` uses the current game.
 - `No profile` saves no rules.
@@ -247,7 +255,7 @@ This path has not been tested on a Deck or with a physical capture card.
 | `Close the Steam menus` | A Steam menu is open. Reading starts when you close it. |
 | `Waiting before reading…` | The **Wait 5 seconds** delay is running. |
 | `Waiting for the shortcut` | Manual reading is waiting for the command. |
-| `No text detected. Check the selected area.` | OCR found no lines. Check the area or go back to **Entire screen**. |
+| `No text detected. Check the selected area.` | OCR found no lines. Check the area or select **Whole** and confirm. |
 | `3 lines detected · No translatable text.` | Only discarded lines were read, for example numbers and counters. The number changes with the reading. |
 | `Text was still changing when reading paused.` | The text was changing when you opened the menu. |
 | `Reading paused while translating.` | The request to the model was in progress when you opened the menu. |
@@ -269,8 +277,8 @@ This path has not been tested on a Deck or with a physical capture card.
 | `Analysis paused. Check the model and restart the session.` | The context model returned an error or timed out. Translation continues without analysis until you restart. |
 | `Connection to Decky lost` | The panel did not respond to the service in time. Reopen the game and restart by hand. |
 | `OCR is slow. Try again with a longer timeout.` | OCR exceeded the timeout. Increase the `OCR` value in **Frequency and timeouts** or reduce the area. |
-| `Too much text in the selected area` | Too much text. Reduce the area with **Custom**. |
-| The combination does not respond during play | Use **Translate when the menu closes** or choose another entry in **Shortcut**. |
+| `Too much text in the selected area` | Too much text. Use **Screen → Choose area** to reduce the area. |
+| The combination does not respond during play | Use **Translate when the menu closes** or choose another combination in **Keys → Translate**. |
 | **Reload saved profile** appears | The game profile was not loaded. Press the button to read it again. |
 
 ---
@@ -314,9 +322,9 @@ Follow the steps in order in an offline game session **without unsaved progress*
 - [ ] **Result of the last reading.** Reopen the panel on an empty screen, on counters only and on translated text. Check that the line at the top matches.
 - [ ] **On input.** Translation after each press, no reading while the controls are idle. Write down whether button presses come from Steam or from `/dev/input`.
 - [ ] **Hide translation** from the panel and with **L5 + R5** in every reading mode.
-- [ ] **Record shortcut** and, if it appears, **Record on device**, both on the same action. **Open or stop shortcut** before and during a session. Correct controller name.
+- [ ] **Record buttons…** and, if it appears, **Record keyboard or mouse…**, both on the same action. **Open/stop** before and during a session.
 - [ ] **Manual.** Try **L4 + R4** and **Translate when the menu closes**. The first press reads once, the second translates new text or hides the same page, and opening the menus clears the screen.
-- [ ] **Custom with the controller.** The outline is visible over the game while you adjust **Left**, **Top**, **Width** and **Height**. Try **Cancel** and **Confirm area**. Only text in the chosen area is translated. No reading starts before **Start**. Then go back to **Entire screen**.
+- [ ] **Custom with the controller.** Check the picture proportions, **Move**, **Resize**, **Cancel** and **Confirm**. Only text in the chosen area is translated. No reading starts before **Start**. Then select **Whole** and confirm.
 - [ ] 5 s delay. No reading before 5 s. If you close the menu after 8 s, reading starts from there. **Stop** during the countdown cancels it.
 - [ ] Reopen Quick Access or the Steam menu. The overlay disappears immediately and, when you close the menu, reading resumes without late responses.
 - [ ] Press **Stop**. No text left on screen and no active `llama-server`, `gst-launch-1.0` or `tesseract` process. Repeat with a game change.
@@ -331,7 +339,7 @@ Follow the steps in order in an offline game session **without unsaved progress*
 - [ ] **Reading preset** (**Fast**, **Balanced**, **Power saver**) does not change models, glossary or area.
 - [ ] With `No profile`, the glossary is not written to disk.
 - [ ] After a restart, a saved key and the translations kept for the game are still there. **Session only** and an empty key field erase them.
-- [ ] **Base style.** Font, size, colors and opacity are still there after reopening.
+- [ ] **Font, colors and opacity.** Font, size, colors and opacity are still there after reopening.
 - [ ] If there is enough memory, check the larger models separately (`Qwen3 1.7B`, `Qwen3 4B`, `Gemma 4 E2B`) and write down actual RAM use and times.
 - [ ] Video preview of a console in Gaming Mode with **Custom** on the video only, if you have a capture card.
 

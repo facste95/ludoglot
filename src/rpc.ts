@@ -9,6 +9,7 @@ const MODEL_LIST_TIMEOUT_MS = 20000;
 export type Account = { token: string; base: string };
 export type Cache = { cacheLimit: number; cacheCount: number };
 type Methods = {
+  picture: [[number], string];
   input_devices: [[], string[]];
   record_shortcut: [["begin" | "poll" | "end"], number[] | null];
   list_models: [[Choice], string[]];
@@ -30,7 +31,7 @@ export async function rpc<K extends keyof Methods>(
   try {
     return await timed(
       call<Methods[K][0], Methods[K][1]>(name, ...args),
-      name === "list_models" ? MODEL_LIST_TIMEOUT_MS : undefined,
+      name === "picture" ? 10000 : name === "list_models" ? MODEL_LIST_TIMEOUT_MS : undefined,
     );
   } catch (error) {
     report(name, error);

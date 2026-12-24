@@ -178,3 +178,17 @@ test("a combination conflicts with an equivalent, a shorter and a longer one", (
   assert.equal(display.overlapping([30, 2], [30, 3]), false);
   assert.equal(display.overlapping("panel", []), false);
 });
+
+test("16:10 picker geometry stays inside either viewport and anchors each corner", async () => {
+  const { fit, move, resize, draw } = await import("../src/geometry.ts");
+  assert.deepEqual(fit(854, 452), [723.2, 452]);
+  assert.deepEqual(fit(640, 600), [640, 400]);
+  const box = [10, 20, 80, 60];
+  assert.deepEqual(move(box, 200, -50), [20, 0, 80, 60]);
+  assert.deepEqual(resize(box, -100, 100, "sw"), [0, 20, 90, 80]);
+  assert.deepEqual(resize(box, 100, -100, "ne"), [10, 0, 90, 80]);
+  assert.deepEqual(resize(box, 90, 90, "nw"), [85, 75, 5, 5]);
+  assert.deepEqual(resize(box, -100, -100), [10, 20, 5, 5]);
+  assert.deepEqual(draw([99, 98], [100, 99]), [95, 95, 5, 5]);
+  assert.deepEqual(draw([70, 80], [-1, -5]), [0, 0, 70, 80]);
+});

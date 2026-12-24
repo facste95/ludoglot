@@ -22,6 +22,7 @@ type Props = {
   target: string;
   initial: Rules;
   onSave: () => void;
+  onSaved: (rules: Rules, automatic: string[]) => void;
   onAccept: (name: string) => void;
 };
 export function Glossary({
@@ -32,6 +33,7 @@ export function Glossary({
   initial,
   automatic,
   onSave,
+  onSaved,
   onAccept,
 }: Props) {
   const [learned, setLearned] = useState(automatic ?? []);
@@ -85,6 +87,7 @@ export function Glossary({
       for (const key of Object.keys(picks ?? {})) {
         if (saved.has(key.toLowerCase())) onAccept(key);
       }
+      onSaved(next, remaining);
       setLearned(remaining);
       setRules(next);
       choose("", "mine");
