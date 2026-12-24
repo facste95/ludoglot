@@ -65,7 +65,7 @@ Make sure you have no unsaved progress the first time you try it. On some SteamO
 
 ## Privacy
 
-Images of the game never leave your device, and with the local model neither does the text. Dialogue is not saved, unless you turn on the translation cache on Mac, which keeps translated text only. If you choose an external service, Ludoglot shows who will receive the text and asks for consent first. On Mac, API keys are saved in the Keychain. On Steam Deck they stay in memory. They are never written to profiles. See the [details](docs/FEATURES.md#privacy-consent-and-external-services).
+Images of the game never leave your device, and with the local model neither does the text. Dialogue is not saved, unless you turn on the translation cache, which keeps translated text only. If you choose an external service, Ludoglot shows who will receive the text and asks for consent first. On Mac, API keys are saved in the Keychain. On Steam Deck they are in a file that only your user can open, without encryption. They are never written to profiles. See the [details](docs/FEATURES.md#privacy-consent-and-external-services).
 
 ## Roadmap: Windows version
 

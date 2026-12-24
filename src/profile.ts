@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { accounts } from "./accounts";
 import { type Choice, choice } from "./ai";
 import { overlayPosition } from "./display";
 import type { Rules } from "./preferences";
@@ -78,9 +79,13 @@ export function useProfile(controller: Controller, id: number | null, enabled: b
   };
 }
 
-/** The services of each role. Their keys stay in memory, so a profile never has them. */
+/** The services of each role. Their keys are in the accounts, so a profile never has them. */
 export function useConnections(controller: Controller, profile?: Profile) {
   const [, redraw] = useState(0);
+  const refresh = () => redraw((n) => n + 1);
+  useEffect(() => {
+    void accounts.load().then(() => redraw((n) => n + 1));
+  }, [profile?.id]);
   const saved = profile?.settings.options;
   const role = (key: "translation" | "analysis", fallback: string) => {
     const v = saved?.[key];
@@ -95,9 +100,16 @@ export function useConnections(controller: Controller, profile?: Profile) {
         };
   function update(key: "translation" | "analysis", value: Choice) {
     if (!profile) return;
-    controller.connections = { ...roles, [key]: value };
+    // A new service arrives without a key: it must not erase the saved one.
+    if (value.provider === roles[key].provider) accounts.set(value, refresh);
+    controller.connections = { ...roles, [key]: { ...value, token: "", base: "" } };
     controller.gameKey = profile.id;
-    redraw((n) => n + 1);
+    refresh();
   }
-  return { ...roles, update };
+  return {
+    translation: accounts.fill(roles.translation),
+    analysis: accounts.fill(roles.analysis),
+    unsaved: accounts.unsaved,
+    update,
+  };
 }

@@ -65,6 +65,17 @@ async function ship(t) {
           diag: view.diag,
         };
       }
+      if (method === "accounts") return view.accounts ?? {};
+      if (method === "save_account") {
+        view.savedAccounts = [...(view.savedAccounts ?? []), args];
+        return !view.rejectAccounts;
+      }
+      if (method === "cache") {
+        view.cacheCalls = [...(view.cacheCalls ?? []), args];
+        const [, limit, clear] = args;
+        if (limit !== null) view.cache = { cacheLimit: limit, cacheCount: clear ? 0 : 12 };
+        return view.cache ?? { cacheLimit: 0, cacheCount: 0 };
+      }
       if (method === "input_devices") return view.devices ?? [];
       if (method === "record_shortcut") return args[0] === "poll" ? view.chord : null;
       if (method === "suspend") return true;
@@ -578,7 +589,9 @@ test("a delayed profile cannot inherit a different game's language or settings",
     await render();
     await switchGame(123);
     assert.equal(field("Provider").selectedOption, "gemini");
-    assert.equal(field("API key").value, "");
+    // The key belongs to the service, and the consent to the game.
+    assert.equal(field("API key").value, "synthetic");
+    assert.equal(field(consent).checked, false);
     await switchGame(456);
     assert.equal(field("Provider").selectedOption, "codex");
     assert.equal(field(consent).checked, false);
@@ -938,4 +951,67 @@ test("Google Translate needs no model list and cannot follow the story", async (
     ).length,
     1,
   );
+});
+
+test("a saved key returns for every role and changes only when the user edits it", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const server = { token: "", base: "http://192.168.1.20:11434/v1" };
+  view.accounts = { openai: { token: "fake-one", base: "" }, compatible: server };
+  await render();
+  const providers = () => view.elements.filter((e) => e.props.label === "Provider");
+  providers()[0].props.onChange({ data: "openai" });
+  await render();
+  assert.equal(field("API key").value, "fake-one");
+  providers()[1].props.onChange({ data: "compatible" });
+  await render();
+  assert.equal(field("API endpoint").value, server.base);
+  providers()[1].props.onChange({ data: "gemini" });
+  await render();
+  t.mock.timers.tick(5000);
+  await render();
+  assert.equal(view.savedAccounts, undefined);
+
+  view.rejectAccounts = true;
+  for (const value of ["fake-t", "fake-two"]) {
+    field("API key").onChange({ target: { value } });
+    await render();
+  }
+  t.mock.timers.tick(800);
+  await render();
+  assert.deepEqual(view.savedAccounts, [["openai", "fake-two", ""]]);
+  assert.match(field("API key").description, /Could not save/);
+  view.rejectAccounts = false;
+  field("API key").onChange({ target: { value: "" } });
+  await render();
+  t.mock.timers.tick(800);
+  await render();
+  assert.deepEqual(view.savedAccounts.at(-1), ["openai", "", ""]);
+  assert.match(field("API key").description, /Saved on this Deck/);
+});
+
+test("the translations of a game are kept or cleared from the panel", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  await render();
+  assert.equal(field("Keep on this Deck").selectedOption, 0);
+  assert.equal(field("Clear cache"), undefined);
+  field("Keep on this Deck").onChange({ data: 5000 });
+  await render();
+  await render();
+  assert.equal(field("Keep on this Deck").selectedOption, 5000);
+  field("Clear cache").onClick();
+  await render();
+  assert.equal(view.cacheCalls.length, 2);
+  field("Confirm: clear every language").onClick();
+  await render();
+  await render();
+  assert.deepEqual(view.cacheCalls.at(-1), [123, 5000, true]);
+  assert.equal(field("Clear cache"), undefined);
+  field("Glossary profile").onChange({ data: 0 });
+  await render();
+  await render();
+  assert.equal(field("Keep on this Deck"), undefined);
 });

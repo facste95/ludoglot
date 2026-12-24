@@ -15,6 +15,7 @@ import {
   recipient,
 } from "./ai";
 import { AreaSettings } from "./area";
+import { TranslationCache } from "./cache";
 import { Glossary } from "./glossary";
 import { Models, names, useCatalog } from "./models";
 import { canStart } from "./preferences";
@@ -55,7 +56,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   useEffect(() => {
     setOffline(false);
   }, [game.id, visible]);
-  const { translation, analysis, update } = useConnections(controller, profile);
+  const { translation, analysis, unsaved, update } = useConnections(controller, profile);
   const picks = controller.picks;
   const proposals =
     picks?.game === (config.glossary ?? game.id) && picks?.target === config.target
@@ -324,6 +325,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <PanelSection title="Modes">
               <Provider
                 value={ai.translation}
+                unsaved={unsaved.has(ai.translation.provider)}
                 catalog={catalog}
                 local={config.model}
                 change={(v) => updateRole("translation", v)}
@@ -362,6 +364,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                   analysis
                   allowJoint={allowJoint || analysis.provider === "joint"}
                   value={ai.analysis}
+                  unsaved={unsaved.has(ai.analysis.provider)}
                   catalog={catalog}
                   local={config.model}
                   change={(v) => updateRole("analysis", v)}
@@ -434,6 +437,9 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               </PanelSectionRow>
             )}
           </PanelSection>
+          {profile && config.glossary !== 0 && (
+            <TranslationCache key={`cache-${profile.id}`} id={profile.id} />
+          )}
           {game.id && profile && config.glossary !== 0 ? (
             <Glossary
               key={[game.id, config.glossary ?? game.id, config.target].join("-")}

@@ -1,5 +1,6 @@
 import { call, definePlugin, routerHook } from "@decky/api";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { accounts } from "./accounts";
 import { afterClear } from "./display";
 import { listenKeys } from "./keys";
 import { Outline, Page, Subtitle } from "./overlay";
@@ -104,6 +105,7 @@ export default definePlugin(() => {
     onDismount() {
       unsubscribe();
       keys.release();
+      accounts.flush();
       controller.connections = undefined;
       clearInterval(timer);
       focusListener?.unregister();

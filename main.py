@@ -4,10 +4,12 @@ import asyncio
 import errno
 import json
 import os
+import sqlite3
 import time
 from functools import partial
 from pathlib import Path
 
+from translate_game.accounts import Account, load_accounts, save_account
 from translate_game.assets import Assets
 from translate_game.catalog import TARGETS
 from translate_game.cli import Cli, CliError
@@ -19,6 +21,7 @@ from translate_game.scene import Scene
 from translate_game.session import Session, valid_game
 from translate_game.storage import save_private
 from translate_game.supervisor import DEFAULTS, Running, Status, settings
+from translate_game.translation_cache import attach, configure
 
 
 class Plugin:
@@ -63,6 +66,33 @@ class Plugin:
         except (RuntimeError, ValueError, TypeError, OSError):
             raise RuntimeError("Model list unavailable") from None
 
+    async def accounts(self) -> dict[str, Account]:
+        if not self.ready:
+            raise RuntimeError("Service unavailable")
+        return load_accounts(self.root / "accounts.json")
+
+    async def save_account(self, service: str, token: str, base: str) -> bool:
+        if not self.ready:
+            return False
+        try:
+            save_account(self.root / "accounts.json", service, {"token": token, "base": base})
+            return True
+        except (OSError, ValueError, TypeError):
+            return False
+
+    async def cache(self, app: int, limit: int | None = None, clear: bool = False) -> Status:
+        """The translations kept between the sessions of a game. No limit only reads them."""
+        changes = limit is not None or clear
+        if not self.ready or not valid_game(app) or (changes and self._occupied()):
+            return {}
+        try:
+            return dict(configure(self._folder(app), limit, clear=clear is True))
+        except (OSError, ValueError, sqlite3.Error):
+            return {}
+
+    def _folder(self, app: int) -> Path:
+        return self.root / "profiles" / str(app)
+
     async def install(self, model: str) -> bool:
         if not self.ready or self._occupied():
             return False
@@ -106,7 +136,7 @@ class Plugin:
             identity = app if glossary is None else glossary
             if type(identity) is not int or (identity and not valid_game(identity)):
                 return {}
-            folder = self.root / "profiles" / str(app) if identity else None
+            folder = self._folder(app) if identity else None
             options = recall(folder / "options.json" if folder else None)
             if options:
                 config["options"] = options
@@ -220,7 +250,7 @@ class Plugin:
                 roles.translation.remote.check_installed()
             # No await between profile validation, glossary snapshot and starting.
             path = self.root / f"{app}.json"
-            folder = self.root / "profiles" / str(app) if identity else None
+            folder = self._folder(app) if identity else None
             if folder:
                 save_private(path, json.dumps(values))
                 if config.get("ai"):
@@ -233,6 +263,8 @@ class Plugin:
                 roles,
                 partial(self.glossary.learn, identity, values["target"]) if identity else None,
             )
+            if folder:
+                attach(scene, folder, values["target"], config.get("ai") or {}, roles.rules)
             self.running = Running(self.assets, session, values, roles, scene)
             return self._status()
         except CliError as error:

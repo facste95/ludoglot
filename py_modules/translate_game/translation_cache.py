@@ -5,7 +5,10 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .scene import Scene
 
 # Change it when prompts or grouping change, so that old translations are not reused.
 VERSION = 7
@@ -44,6 +47,18 @@ def configure(folder: Path, limit: int | None = None, *, clear: bool = False) ->
             db.execute("VACUUM")
         count = db.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
         return {"cacheLimit": limit, "cacheCount": count}
+
+
+def attach(
+    scene: "Scene", folder: Path, target: str, ai: dict[str, Any], rules: dict[str, str]
+) -> None:
+    """Give a session the saved translations of its profile, if the user keeps them."""
+    try:
+        # Without a choice of models, the cache could not tell their translations apart.
+        if ai and configure(folder)["cacheLimit"]:
+            scene.blocks.memory = TranslationCache(folder, target, ai, rules)
+    except (OSError, sqlite3.Error):
+        scene.warning = "Translation cache unavailable."
 
 
 class TranslationCache:

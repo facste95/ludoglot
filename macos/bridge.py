@@ -22,7 +22,7 @@ from translate_game.live import Live
 from translate_game.preferences import recall, remember
 from translate_game.roles import Roles, connection
 from translate_game.scene import Scene
-from translate_game.translation_cache import TranslationCache, configure
+from translate_game.translation_cache import attach, configure
 
 Message = dict[str, Any]
 
@@ -106,12 +106,7 @@ class Bridge:
             steady=True,
         )
         if folder:
-            try:
-                # Without a choice of models, the cache could not tell their translations apart.
-                if ai and configure(folder)["cacheLimit"]:
-                    self.scene.blocks.memory = TranslationCache(folder, target, ai, roles.rules)
-            except (OSError, sqlite3.Error):
-                self.scene.warning = "Translation cache unavailable."
+            attach(self.scene, folder, target, ai, roles.rules)
         self.cancel.clear()
         self.roles = roles
         self.live = self.scene.live

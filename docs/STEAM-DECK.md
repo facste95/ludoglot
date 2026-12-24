@@ -1,6 +1,6 @@
 # Ludoglot on Steam Deck (Decky Loader)
 
-> **Test status.** No physical test on a Steam Deck has been run yet. The plugin was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area outline, the overlay with menus closed and the controller still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
+> **Test status.** On a Steam Deck in Gaming Mode, downloads, screen capture, text recognition and translation with `Hy-MT3 1.8B` were checked with pictures of a game. The panel was tested with a simulated Steam on the compiled bundle. The automated suite covers RPC calls, OCR, captures and simulated CLIs. The area outline, the overlay with menus closed and the controller still need to be checked on the device. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
 
 Use this guide to install the test ZIP `Ludoglot.zip` and check it in Gaming Mode, without modifying SteamOS and without root privileges.
 
@@ -119,6 +119,7 @@ For the first test, choose a still screen with a simple English sentence.
 - The first press in the game reads once and translates in place. With a translation on screen, the next press removes it and reads again. New text is translated. If the page is the same, the screen stays clear.
 - If the reading finds no blocks or the request fails, the next command tries again. An error does not close the session.
 - Opening a Steam menu or losing the foreground hides the overlay immediately.
+- **Translation cache.** Under **Installation on this Deck**, **Keep on this Deck** saves 500, 5,000 or 20,000 translated lines of the game, so they are ready the next time you play. The file has the translated text and fingerprints of the lines, without images or keys. The lines unused for longest are removed first. **Session only** (default) erases them and saves nothing. **Clear cache** erases every language of the game and keeps the limit. With **No profile** nothing is saved.
 - The cache compares the text of each block within the session. Unchanged text is reused immediately, even in another position.
 - Controller commands are passive and send no input to the game. The combination may match buttons the game already uses, or Steam may not forward it during play. Choose buttons the game does not use. As an alternative, open the panel during an active session, press **Translate when the menu closes** and go back to the game.
 - This mode has not been tested on a physical Steam Deck.
@@ -151,7 +152,7 @@ Several local models together use more RAM. If no role is local, you only need t
 #### Google Translate · Cloud API
 
 1. Enable the [Cloud Translation API](https://console.cloud.google.com/apis/library/translate.googleapis.com) in your Google Cloud project. Check billing, quotas and [per-character pricing](https://cloud.google.com/translate/pricing). Create a key restricted to this API.
-2. In **Modes → Translation** choose **Google Translate · Cloud API**. Enter the key in **Cloud Translation API key**. It stays in memory and is sent in the HTTPS header. The profile can remember the service, the fixed model `nmt` and the chosen limit.
+2. In **Modes → Translation** choose **Google Translate · Cloud API**. Enter the key in **Cloud Translation API key**. It is saved on the Deck and sent in the HTTPS header. The profile can remember the service, the fixed model `nmt` and the chosen limit.
 3. Choose **Character limit per session**. The default limit is 10,000 characters. You can also choose 1,000, 50,000, 100,000 or **Unlimited**. The session shows the count and reports blocked requests. If the group of texts exceeds what is left, Ludoglot stops it before sending. The counter also includes failed attempts. A new session starts again from zero.
 4. Choose the target language and allow text to be sent for the session. Try **Manual** on a still page before using automatic reading. To go back offline, choose a local model for any analyses too.
 
@@ -164,7 +165,7 @@ Google Translate does not receive images or history. For **Context** choose anot
 #### External services and CLIs
 
 - **Google Gemini**, **Anthropic Claude**, **OpenAI** and **OpenAI-compatible**.
-  - The API key or optional token stays only in memory until the plugin is unloaded or the field is cleared. It is never written to disk, profiles or URLs.
+  - API keys, and the address and optional token of a compatible server, are saved in `~/homebrew/settings/Ludoglot/accounts.json` and shared by every game and by both roles. Only your user can open the file, but it is not encrypted, unlike the Keychain on Mac: use keys with a spending limit. Clear the field to remove a key. Keys are never written to profiles, logs or URLs.
   - For **OpenAI-compatible**, the address in **API endpoint** must end in `/v1`, for example `http://192.168.1.20:11434/v1`. HTTP is allowed only on `localhost` or on a private local network, and without a token. In that case the text travels unencrypted over the local network. With a token or outside the local network, HTTPS is required.
   - **Load models** contacts the service even before **Start**, without sending dialogue. You can always type the ID in **Model ID**.
 - **Codex CLI · OpenAI** and **Claude Code CLI · Anthropic**.
@@ -278,7 +279,7 @@ This path has not been tested on a Deck or with a physical capture card.
 The plugin uses only the folders provided by Decky Loader.
 
 - **Plugin folder.** Managed by Decky, usually `~/homebrew/plugins/Ludoglot`.
-- **Settings, profiles and glossary (`DECKY_PLUGIN_SETTINGS_DIR`).** Usually `~/homebrew/settings/Ludoglot/`. It contains `<AppID>.json`, `glossary/<AppID>-<language>.json` and `profiles/<AppID>/options.json`. The `glossary/origins/` subfolder records which terms were added by the model.
+- **Settings, profiles and glossary (`DECKY_PLUGIN_SETTINGS_DIR`).** Usually `~/homebrew/settings/Ludoglot/`. It contains `<AppID>.json`, `glossary/<AppID>-<language>.json` and `profiles/<AppID>/options.json`. `accounts.json` has the API keys, and `profiles/<AppID>/translations.sqlite3` the translations you chose to keep. The `glossary/origins/` subfolder records which terms were added by the model.
 - **Models, engine and OCR (`DECKY_PLUGIN_RUNTIME_DIR`).** Usually `~/homebrew/data/Ludoglot/assets/`. If the variable is not set, `assets/` inside `DECKY_PLUGIN_SETTINGS_DIR` is used.
 
 A `layout.json` file left in a profile by 0.7.0 or earlier is not used and can be deleted.
@@ -287,7 +288,7 @@ A `layout.json` file left in a profile by 0.7.0 or earlier is not used and can b
 
 1. Open **Ludoglot** and press **Stop**.
 2. Uninstall **Ludoglot** from the Decky Loader plugin menu.
-3. To remove models, layouts and glossaries too, switch to **Desktop Mode** and use the file manager to delete the `Ludoglot` folders inside `~/homebrew/settings/` and `~/homebrew/data/` by hand.
+3. To remove API keys, models, kept translations and glossaries too, switch to **Desktop Mode** and use the file manager to delete the `Ludoglot` folders inside `~/homebrew/settings/` and `~/homebrew/data/` by hand.
 
 ---
 
@@ -327,6 +328,7 @@ Follow the steps in order in an offline game session **without unsaved progress*
 - [ ] **English OCR** can be installed on its own when no role uses a local model.
 - [ ] **Reading preset** (**Fast**, **Balanced**, **Power saver**) does not change models, glossary or area.
 - [ ] With `No profile`, the glossary is not written to disk.
+- [ ] After a restart, a saved key and the translations kept for the game are still there. **Session only** and an empty key field erase them.
 - [ ] **Base style.** Font, size, colors and opacity are still there after reopening.
 - [ ] If there is enough memory, check the larger models separately (`Qwen3 1.7B`, `Qwen3 4B`, `Gemma 4 E2B`) and write down actual RAM use and times.
 - [ ] Video preview of a console in Gaming Mode with **Custom** on the video only, if you have a capture card.

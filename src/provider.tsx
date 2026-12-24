@@ -17,9 +17,16 @@ type Props = {
   change: (value: Choice) => void;
   catalog: Catalog;
   local: string;
+  /** The last change of the key could not be saved. */
+  unsaved: boolean;
 };
 
-export function Provider({ analysis, allowJoint, value, change, catalog, local }: Props) {
+const keyNote = (unsaved: boolean) =>
+  unsaved
+    ? "Could not save the key. It lasts until the plugin restarts."
+    : "Saved on this Deck, unencrypted, in a file only your user can open. Clear the field to remove it.";
+
+export function Provider({ analysis, allowJoint, value, change, catalog, local, unsaved }: Props) {
   const options = Object.entries(providers).filter(
     ([id]) =>
       (id !== "google" || !analysis) &&
@@ -73,20 +80,20 @@ export function Provider({ analysis, allowJoint, value, change, catalog, local }
             bIsPassword
             bShowCopyAction={false}
             bShowClearAction
-            description="Key held in memory only. Google charges by character. Text only."
+            description={`${keyNote(unsaved)} Google charges by character.`}
             value={value.token}
             onChange={(e) => change({ ...value, token: e.target.value.trim() })}
           />
         </Row>
       )}
       {!["off", "local", "joint", "google"].includes(value.provider) && (
-        <Connection key={value.provider} value={value} change={change} />
+        <Connection key={value.provider} value={value} change={change} unsaved={unsaved} />
       )}
     </PanelSection>
   );
 }
 
-function Connection({ value, change }: Pick<Props, "value" | "change">) {
+function Connection({ value, change, unsaved }: Pick<Props, "value" | "change" | "unsaved">) {
   const [models, setModels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -177,7 +184,7 @@ function Connection({ value, change }: Pick<Props, "value" | "change">) {
             disabled={busy}
             bShowCopyAction={false}
             bShowClearAction
-            description="Kept in memory only. Clear the field to remove it."
+            description={keyNote(unsaved)}
             value={value.token}
             onChange={(e) => change({ ...value, token: e.target.value.trim() })}
           />

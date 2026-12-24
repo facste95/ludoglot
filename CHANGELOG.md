@@ -20,6 +20,8 @@ On Mac and Steam Deck:
 On Steam Deck:
 
 - **Downloads and online services work again.** With Decky Loader 4, every secure connection failed, because its Python did not find the certificates of SteamOS.
+- **Saved API keys.** Keys, and the address of a compatible server, stay after a restart and are shared by every game. They are in a file that only your user can open, without encryption.
+- **Translation cache.** **Keep on this Deck** reuses the translations of a game in later sessions. It is off at first.
 - Without a game open, the panel says where its settings are.
 - **Cleaner reading.** Drawings are no longer read as short words, buttons far apart are separate, and red or orange text on a dark panel is read. **Enhanced OCR** is on for new games.
 

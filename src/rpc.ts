@@ -5,12 +5,18 @@ import type { Rules } from "./preferences";
 import { report, type Settings, timed } from "./session";
 
 const MODEL_LIST_TIMEOUT_MS = 20000;
+/** What a service needs to answer. The address is only for the compatible one. */
+export type Account = { token: string; base: string };
+export type Cache = { cacheLimit: number; cacheCount: number };
 type Methods = {
   input_devices: [[], string[]];
   record_shortcut: [["begin" | "poll" | "end"], number[] | null];
   list_models: [[Choice], string[]];
   catalog: [[], Catalog];
   profile: [[number, string, number?], { settings: Settings; rules: Rules; automatic?: string[] }];
+  accounts: [[], Record<string, Account>];
+  save_account: [[string, string, string], boolean];
+  cache: [[number, (number | null)?, boolean?], Partial<Cache>];
   install: [[string], boolean];
   uninstall: [[string], boolean];
   cancel_install: [[], boolean];
