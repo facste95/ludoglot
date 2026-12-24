@@ -3,6 +3,7 @@ import type { Position } from "./display";
 import {
   fitLabel,
   labelBounds,
+  labelColumns,
   labelLook,
   placePanel,
   readingTime,
@@ -92,23 +93,8 @@ const recentlyHidden = new Map<string, { started: number; timer: ReturnType<type
 
 function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { text, style, line, rows = 1, room, em, indent = 0 } = block;
-  const height = block.box[3];
+  const { text, style, line, rows = 1, room, indent = 0 } = block;
   const place = JSON.stringify([block.box, block.sides]);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    const view = node?.ownerDocument.defaultView;
-    if (!node || !view || panel) return;
-    const label = { height, line, rows, room, em, size: style?.size };
-    const { box, sides } = block;
-    const fit = () => {
-      if (rows < 2 && sides) widenLabel(node, view, { ...label, box, sides, align: style?.align });
-      fitLabel(node, view.innerHeight, label, view.innerWidth);
-    };
-    fit();
-    view.addEventListener("resize", fit);
-    return () => view.removeEventListener("resize", fit);
-  }, [panel, text, place, height, line, rows, room, em, style?.size, style?.font]);
   useEffect(() => {
     const node = ref.current;
     const view = node?.ownerDocument.defaultView;
@@ -169,13 +155,14 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
             }
           : {}),
         boxSizing: "border-box",
-        padding: "0 2px",
+        padding: "0 0.2vh",
         // The rows after the first one hang below the speaker, as in the game.
         ...(panel && indent && align !== "right" && align !== "center"
-          ? { paddingLeft: `calc(2px + ${indent * 100}vw)`, textIndent: `${-indent * 100}vw` }
+          ? { paddingLeft: `calc(0.2vh + ${indent * 100}vw)`, textIndent: `${-indent * 100}vw` }
           : {}),
         overflow: "hidden",
-        overflowWrap: "anywhere",
+        overflowWrap: "normal",
+        wordBreak: "normal",
         fontWeight: 500,
         lineHeight: LINE_HEIGHT,
         whiteSpace: "normal",
@@ -208,12 +195,15 @@ function Column({
         blocks,
         view.innerHeight,
         complete,
-        (sizes) => {
+        (sizes, minimum) => {
           labels.forEach((label, i) => {
             label.style.height = "auto";
+            label.style.overflowWrap = minimum ? "anywhere" : "normal";
             label.style.fontSize = `${sizes[i]}px`;
           });
-          return labels.map((label) => label.scrollHeight);
+          return labels.map((label) =>
+            !minimum && label.scrollWidth > label.clientWidth ? Infinity : label.scrollHeight,
+          );
         },
         view.innerWidth,
       );
@@ -243,8 +233,63 @@ function Column({
 }
 
 export function Page({ blocks, panels = [] }: { blocks: Block[]; panels?: PanelBox[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const loose = blocks.filter((b) => b.panel === undefined || !panels[b.panel]);
+  const columns = labelColumns(loose);
+  const content = JSON.stringify(loose);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const view = node?.ownerDocument.defaultView;
+    if (!node || !view || !loose.length) return;
+    const labels = (Array.from(node.children) as HTMLElement[]).slice(-loose.length);
+    const fit = () => {
+      const sizes = new Map<number, number>();
+      const rooms = loose.map((block, i) => {
+        const { box, sides, rows = 1, line, room, em, style } = block;
+        const label = { height: box[3], line, rows, room, em, size: style?.size };
+        const { align, column } = columns[i];
+        const element = labels[i];
+        element.style.overflowWrap = "normal";
+        element.style.transform = "";
+        element.style.whiteSpace = "normal";
+        element.style.width = `${box[2] * 100}%`;
+        element.style.left = `${box[0] * 100}%`;
+        if (rows < 2 && sides) widenLabel(element, view, { ...label, box, sides, align });
+        const size = fitLabel(element, view.innerHeight, label, view.innerWidth);
+        sizes.set(column, Math.min(size, sizes.get(column) ?? Infinity));
+        return { label, size, column };
+      });
+      rooms.forEach(({ label, size, column }, i) => {
+        const cap = sizes.get(column) ?? size;
+        const element = labels[i];
+        if (cap < size) fitLabel(element, view.innerHeight, label, view.innerWidth, cap);
+        if (label.rows > 1) return;
+        // Leave a pixel for the bottom of the original glyphs when there is room.
+        const height = element.getBoundingClientRect().height;
+        const room = (label.room ?? label.height) * view.innerHeight;
+        if (room > height) element.style.height = `${Math.min(room, height + 1)}px`;
+        if (element.scrollHeight <= element.clientHeight) return;
+        // A tight hint can still fit one line without crossing its neighbours.
+        const width = element.getBoundingClientRect().width;
+        element.style.whiteSpace = "nowrap";
+        element.style.width = "max-content";
+        const scale = width / element.getBoundingClientRect().width;
+        if (scale >= 0.75 && scale < 1 && element.scrollHeight <= element.clientHeight) {
+          element.style.transformOrigin = "left";
+          element.style.transform = `scaleX(${scale})`;
+        } else {
+          element.style.whiteSpace = "normal";
+          element.style.width = `${width}px`;
+        }
+      });
+    };
+    fit();
+    view.addEventListener("resize", fit);
+    return () => view.removeEventListener("resize", fit);
+  }, [content]);
   return (
     <div
+      ref={ref}
       style={{
         position: "fixed",
         inset: 0,
@@ -262,11 +307,9 @@ export function Page({ blocks, panels = [] }: { blocks: Block[]; panels?: PanelB
           )
         );
       })}
-      {blocks
-        .filter((b) => b.panel === undefined || !panels[b.panel])
-        .map((block, i) => (
-          <Label key={i} block={block} />
-        ))}
+      {loose.map((block, i) => (
+        <Label key={i} block={{ ...block, style: { ...block.style, align: columns[i].align } }} />
+      ))}
     </div>
   );
 }

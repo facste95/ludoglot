@@ -62,7 +62,7 @@ export function labelBounds([x, y, w, h]: number[]) {
   };
 }
 
-const MIN_FONT = 11;
+const minimumFont = (screen: number) => (11 * screen) / 800;
 type Room = {
   height: number;
   line?: number;
@@ -77,7 +77,38 @@ function fontSize(screen: number, across: number, label: Room) {
   const tall = (label.line ?? label.height) * screen * 0.9;
   // With the width of the original too, a narrow font does not become one more row.
   const natural = label.em ? Math.min(tall, Math.max(label.em * across, tall * 0.7)) : tall;
-  return Math.min(36, Math.max(12, natural));
+  return Math.min((36 * screen) / 800, Math.max((12 * screen) / 800, natural));
+}
+// A repeated edge is evidence of a column only when the opposite edge varies.
+export function labelColumns(blocks: (Paragraph & { rows?: number })[]) {
+  const edge = (b: Paragraph, right: boolean) => b.box[0] + (right ? b.box[2] : 0);
+  return blocks.map((block, index) => {
+    const single = (block.rows ?? 1) === 1;
+    const matches = (right: boolean) =>
+      blocks.flatMap((other, i) =>
+        single &&
+        (other.rows ?? 1) === 1 &&
+        Math.abs(edge(other, right) - edge(block, right)) <= 0.003
+          ? [i]
+          : [],
+      );
+    const left = matches(false);
+    const right = matches(true);
+    const align =
+      block.style?.align ??
+      (left.length > right.length ? "left" : right.length > left.length ? "right" : undefined);
+    const peers = align === "right" ? right : align === "left" ? left : [];
+    const line = block.line ?? block.box[3];
+    const column = peers.find((i) => {
+      const other = blocks[i];
+      return (
+        (!other.style?.align || other.style.align === align) &&
+        other.style?.size === block.style?.size &&
+        Math.abs((other.line ?? other.box[3]) - line) <= line * 0.12
+      );
+    });
+    return { align, column: column ?? index };
+  });
 }
 /** A longer word takes the free space beside its label before it gets much smaller. In pixels. */
 export function widened(
@@ -105,11 +136,10 @@ export function widenLabel(
   const [x, , w] = label.box;
   const across = view.innerWidth;
   node.style.left = `${x * across}px`;
-  node.style.width = `${w * across}px`;
+  node.style.width = "max-content";
   node.style.fontSize = `${fontSize(view.innerHeight, across, label)}px`;
   node.style.whiteSpace = "nowrap";
-  // A label looks better a little smaller than far outside its place.
-  const needed = node.scrollWidth * 0.94;
+  const needed = Math.ceil(node.getBoundingClientRect().width);
   node.style.whiteSpace = "normal";
   const sides = label.sides.map((side) => side * across);
   const place = widened(x * across, w * across, needed, sides, label.align);
@@ -117,20 +147,28 @@ export function widenLabel(
   node.style.width = `${place.width}px`;
 }
 /** Use the size of the original text, then the free space below it, and only then smaller text. */
-export function fitLabel(node: HTMLElement, screen: number, label: Room, across = 0) {
+export function fitLabel(
+  node: HTMLElement,
+  screen: number,
+  label: Room,
+  across = 0,
+  cap = Infinity,
+) {
   const height = label.height * screen;
   const room = Math.max(height, (label.room ?? 0) * screen);
-  const wanted = fontSize(screen, across, label);
+  const wanted = Math.min(cap, fontSize(screen, across, label));
+  const floor = minimumFont(screen);
   // A menu entry looks better slightly smaller than on two lines.
   const growing = (label.rows ?? 1) > 1 ? wanted : wanted * 0.75;
-  for (let size = wanted; ; size = Math.max(MIN_FONT, size - 1)) {
+  for (let size = wanted; ; size = Math.max(floor, size - screen / 800)) {
     node.style.fontSize = `${size}px`;
     node.style.height = `${height}px`;
     const wide = node.scrollWidth > node.clientWidth;
-    if (!wide && node.scrollHeight <= node.clientHeight) return;
-    if ((!wide && size <= growing && node.scrollHeight <= room) || size <= MIN_FONT) {
+    if (!wide && node.scrollHeight <= node.clientHeight) return size;
+    if ((!wide && size <= growing && node.scrollHeight <= room) || size <= floor) {
+      if (wide) node.style.overflowWrap = "anywhere";
       node.style.height = `${Math.min(room, node.scrollHeight)}px`;
-      return;
+      return size;
     }
   }
 }
@@ -179,7 +217,11 @@ export function labelLook(style?: Record<string, unknown>, center = true): CSSPr
           ? "#000"
           : "#fff",
     fontFamily:
-      style?.font === "mono" ? "monospace" : style?.font === "serif" ? "serif" : "sans-serif",
+      style?.font === "mono"
+        ? "monospace"
+        : style?.font === "serif"
+          ? "serif"
+          : '"Motiva Sans", Arial, Helvetica, sans-serif',
     textAlign:
       style?.align === "right"
         ? "right"
@@ -323,7 +365,7 @@ export function placePanel(
   blocks: Paragraph[],
   screen: number,
   complete: boolean,
-  measure: (sizes: number[]) => number[],
+  measure: (sizes: number[], minimum: boolean) => number[],
   across = 0,
 ) {
   const height = panel.box[3] * screen;
@@ -341,12 +383,13 @@ export function placePanel(
     }),
   );
   const total = (list: number[]) => list.reduce((sum, n) => sum + n, 0);
-  const largest = Math.max(...wanted, MIN_FONT);
-  const minimum = Math.min(1, MIN_FONT / Math.min(...wanted));
+  const floor = minimumFont(screen);
+  const largest = Math.max(...wanted, floor);
+  const minimum = screen ? Math.min(1, floor / Math.min(...wanted)) : 1;
   for (let step = 0; ; step++) {
-    const scale = Math.max(minimum, 1 - step / largest);
-    const sizes = wanted.map((size) => Math.max(MIN_FONT, size * scale));
-    const measured = measure(sizes);
+    const scale = Math.max(minimum, 1 - (step * screen) / 800 / largest);
+    const sizes = wanted.map((size) => Math.max(floor, size * scale));
+    const measured = measure(sizes, scale <= minimum);
     // Keep each paragraph where its original is, if a little less size is enough.
     const placed = measured.every((h, i) => h <= rooms[i]);
     const fits =

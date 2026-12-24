@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fitLabel, labelLook, overlayPosition, subtitlePages, widened } from "../src/display.ts";
+import {
+  fitLabel,
+  labelColumns,
+  labelLook,
+  overlayPosition,
+  placePanel,
+  subtitlePages,
+  widened,
+} from "../src/display.ts";
 
 const assertPagesFit = (pages, limit) => {
   for (const page of pages) {
@@ -192,4 +200,55 @@ test("only overflowing labels advance, in whole lines, through the last line and
   assert.equal(page(10000).top, 72);
   assert.equal(page(20000).top, 120);
   assert.equal(page(30000).top, 0);
+});
+
+test("Deck font limits follow the CSS viewport, including panels", () => {
+  const scale = 534 / 800;
+  const size = (line, count) => fitLabel(label(count), 534, { height: 0.1, line });
+  assert.equal(size(0.01, 4), 12 * scale);
+  assert.equal(size(0.2, 4), 36 * scale);
+  assert.equal(size(0.02, 5000), (11 * 534) / 800);
+  const box = [0, 0, 0.5, 0.1];
+  const panel = placePanel({ box, room: 0.1 }, [{ box }], 534, true, () => [500]);
+  assert.equal(panel.items[0].size, (11 * 534) / 800);
+  assert.match(labelLook({ font: "sans" }).fontFamily, /Motiva Sans.*Arial.*sans-serif/);
+});
+
+test("menu labels share sizes along a common edge and respect explicit alignment", () => {
+  const blocks = [
+    { box: [0.3, 0.1, 0.2, 0.016] },
+    { box: [0.4, 0.2, 0.101, 0.015] },
+    { box: [0.6, 0.1, 0.05, 0.016] },
+    { box: [0.6, 0.2, 0.1, 0.016] },
+    { box: [0.6, 0.3, 0.08, 0.04] },
+    { box: [0.6, 0.4, 0.12, 0.016], style: { align: "center" } },
+    { box: [0.1, 0.5, 0.12, 0.016] },
+  ];
+  const columns = labelColumns(blocks);
+  assert.deepEqual(
+    columns.map((c) => c.align),
+    ["right", "right", "left", "left", "left", "center", undefined],
+  );
+  assert.deepEqual(
+    columns.map((c) => c.column),
+    [0, 0, 2, 2, 4, 5, 6],
+  );
+});
+
+test("only split a word if it still overflows at the minimum", () => {
+  const word = (limit) => ({
+    ...label(1),
+    get scrollWidth() {
+      return Number.parseFloat(this.style.fontSize) > limit ? 320 : 290;
+    },
+    clientHeight: 30,
+    scrollHeight: 30,
+  });
+  const short = word(13);
+  fitLabel(short, 800, { height: 0.03 });
+  assert.equal(short.style.overflowWrap, undefined);
+  const long = word(10);
+  fitLabel(long, 800, { height: 0.03 });
+  assert.equal(long.style.fontSize, "11px");
+  assert.equal(long.style.overflowWrap, "anywhere");
 });
