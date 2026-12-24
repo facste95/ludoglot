@@ -80,12 +80,10 @@ extension Check {
     state.manual = false
     precondition(state.timingRows.first?.showInterval == true)
     state.analysis.provider = "local"
-    precondition(!state.readsNotes && state.timingRows.map(\.key) == always, "nobody reads the notes")
-    state.extras.story = ["context", "suggest"]
+    precondition(state.checksDialogue, "Hy-MT3 needs the second step")
     precondition(state.timingRows.map(\.key) == always + ["analysis"])
-    state.extras.story = ["context"]
     state.translation.model = "qwen3"
-    precondition(state.timingRows.map(\.key) == always + ["analysis"])
+    precondition(!state.checksDialogue)
     state.extras.story = []
     precondition(state.timingRows.map(\.key) == always)
     state.extras.story = ["context"]

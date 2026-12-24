@@ -395,13 +395,12 @@ test("modes group only the effective providers, their options and timing", async
   assert.ok(field("OCR · timeout (s)"));
   assert.ok(field("Translation · timeout (s)"));
   await provider(1, "local");
-  // Hy-MT3 cannot read the notes, so nobody writes them.
-  assert.equal(field("Remember the dialogue").disabled, true);
-  assert.equal(field("Remember the dialogue").checked, false);
-  assert.equal(field("Context · interval (ms)"), undefined);
-  await set("Local model", { data: "qwen3" });
-  assert.equal(field("Remember the dialogue").disabled, false);
+  // Hy-MT3 cannot read the notes, so the second model checks its dialogue.
+  assert.match(field("Remember the dialogue").description, /checks the dialogue/);
   assert.equal(field("Remember the dialogue").checked, true);
+  assert.ok(field("Context · interval (ms)"));
+  await set("Local model", { data: "qwen3" });
+  assert.doesNotMatch(field("Remember the dialogue").description, /checks the dialogue/);
   assert.equal(field("Accept names automatically").disabled, true);
   assert.ok(field("Context · interval (ms)"));
   await set("Remember the dialogue", false);
@@ -510,8 +509,6 @@ test("the preset describes visible timings while preserving hidden custom values
   await render();
   assert.equal(field("Reading preset").selectedOption, 500);
   view.elements.filter((e) => e.props.label === "Provider")[1].props.onChange({ data: "local" });
-  await render();
-  field("Suggest names").onChange(true);
   await render();
   assert.equal(field("Reading preset").selectedOption, -1);
   field("Frequency and timeouts").onChange(true);

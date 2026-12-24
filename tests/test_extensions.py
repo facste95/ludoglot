@@ -249,10 +249,16 @@ class ExtensionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(roles.story.options, ["context", "suggest"])
         self.refused(unknown=ai(CLAUDE, JOINT, story=["other"]))
 
-    def test_no_notes_for_a_translator_that_cannot_read_them(self) -> None:
-        options = ["context", "suggest"]
-        self.assertEqual(self.roles(ai(HY, CODEX, story=options)).story.options, ["suggest"])
-        self.assertEqual(self.roles(ai(QWEN, CODEX, story=options)).story.options, options)
+    def test_the_dialogue_is_checked_only_for_a_translator_that_cannot_read_notes(self) -> None:
+        for config, reviews in (
+            (ai(HY, CODEX), True),
+            (ai(HY, CODEX, story=["suggest"]), False),
+            (ai(HY), False),
+            (ai(QWEN, CODEX), False),
+            (ai(CLAUDE, JOINT), False),
+        ):
+            with self.subTest(config):
+                self.assertEqual(self.roles(config).reviews, reviews)
 
     async def test_labels_do_not_change_the_notes_of_the_story(self) -> None:
         roles = await self.started(ai(CLAUDE, JOINT))

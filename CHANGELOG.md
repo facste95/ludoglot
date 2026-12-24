@@ -8,7 +8,8 @@ On Mac and Steam Deck:
 
 - **Better translations with context.** Terms the model added by itself were applied as fixed rules, so common words such as `TOOLS` or `EQUIP` could break a sentence into pieces. Now only names are added, and they only advise the model. Your own rules are still always followed, and they are written in capitals when the text is.
 - **Clearer requests.** The model receives whole sentences and simpler instructions. Labels of a menu no longer overwrite the notes on the story.
-- **Simpler context.** Three options replace the previous nine: **Remember the dialogue**, **Suggest names** and **Accept names automatically**. `Hy-MT3 1.8B` cannot use the notes on the dialogue, so they are no longer requested for it.
+- **Simpler context.** Three options replace the previous nine: **Remember the dialogue**, **Suggest names** and **Accept names automatically**.
+- **Two steps for dialogue.** With `Hy-MT3 1.8B` or Google Translate and a second model for the context, the quick translation appears at once. Then the second model checks the dialogue with its notes on the scene and corrects it on screen. A correction that loses a number, a button or one of your rules is ignored.
 - **Translations the size of the original.** The text is as wide as in the game, and each paragraph keeps its place, its indentation and its space. If a translation is longer, its text gets a little smaller before it moves the others.
 - **Screens and Deep analysis are gone.** Text is grouped by its position and size, and images of the game are never sent to any service. Files of learned screens stay on disk and are not used. The optional vision component of Gemma is removed at the first start.
 - Centered paragraphs with a short last line stay whole. Cached translations from earlier versions are recalculated on first use.

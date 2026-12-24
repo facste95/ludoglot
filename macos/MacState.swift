@@ -202,6 +202,9 @@ import SwiftUI
   private var requested = false
   /// Some blocks of the page in view are still being translated.
   private var working = false
+  /// The translation is ready and the context model is checking its dialogue.
+  private var checking = false
+  private var reviewed = (total: 0, wrong: 0)
   private var seen: (window: GameWindow, focused: Bool)?
   private var busySince: Date?
   private var greeted = false
@@ -779,6 +782,8 @@ import SwiftUI
     deadline = Date().addingTimeInterval(manual ? 0 : Double(delay))
     requested = false
     working = false
+    checking = false
+    reviewed = (0, 0)
     greeted = false
     missing = 0
     busySince = nil
@@ -944,6 +949,19 @@ import SwiftUI
     }
   }
 
+  /// Writes in the activity how many lines the context model has checked and corrected.
+  private func checked(_ review: Message?) {
+    let total = review?["checked"] as? Int ?? 0, wrong = review?["corrected"] as? Int ?? 0
+    guard total != reviewed.total else { return }
+    if total > reviewed.total {
+      let (lines, corrected) = (total - reviewed.total, wrong - reviewed.wrong)
+      activity.add(
+        "Dialogue checked · " + (corrected == 0 ? "nothing to correct" : "\(corrected) of \(lines) corrected"))
+      if manual { badge(.done) }
+    }
+    reviewed = (total, wrong)
+  }
+
   private func badge(_ content: StatusBadge.Content) {
     guard showStatus, let seen, seen.focused || content != .done else { return }
     statusBadge.show(content, on: seen.window.frame)
@@ -968,7 +986,7 @@ import SwiftUI
       if statusBadge.busy { statusBadge.hide() }
       return
     }
-    let reading = !paused && (working || (manual && scanVersion == generation))
+    let reading = !paused && (working || checking || (manual && scanVersion == generation))
     guard !ready || warming || requested || reading else {
       busySince = nil
       if statusBadge.busy { statusBadge.hide() }
@@ -1040,11 +1058,15 @@ import SwiftUI
       if !message.isEmpty { say(message, problem: true) }
     }
     working = false
+    checking = false
     if let diag = reply["diag"] as? Message {
       let phase = diag["phase"] as? String
       let partial = diag["shown"] as? Int ?? 0 < diag["kept"] as? Int ?? 0
       working = partial && message.isEmpty && ["translating", "ready"].contains(phase)
       record(diag)
+      let review = reply["review"] as? Message
+      checking = review?["active"] as? Bool == true
+      checked(review)
       if (manual || onInput) && !paused && blocks.isEmpty && diag["kept"] as? Int == 0 {
         status = message.isEmpty ? readPrompt : message
         endReading()

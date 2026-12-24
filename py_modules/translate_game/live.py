@@ -450,6 +450,12 @@ class Blocks:
         if text in self._pending:
             self._partial[text] = partial
 
+    def revise(self, text: str, result: str) -> None:
+        """Take the corrected version of a translation already made in this session."""
+        if text in self._cache:
+            self._publish(self._cache, text, result)
+            self._flush()
+
     def _remember(self, cache: dict[str, str], text: str, result: str) -> None:
         # Drop a stale template on replacement as well as on eviction. A new
         # translation of the same source may no longer preserve its digits.

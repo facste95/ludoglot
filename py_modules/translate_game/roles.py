@@ -30,7 +30,7 @@ from .glossary import (
 )
 from .grouping import is_choice
 from .live import TRANSLATE_TIMEOUT
-from .narrative import Narrative, decode_json_object, looks_like_name
+from .narrative import Narrative, decode_json_object, is_name, looks_like_name
 from .preferences import MODES, base_style, limits, story
 from .providers import REPLY_TIMEOUT, Remote
 from .runtime import LocalRuntime, is_degenerate, prompt
@@ -40,12 +40,26 @@ PREVIOUS = 4  # Paragraphs of the page before, for names, gender and register.
 TURNS = 2  # Lines already translated that Hy-MT3 reads before a new one.
 TURNS_TEXT = 300  # Characters of these lines. Longer ones only slow the answer down.
 REPLY = 40  # A line this short depends on the one before, so it waits for its translation.
+SETTLE = 0.3  # Seconds without new translations, before the ones of a page are checked together.
+SETTLE_LIMIT = 20  # Times. A text that never stops changing cannot delay the others forever.
+REVIEW_TEXT = 4000  # Characters of dialogue checked by one request.
+MAX_DRAFTS = 200
 SENTENCE = re.compile(r"[.!?…][\"'”’»*)]*$")
 
 
 def _is_prose(text: str) -> bool:
     """Tell dialogue and descriptions from labels, which say nothing about the scene."""
     return len(text.split()) >= PROSE_WORDS or bool(SENTENCE.search(text))
+
+
+def _is_sound(source: str, value: str, rules: dict[str, str]) -> bool:
+    """Tell whether the answer of a model keeps what no translation can change."""
+    return (
+        honored(source, value, rules)
+        and controls_preserved(source, value)
+        and (not has_numbers(source) or numbers_preserved(source, value))
+        and not is_degenerate(source, value)
+    )
 
 
 class Role(NamedTuple):
@@ -158,10 +172,20 @@ class Roles:
         self.rules: dict[str, str] = {}  # Of the user, always obeyed.
         self.terms: dict[str, str] = {}  # Chosen by a model, only advice for the next requests.
         self.adopt(rules, automatic)
-        options = story(config.get("story", ["context"]))
-        if not self._reads_context:  # Notes that nobody reads would only cost requests.
-            options = [option for option in options if option != "context"]
-        self.story = Narrative(options, language, self.rules, self.terms)
+        self.story = Narrative(
+            story(config.get("story", ["context"])), language, self.rules, self.terms
+        )
+        # Hy-MT3 and Google cannot read any notes. The context model checks their dialogue instead.
+        self.reviews = (
+            (self.google or not self._reads_context)
+            and bool(self.analysis.model)
+            and "context" in self.story.options
+        )
+        self._drafts: dict[str, str] = {}  # Dialogue still to be checked, with its translation.
+        self.checked = self.corrected = 0
+        self.asked = False  # A reading made by the user does not wait for the next interval.
+        # Replaces a translation on screen with its corrected version.
+        self.revised: Callable[[str, str], None] | None = None
         self.suggestions = self.story.suggestions
         self.warning = ""
         self._generation = 0
@@ -258,9 +282,15 @@ class Roles:
         # The same words can also be said by someone else.
         before = {text: self._voiced[text] for text in self._previous}
         self._voiced = before | {text: self._voice(text) for text in prose}
+        self._check()  # A page can come back before its dialogue was checked.
 
     def passing(self, text: str) -> bool:
-        """Tell whether Hy-MT3 translates a text by what was said before it."""
+        """Tell whether a translation must not be kept for another day.
+
+        Hy-MT3 translates a short reply by what was said before it, and a draft can be wrong.
+        """
+        if text in self._drafts:
+            return True
         return not self._reads_context and len(text) <= REPLY and _is_prose(text)
 
     def _voice(self, text: str) -> str:
@@ -314,7 +344,7 @@ class Roles:
         if generation != self._generation:
             raise asyncio.CancelledError
         if result:
-            self._note("\n".join(result), "\n".join(result.values()), {}, generation)
+            self._note_page(result, generation)
         return result
 
     async def translate_page(self, texts: list[str]) -> dict[str, str] | None:
@@ -361,7 +391,7 @@ class Roles:
             raise asyncio.CancelledError
         result = {text: raw[cleaned[text]] for text in rest_originals if cleaned[text] in raw}
         if result and not self.joint:
-            self._note("\n".join(result), "\n".join(result.values()), {}, generation)
+            self._note_page(result, generation)
         # An empty answer means that a smaller page may work.
         return done | result if result else {}
 
@@ -402,12 +432,7 @@ class Roles:
         accepted: dict[str, str] = {}
         for key, source in sources.items():
             value = match_case(source, values[key].strip(), rules, self.language)
-            if (
-                honored(source, value, rules)
-                and controls_preserved(source, value)
-                and (not has_numbers(source) or numbers_preserved(source, value))
-                and not is_degenerate(source, value)
-            ):
+            if _is_sound(source, value, rules):
                 accepted[source] = value
         return accepted
 
@@ -443,7 +468,11 @@ class Roles:
             if generation != self._generation:
                 raise asyncio.CancelledError
             names = self.cast.names(source, rules)
-            known = used(source, self.terms) if self._reads_context else {}
+            known = used(source, self.terms)
+            if not self._reads_context:
+                # Hy-MT3 takes every term as an order, so only what is surely a name here.
+                names |= {k: v for k, v in known.items() if k not in names and is_name(k, source)}
+                known = {}
             if self.joint:
                 reply = await self._generate(
                     self.translation,
@@ -506,7 +535,9 @@ class Roles:
             if not self.joint and has_controls(cleaned) and not controls_preserved(cleaned, result):
                 result = (await render_batch([cleaned], rules, fragments))[cleaned]
         result = match_case(cleaned, result, rules, self.language)
-        if text != self._last_line:
+        if self.reviews:
+            self._note_page({text: result}, generation)
+        elif text != self._last_line:
             self._note(cleaned, result, terms, generation)
         return result
 
@@ -528,7 +559,7 @@ class Roles:
         except RuntimeError:
             return ""
         sound = (
-            kept(names, reply)
+            kept(names.values(), reply)
             and not is_degenerate(source, reply)
             and numbers_preserved(expected(source, hints), reply)
         )
@@ -549,6 +580,99 @@ class Roles:
             self._next_analysis = now + self.timing.get("analysis", [0])[0] / 1000
             self._analysis = asyncio.create_task(self._update(text, result, terms, generation))
 
+    def _note_page(self, translated: dict[str, str], generation: int) -> None:
+        if not self.reviews:
+            self._note("\n".join(translated), "\n".join(translated.values()), {}, generation)
+            return
+        self._drafts |= {text: value for text, value in translated.items() if _is_prose(text)}
+        while len(self._drafts) > MAX_DRAFTS:
+            del self._drafts[next(iter(self._drafts))]
+        self._check()
+
+    def _check(self) -> None:
+        """Start the check of the dialogue on screen, unless one is already at work."""
+        if (
+            self._ready
+            and not self.warning
+            and (not self._analysis or self._analysis.done() or self._analysis.cancelling())
+            and any(text in self._drafts for text in self._prose)
+        ):
+            self._analysis = asyncio.create_task(self._review(self._generation))
+
+    @property
+    def checking(self) -> bool:
+        return self.reviews and bool(self._analysis and not self._analysis.done())
+
+    async def _settled(self) -> None:
+        """Wait until the whole page has its drafts, because one request can check them all."""
+        ready = -1
+        for _ in range(SETTLE_LIMIT):
+            if len(self._drafts) == ready and not self._writing:
+                break
+            ready = len(self._drafts)
+            await asyncio.sleep(SETTLE)
+        if not self.asked:
+            await asyncio.sleep(max(0, self._next_analysis - time.monotonic()))
+
+    async def _review(self, generation: int) -> None:
+        """Let the context model correct the drafts of the dialogue, with the scene in mind."""
+        limit = REPLY_TIMEOUT if self.analysis.remote else TRANSLATE_TIMEOUT
+        pause, seconds = self.timing.get("analysis", [0, limit])
+        while True:
+            await self._settled()
+            page: dict[str, str] = {}
+            for text in self._prose:
+                if text in self._drafts and sum(map(len, page)) + len(text) <= REVIEW_TEXT:
+                    page[text] = self._drafts[text]
+            if not page or generation != self._generation:
+                return
+            self._next_analysis = time.monotonic() + pause / 1000
+            try:
+                async with asyncio.timeout(seconds):
+                    better = await self._corrections(page)
+            except (RuntimeError, ValueError, OSError):
+                if generation == self._generation:
+                    self.warning = "Analysis paused. Check the model and restart the session."
+                return
+            if generation != self._generation:
+                return
+            for text, draft in page.items():
+                # Meanwhile the text may have been translated again.
+                if self._drafts.get(text) == draft:
+                    del self._drafts[text]
+                    self.checked += 1
+                    self.corrected += better.get(text, draft) != draft
+                    if self.revised:
+                        self.revised(text, better.get(text, draft))
+
+    async def _corrections(self, page: dict[str, str]) -> dict[str, str]:
+        rules = self.rules.copy()
+        texts = [clean_ocr(text, rules) for text in page]
+        sources = {str(i): text for i, text in enumerate(texts)}
+        speakers = {str(i): name for i, t in enumerate(page) if (name := self._speakers.get(t))}
+        answer = await self._generate(
+            self.analysis,
+            self.story.instruction(
+                sources,
+                {key: value for text in texts for key, value in hints(text, rules).items()},
+                previous=[self._voiced[line] for line in self._previous],
+                speakers=speakers,
+                names=sorted({name for text in texts for name in self.cast.names(text, rules)}),
+                known={k: v for text in texts for k, v in used(text, self.terms).items()},
+                drafts={str(i): draft for i, draft in enumerate(page.values())},
+            ),
+        )
+        self.story.apply(answer, "\n".join(texts), joint=False)
+        values = decode_json_object(answer).get("translations")
+        better: dict[str, str] = {}
+        for i, (text, source) in enumerate(zip(page, texts, strict=True)):
+            value = values.get(str(i)) if isinstance(values, dict) else None
+            if isinstance(value, str) and value.strip():
+                value = match_case(source, " ".join(value.split()), rules, self.language)
+                if _is_sound(source, value, rules):
+                    better[text] = value
+        return better
+
     async def _update(self, text: str, result: str, terms: dict[str, str], generation: int) -> None:
         instruction = self.story.instruction(text, terms, result, known=used(text, self.terms))
         try:
@@ -566,6 +690,7 @@ class Roles:
 
     def pause(self) -> None:
         self._generation += 1
+        self.asked = False
         if self._analysis and not self._analysis.done():
             self._analysis.cancel()
 
@@ -577,6 +702,7 @@ class Roles:
         self._analysis = None
         self.translation = self.analysis = Role("")
         self.story.summary = self._last_line = ""
+        self._drafts.clear()
         self._prose, self._previous = [], []
         self._speakers, self._voiced = {}, {}
         self.cast = Cast()

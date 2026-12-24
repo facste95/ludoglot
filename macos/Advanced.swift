@@ -62,8 +62,11 @@ struct Extras {
 }
 
 extension MacState {
-  /// Hy-MT3 translates each text on its own, with the lines before it and without any notes.
-  var readsNotes: Bool { translation.provider != "local" || translation.model != "hy-mt3" }
+  /// Hy-MT3 and Google cannot read notes, so the context model checks their dialogue with them.
+  var checksDialogue: Bool {
+    translation.provider == "google"
+      || translation.provider == "local" && translation.model == "hy-mt3"
+  }
 
   /// The preset automatic reading would use, whether or not it is on.
   var activePreset: String? {
@@ -88,7 +91,7 @@ extension MacState {
   var timingRows: [(key: String, title: String, showInterval: Bool)] {
     var rows = [("ocr", "OCR", !manual && !onInput), ("translation", "Translation", true)]
     if !["off", "joint"].contains(effectiveAnalysis.provider),
-      extras.story.contains(where: { $0 == "suggest" || $0 == "context" && readsNotes })
+      extras.story.contains(where: { $0 != "autoAdd" })
     {
       rows.append(("analysis", "Context", true))
     }
@@ -119,12 +122,10 @@ extension MacState {
       Toggle(isOn: flag(key)) {
         Text(title)
         Text(
-          key == "context" && !state.readsNotes
-            ? "Not used by Hy-MT3, which already reads the previous lines by itself. Choose another translation model to use it."
+          key == "context" && state.checksDialogue
+            ? "Two steps. The translation appears at once, then this model checks the dialogue with its notes on the scene and corrects it on screen."
             : detail)
-      }.disabled(
-        key == "context" && !state.readsNotes
-          || key == "autoAdd" && !state.extras.story.contains("suggest"))
+      }.disabled(key == "autoAdd" && !state.extras.story.contains("suggest"))
     }
     if state.effectiveAnalysis.provider == "joint" && !state.linked {
       Text("Uses the translation model and its timing.").foregroundStyle(.secondary)
@@ -133,7 +134,7 @@ extension MacState {
 
   private func flag(_ key: String) -> Binding<Bool> {
     Binding(
-      get: { state.extras.story.contains(key) && (key != "context" || state.readsNotes) },
+      get: { state.extras.story.contains(key) },
       set: { on in
         var next = state.extras.story.filter { $0 != key }
         if on {

@@ -41,14 +41,13 @@ function timingOptions(value: number, timeout: boolean) {
   return values.sort((a, b) => a - b).map((data) => ({ data, label: String(data) }));
 }
 
-/** Hy-MT3 translates each text on its own, with the lines before it and without any notes. */
-const readsNotes = (ai: AI) =>
-  ai.translation.provider !== "local" || ai.translation.model !== "hy-mt3";
+/** Hy-MT3 and Google cannot read notes, so the context model checks their dialogue with them. */
+const checksDialogue = ({ translation: { provider, model } }: AI) =>
+  provider === "google" || (provider === "local" && model === "hy-mt3");
 
 function timingRows(ai: AI, manual: boolean) {
   const separateAnalysis =
-    !["off", "joint"].includes(ai.analysis.provider) &&
-    ai.story?.some((key) => key === "suggest" || (key === "context" && readsNotes(ai)));
+    !["off", "joint"].includes(ai.analysis.provider) && ai.story?.some((key) => key !== "autoAdd");
   return [
     { key: "ocr", title: "OCR", fields: manual ? [1] : [0, 1] },
     { key: "translation", title: "Translation", fields: [0, 1] },
@@ -86,12 +85,13 @@ export function Options({
     <Row key={id}>
       <ToggleField
         label={label}
-        description={description}
-        checked={selected.includes(id) && (id !== "context" || readsNotes(ai))}
-        disabled={
-          (id === "autoAdd" && !selected.includes("suggest")) ||
-          (id === "context" && !readsNotes(ai))
+        description={
+          id === "context" && checksDialogue(ai)
+            ? "The translation appears at once. Then this model checks the dialogue and corrects it."
+            : description
         }
+        checked={selected.includes(id)}
+        disabled={id === "autoAdd" && !selected.includes("suggest")}
         onChange={(on) =>
           change({
             story: on
@@ -104,14 +104,7 @@ export function Options({
   ));
   return (
     <>
-      {ai.analysis.provider !== "off" && (
-        <PanelSection title="Context">
-          {checks}
-          {!readsNotes(ai) && (
-            <Row>Hy-MT3 already reads the last lines by itself, so it does not use the notes.</Row>
-          )}
-        </PanelSection>
-      )}
+      {ai.analysis.provider !== "off" && <PanelSection title="Context">{checks}</PanelSection>}
       <PanelSection title="Base style">
         <Row>
           <ToggleField

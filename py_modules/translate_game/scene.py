@@ -222,6 +222,7 @@ class Scene:
         roles.preview = self.blocks.preview
         roles.known = self.blocks.known
         roles.waited = self.blocks.restart_limit
+        roles.revised = self.blocks.revise
         self.blocks.passing = roles.passing
         self.area: list[float] = []  # Of the window, while blocks are read from it.
         self.raw = self.kept = 0
@@ -369,7 +370,7 @@ class Scene:
         self.lines = found
         self.area = area
         self.raw = len(lines)
-        self.snapshot = snapshot
+        self.snapshot = self.roles.asked = snapshot
         units = self._units(self.lines)
         self.panels = gather(units, self.lines)
         inks(units)
@@ -443,6 +444,12 @@ class Scene:
                 k: v
                 for k, v in self.roles.suggestions.items()
                 if k not in self.roles.rules and k not in self.roles.terms
+            }
+        if self.roles.reviews:
+            out["review"] = {
+                "active": self.roles.checking,
+                "checked": self.roles.checked,
+                "corrected": self.roles.corrected,
             }
         if self.hidden:
             out["hidden"] = True

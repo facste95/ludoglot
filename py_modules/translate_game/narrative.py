@@ -109,11 +109,26 @@ class Narrative:
         speakers: dict[str, str] | None = None,
         names: list[str] | None = None,
         known: dict[str, str] | None = None,
+        drafts: dict[str, str] | None = None,
     ) -> str:
+        """Ask for a translation, for notes on one already made, or for a check of the drafts."""
         fields: dict[str, Any] = {}
         data: dict[str, Any] = {"source": line}
         rules = []
-        if translated:
+        if drafts:
+            data["drafts"] = drafts
+            fields["translations"] = {"<source ID>": "corrected translation"}
+            rules.append(
+                f"The drafts are quick translations into {self.language} of the sources, texts of "
+                "a video game on the same screen in reading order. Each one was made without "
+                "seeing the others. Check them as a professional translator who knows the scene. "
+                "Correct a wrong meaning, a missing or invented word, a wrong gender or register, "
+                "an inconsistent term and a phrase that nobody would say. Never rewrite a good "
+                "draft for taste. In translations return only the IDs that need a correction, "
+                "with their whole text, or nothing when all are good. Preserve numbers, units, "
+                "signs, quotes, emphasis marks, button prompts and placeholders of the source."
+            )
+        elif translated:
             rules.append(
                 "These texts come from the screen of a video game, with their translation."
             )
@@ -128,14 +143,14 @@ class Narrative:
                 "so correct an obvious misreading. Preserve numbers, units, signs, button "
                 "prompts and placeholders exactly."
             )
-        if isinstance(line, dict):
+        if isinstance(line, dict) and not drafts:
             fields["translations"] = {"<source ID>": "translated text"}
             rules.append(
                 f"The {len(line)} sources are on the same screen, in reading order. Use them to "
                 "understand each other, and keep names, gender, register and terms consistent. "
                 "Return each ID exactly once. Never merge entries or add commentary."
             )
-        elif not translated:
+        elif not translated and not drafts:
             fields["translation"] = f"Only the translation into {self.language}"
         if hints:
             data["mandatory_terms"] = hints
