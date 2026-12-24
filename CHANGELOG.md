@@ -10,7 +10,7 @@ On Mac and Steam Deck:
 - **Clearer requests.** The model receives whole sentences and simpler instructions. Labels of a menu no longer overwrite the notes on the story.
 - **Simpler context.** Three options replace the previous nine: **Remember the dialogue**, **Suggest names** and **Accept names automatically**.
 - **Two steps for dialogue.** With `Hy-MT3 1.8B` or Google Translate and a second model for the context, the quick translation appears at once. Then the second model checks the dialogue with its notes on the scene and corrects it on screen. A correction that loses a number, a button or one of your rules is ignored.
-- **Translations the size of the original.** The text is as wide as in the game, and each paragraph keeps its place, its indentation and its space. If a translation is longer, its text gets a little smaller before it moves the others.
+- **Translations the size of the original.** The text is as wide as in the game, and each paragraph keeps its place, its indentation and its space. If a translation is longer, all the text of the panel gets a little smaller together before it moves the others.
 - **Cleaner zones of text.** A tip below a column, a title above its description, the price beside an item and each message of a chat are translated separately. A subtitle over a varied scene stays whole, and centered text stays centered.
 - **Screens and Deep analysis are gone.** Text is grouped by its position and size, and images of the game are never sent to any service. Files of learned screens stay on disk and are not used. The optional vision component of Gemma is removed at the first start.
 - Centered paragraphs with a short last line stay whole. Cached translations from earlier versions are recalculated on first use.
@@ -19,7 +19,8 @@ On Mac:
 
 - **Saved API keys.** The new **Accounts** tab keeps the keys in the macOS Keychain, for every profile and mode. Changing service no longer loses the key or the chosen model. After an update, macOS may ask for permission to read them.
 - **Hide translations.** `⌃⌥X` removes the translations while the session goes on. In the automatic modes they return with new text, or when you press `⌃⌥R`.
-- **Last words are not lost.** Accurate reading could drop or garble the end of a line, such as `case?"`. Now it reads that line again.
+- **Last words are not lost.** Accurate reading could drop or garble the end of a line, such as `case?"`, or skip a line it was not sure of. Now it reads that line again.
+- **Even text.** Every paragraph of a panel has the same size and the same distance between its lines.
 - **Remove all** in **Glossary** clears the terms added by the model.
 - Translations now appear in your own screenshots and recordings.
 

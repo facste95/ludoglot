@@ -163,16 +163,30 @@ extension Check {
 extension Check {
   /// Vision sometimes writes `case?"` as "caseạii", in a short row or at the end of a long one.
   static func checkGarble() {
-    precondition(WindowOCR.beforeGarble("caseạii") == "case")
-    precondition(WindowOCR.beforeGarble("mysterious caseiẠạẠi") == "mysterious case")
-    for good in ["case?\"", "KIM KITSURAGI", "01Ả12", "Café"] {
-      precondition(WindowOCR.beforeGarble(good) == nil, good)
+    for (read, right) in [
+      "caseạii": "case", "mysterious caseiẠạẠi": "mysterious case",
+      "1. -¿ẠI was thinking": "1. - \"I was thinking", "answering:ỊiNo, it's": "answering: \"No, it's",
+    ] {
+      precondition(WindowOCR.withoutGarble(read) == right, "\(WindowOCR.withoutGarble(read) ?? "")")
+    }
+    for good in ["case?\"", "KIM KITSURAGI", "Café"] {
+      precondition(WindowOCR.withoutGarble(good) == nil, good)
+    }
+    for (read, right) in [
+      "mysterious.ii\"": "mysterious.\"", "mysterious\"?i": "mysterious?\"",
+      "EMPIRE [Easy: Success| - There's": "EMPIRE [Easy: Success] - There's",
+      "Wait...": "Wait...", "Hawaii": "Hawaii", "Use [E] | [F]": "Use [E] | [F]",
+    ] {
+      precondition(WindowOCR.tidy(read) == right, WindowOCR.tidy(read))
     }
     var result = WindowOCR.recognize(timeout: 1, accurate: true) { _ in
       [("Would you say this is a", 1, CGRect(x: 0, y: 0.6, width: 0.5, height: 0.1)),
-       ("caseạii", 0.3, CGRect(x: 0, y: 0.4, width: 0.1, height: 0.1))]
+       ("caseạii", 0.3, CGRect(x: 0, y: 0.4, width: 0.1, height: 0.1)),
+       ("1. - I was thinking something", 0.5, CGRect(x: 0, y: 0.4, width: 0.5, height: 0.1)),
+       ("CVIL I", 0.5, CGRect(x: 0, y: 0.4, width: 0.1, height: 0.1))]
     }!
-    precondition(result.lines.count == 1 && result.doubts.first?.start == "case")
+    precondition(result.lines.count == 1 && result.doubts.map(\.sure) == [true, false])
+    precondition(result.doubts.first?.start == "case")
     precondition(abs(result.box[3] - 0.3) < 0.001, "\(result.box)")
     // An empty picture cannot say more, so the part that was right stays.
     let blank = CGContext(

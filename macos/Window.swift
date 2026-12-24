@@ -89,7 +89,7 @@ enum WindowOCR {
     var lines: [Message] = []
     var timedOut = false
     /// The rows whose end was not read well: the part that is right, and their place.
-    var doubts: [(start: String, box: CGRect)] = []
+    var doubts: [(start: String, sure: Bool, box: CGRect)] = []
   }
   typealias Candidate = (text: String, confidence: Float, box: CGRect)
 
@@ -111,29 +111,47 @@ enum WindowOCR {
     do {
       let hits = try perform(request)
       guard ProcessInfo.processInfo.systemUptime <= end else { return Result(timedOut: true) }
-      return result(hits, threshold: accurate ? 0.7 : 0.5)
+      return result(hits, accurate: accurate)
     } catch {
       return ProcessInfo.processInfo.systemUptime >= end - 0.02 ? Result(timedOut: true) : nil
     }
   }
 
-  /// The accurate recognizer sometimes ends a row with Vietnamese letters, as in "caseạii" for
-  /// `case?"`. Returns the text before them, which is right, or nothing for a good row.
-  static func beforeGarble(_ text: String) -> String? {
-    guard let at = text.firstIndex(where: { $0.unicodeScalars.contains { (0x1EA0...0x1EF9).contains($0.value) } })
-    else { return nil }
-    var start = String(text[..<at])
-    if start.hasSuffix("ei") { start.removeLast() }  // The first stroke of the wrong letters.
-    return start.filter(\.isLetter).count > 1 && start.allSatisfy(\.isASCII) ? start : nil
+  /// The accurate recognizer sometimes reads a quotation mark as Vietnamese letters: "caseạii" for
+  /// `case?"`, or "1. -¿ẠI was" for `1. - "I was`. Returns the text without them, or nothing for a
+  /// good row.
+  static func withoutGarble(_ text: String) -> String? {
+    let wrong = "[\u{1EA0}-\u{1EF9}\u{0400}-\u{04FF}¿¡]"
+    guard let run = text.range(of: "\(wrong)+(\(wrong)|[il])*", options: .regularExpression) else {
+      return nil
+    }
+    var start = String(text[..<run.lowerBound])
+    let end = text[run.upperBound...]
+    if end.filter(\.isLetter).count < 2 {
+      if start.hasSuffix("ei") { start.removeLast() }  // The first stroke of the wrong letters.
+      return start
+    }
+    let opens = start.hasSuffix("-") || start.hasSuffix(":")
+    return start + (opens ? " \"" : "\"") + end
+  }
+
+  /// Corrects the signs that the recognizer confuses in rows that are otherwise right:
+  /// `mysterious.ii"` for `mysterious."` and `[Easy: Success|` for `[Easy: Success]`.
+  static func tidy(_ text: String) -> String {
+    text
+      .replacingOccurrences(
+        of: "[\"”]?([.?!])[\"”]?[il]{1,2}[\"”]?$", with: "$1\"", options: .regularExpression)
+      .replacingOccurrences(
+        of: "(\\[[^\\[\\]|]{2,40})\\|", with: "$1]", options: .regularExpression)
   }
 
   /// Reads these rows again, each one alone. A sentence would lose its last word, or gain a wrong one.
   static func again(_ image: CGImage, _ vocabulary: [String], _ result: inout Result) {
     let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-    for (start, box) in result.doubts.prefix(8) {
+    for (start, sure, box) in result.doubts.prefix(8) {
       let row = CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
       let place = row.scaled(to: whole.size)
-      var text = start
+      var text = sure ? start : ""
       // The result changes with the margins.
       for (across, down) in [(1.0, 0.3), (0.6, 0.15), (0.2, 0.1)] {
         let part = place.insetBy(dx: -place.height * across, dy: -place.height * down).integral
@@ -145,12 +163,16 @@ enum WindowOCR {
           }
         }
         if let better = found?.lines.compactMap({ $0["text"] as? String })
-          .first(where: { beforeGarble($0) == nil && $0.hasPrefix(start.prefix(4)) })
+          .first(where: {
+            withoutGarble($0) == nil
+              && (sure ? $0.hasPrefix(start.prefix(4)) : $0.count > start.count / 2)
+          })
         {
           text = better
           break
         }
       }
+      guard !text.isEmpty else { continue }
       result.lines.append(["text": text, "box": [row.minX, row.minY, row.width, row.height] as [Double]])
       result.text += " " + text
     }
@@ -179,20 +201,26 @@ enum WindowOCR {
     try? VNImageRequestHandler(cgImage: image).perform([request])
   }
 
-  private static func result(_ hits: [Candidate], threshold: Float) -> Result {
+  private static func result(_ hits: [Candidate], accurate: Bool) -> Result {
+    let threshold: Float = accurate ? 0.7 : 0.5
     var result = Result()
     var frame = CGRect.null
     for hit in hits {
       let b = hit.box.intersection(Selection.unit)
       guard !b.isEmpty else { continue }
-      if let start = beforeGarble(hit.text) {
-        result.doubts.append((start, b))
+      let good = accurate ? withoutGarble(hit.text) : nil
+      let sure = hit.confidence >= threshold
+      // A whole sentence is worth a second reading, unlike the decorations of a screen.
+      let isSentence = hit.text.split(separator: " ").count > 2 && hit.text.count > 11
+      if good != nil ? (good!.filter(\.isLetter).count > 1) : (accurate && !sure && isSentence) {
+        // Low confidence is normal in a row with wrong letters.
+        result.doubts.append((good ?? hit.text, good != nil, b))
         frame = frame.union(b)
         continue
       }
-      guard hit.confidence >= threshold else { continue }
+      guard sure else { continue }
       result.lines.append([
-        "text": hit.text, "box": [b.minX, 1 - b.maxY, b.width, b.height] as [Double],
+        "text": accurate ? tidy(hit.text) : hit.text, "box": [b.minX, 1 - b.maxY, b.width, b.height] as [Double],
       ])
       frame = frame.union(b)
       result.text += (result.text.isEmpty ? "" : " ") + hit.text

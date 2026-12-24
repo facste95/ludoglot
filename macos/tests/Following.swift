@@ -193,16 +193,19 @@ extension Check {
     precondition(TranslationCanvas.readingTime(20) == 3.5)
     precondition(TranslationCanvas.readingTime(170) == 10)
     precondition(TranslationCanvas.readingTime(1000) == 18)
-    // The places of the originals first: all the text a little smaller, then only the long one.
-    func inPlace(_ heights: [CGFloat]) -> [CGFloat]? {
-      TranslationCanvas.inPlace([40, 40, 40], smallest: 0.5) { i, scale in heights[i] * scale }
+    // One size and one distance between rows for all, as large as the longest paragraph allows.
+    func even(_ heights: [CGFloat]) -> (stack: TranslationCanvas.Stack, pitch: CGFloat) {
+      TranslationCanvas.even(rows, top: 0, limit: 120, slack: 2, smallest: 0.5) { i, scale, pitch in
+        heights[i] * scale * pitch
+      }
     }
-    precondition(inPlace([30, 40, 30]) == [1, 1, 1])
-    let even = inPlace([30, 44, 30])!
-    precondition(even[1] < 1 && even[1] > 0.85 && Set(even).count == 1, "one size \(even)")
-    let one = inPlace([30, 50, 30])!
-    precondition(one[0] == 0.85 && one[2] == 0.85 && one[1] < 0.81, "only the long one \(one)")
-    precondition(inPlace([30, 60, 30]) == nil, "too long for its place")
+    precondition(even([30, 38, 30]).stack.scale == 1 && even([30, 38, 30]).pitch == 1)
+    precondition(even([30, 44, 30]).stack.scale == 1 && even([30, 44, 30]).pitch < 1, "closer rows first")
+    let less = even([30, 55, 30])
+    precondition(less.stack.scale < 1 && less.stack.scale > 0.75, "then smaller letters \(less)")
+    precondition(zip(less.stack.tops, rows).allSatisfy { abs($0 - $1.minY) <= 2 }, "\(less)")
+    let far = even([30, 90, 30])
+    precondition(far.stack.pages.count == 1 && far.stack.tops[2] > 82, "it moves the next one \(far)")
     precondition(TranslationCanvas.natural(line: 20, em: nil) == 16.4)
     precondition(TranslationCanvas.natural(line: 20, em: 14) == 14, "as wide as in the game")
     precondition(TranslationCanvas.natural(line: 20, em: 30) == 16.4, "never taller")

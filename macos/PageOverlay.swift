@@ -165,39 +165,52 @@ import AppKit
     var pages: [Range<Int>]
   }
 
-  /// How much smaller the text can get before a paragraph leaves the place of its original:
-  /// all of them together first, then only the ones that are still too long.
-  private static let together: CGFloat = 0.85
-  private static let alone: CGFloat = 0.75
+  /// How much smaller the text can get to keep every paragraph beside its original.
+  private static let together: CGFloat = 0.75
 
-  /// The scale of each paragraph that keeps all of them in their own places, if there is one.
-  static func inPlace(
-    _ places: [CGFloat], smallest: CGFloat, height: (Int, CGFloat) -> CGFloat
-  ) -> [CGFloat]? {
-    func fits(_ i: Int, _ scale: CGFloat) -> Bool { height(i, scale) <= places[i] }
-    var shared: CGFloat = 1
+  /// One size and one distance between the rows for the whole panel: the largest ones that leave
+  /// every paragraph where its original is. The height depends on the size and on the distance.
+  static func even(
+    _ wanted: [CGRect], top: CGFloat, limit: CGFloat, slack: CGFloat, smallest: CGFloat,
+    height: (Int, CGFloat, CGFloat) -> CGFloat
+  ) -> (stack: Stack, pitch: CGFloat) {
     let floor = max(smallest, together)
-    while shared > floor, !places.indices.allSatisfy({ fits($0, shared) }) {
-      shared = max(floor, shared - 0.03)
-    }
-    var scales = places.map { _ in shared }
-    for i in places.indices where !fits(i, shared) {
-      while !fits(i, scales[i]) {
-        guard scales[i] > max(smallest, alone) else { return nil }
-        scales[i] = max(smallest, alone, scales[i] - 0.03)
+    var scale: CGFloat = 1
+    while true {
+      // The rows get a little closer before the letters get smaller.
+      for closer in [1, 0.95, 0.9] as [CGFloat] {
+        for pitch in Set([closer, closer * scale]).sorted(by: >) {
+          let found = stack(
+            wanted, top: top, limit: limit, largest: scale, smallest: scale, closest: max(2, slack / 2)
+          ) { height($0, $1, pitch) }
+          let last = wanted.count - 1
+          if found.pages.count == 1, found.tops[last] + height(last, scale, pitch) <= limit + 0.5,
+            zip(found.tops, wanted).allSatisfy({ abs($0 - $1.minY) <= slack })
+          {
+            return (found, pitch)
+          }
+        }
       }
+      guard scale > floor else { break }
+      scale = max(floor, scale - 0.03)
     }
-    return scales
+    // Some text is far too long. All the paragraphs move, and the size depends on the whole panel.
+    let pitch = 0.9 * max(floor, 0.85)
+    return (
+      stack(wanted, top: top, limit: limit, largest: max(floor, 0.85), smallest: smallest) {
+        height($0, $1, pitch)
+      }, pitch
+    )
   }
 
   /// Places the paragraphs of a panel one after the other. Each one stays where its original is,
   /// unless a longer translation above pushes it down or the end of the panel pushes it up.
   static func stack(
     _ wanted: [CGRect], top: CGFloat, limit: CGFloat, largest: CGFloat = 1, smallest: CGFloat,
-    height: (Int, CGFloat) -> CGFloat
+    closest: CGFloat = .infinity, height: (Int, CGFloat) -> CGFloat
   ) -> Stack {
     func gap(_ i: Int) -> CGFloat {
-      min(max(2, wanted[i].minY - wanted[i - 1].maxY), max(4, wanted[i].height * 0.6))
+      min(max(2, wanted[i].minY - wanted[i - 1].maxY), max(4, wanted[i].height * 0.6), closest)
     }
     var scale = max(largest, smallest)
     while true {
@@ -239,6 +252,8 @@ import AppKit
     }
   }
 
+  private func rowCount(_ i: Int) -> Int { blocks[i]["rows"] as? Int ?? 1 }
+
   private func drawPanel(_ panel: Message, _ members: [Int], frame: CGRect) {
     let base = panel["style"] as? Message ?? [:]
     let area = rect(panel).insetBy(dx: -6, dy: -4).intersection(frame)
@@ -271,68 +286,48 @@ import AppKit
     // A dense paragraph is easier to read on two pages than in a tiny font.
     // Respect small originals and an explicit choice of type size.
     let floorSize = max(Self.minimumSize, min(14, bounds.height * 0.016))
+    func points(_ i: Int, _ scale: CGFloat) -> CGFloat { min(sizes[i], max(floorSize, sizes[i] * scale)) }
     func content(_ i: Int, _ scale: CGFloat, line: CGFloat = 0) -> NSAttributedString {
       attributed(
         blocks[members[i]]["text"] as? String ?? "", style: styles[i], on: background,
-        size: min(sizes[i], max(floorSize, sizes[i] * scale)),
-        align: styles[i]["align"] as? String ?? "left", line: line,
+        size: points(i, scale), align: styles[i]["align"] as? String ?? "left", line: line,
         indent: (blocks[members[i]]["indent"] as? Double ?? 0) * bounds.width)
     }
     let smallest = min(1, floorSize / (sizes.max() ?? floorSize))
-    let measure = { (i: Int, scale: CGFloat) in
-      Self.height(content(i, scale), width: zones[i].width)
+    // The distance between the rows of the game, from its longest paragraph.
+    let longest = zones.indices.max { rowCount(members[$0]) < rowCount(members[$1]) } ?? 0
+    let count = CGFloat(rowCount(members[longest]))
+    let distance = count > 1 ? (zones[longest].height - lines[longest]) / (count - 1) : 0
+    func single(_ i: Int, _ scale: CGFloat) -> CGFloat {
+      Self.height(attributed("X", style: styles[i], on: background, size: points(i, scale), align: "left"), width: 1000)
     }
-    let places = zones.indices.map { i -> CGFloat in
-      guard i + 1 < zones.count else { return bottom - zones[i].minY }
-      // Paragraphs that are apart in the game keep a little of that space.
-      let gap = max(0, zones[i + 1].minY - zones[i].maxY)
-      return zones[i + 1].minY - zones[i].minY - min(gap, lines[i] * 0.2)
+    func line(_ i: Int, _ scale: CGFloat, _ pitch: CGFloat) -> CGFloat {
+      // A title in a larger font keeps its own height.
+      let same = abs(sizes[i] - sizes[longest]) <= sizes[longest] * 0.15
+      return max(single(i, scale), same ? distance * pitch : 0)
     }
-    if let scales = Self.inPlace(places, smallest: smallest, height: measure) {
-      // The rows of the game are often further apart. Use the same distance while there is space.
-      let pitch = zones.indices.map { i -> CGFloat in
-        let rows = CGFloat(blocks[members[i]]["rows"] as? Int ?? 1)
-        return rows > 1 ? (zones[i].height - lines[i]) / (rows - 1) : 0
-      }.max() ?? 0
-      let texts = scales.enumerated().map { i, scale -> (NSAttributedString, CGRect) in
-        let single = Self.height(attributed("X", style: styles[i], on: background,
-          size: min(sizes[i], max(floorSize, sizes[i] * scale)), align: "left"), width: 1000)
-        let rows = max(1, (measure(i, scale) / single).rounded())
-        let line = max(single, min(pitch, floor(places[i] / rows)))
-        let text = content(i, scale, line: line)
-        return (
-          text,
-          CGRect(
-            x: zones[i].minX, y: zones[i].minY + min(0, (lines[i] - line) / 2),
-            width: zones[i].width, height: Self.height(text, width: zones[i].width))
-        )
-      }
-      // The last paragraph can take the free space below the panel, and its background follows it.
-      let end = texts.map(\.1.maxY).max() ?? area.maxY
-      let filled = CGRect(
-        x: area.minX, y: area.minY, width: area.width,
-        height: min(frame.maxY, max(area.maxY, end + 4)) - area.minY)
-      background.withAlphaComponent(opacity(base)).setFill()
-      NSBezierPath(roundedRect: filled, xRadius: 4, yRadius: 4).fill()
-      for (text, place) in texts {
-        text.draw(
-          with: CGRect(
-            x: place.minX, y: place.minY, width: place.width, height: .greatestFiniteMagnitude),
-          options: Self.drawing)
-      }
-      return
+    /// The first row takes the height of the letters, the next ones the distance between rows.
+    func first(_ i: Int, _ scale: CGFloat, _ pitch: CGFloat) -> CGFloat {
+      max(single(i, scale), min(lines[i], line(i, scale, pitch)))
     }
-    let stack = Self.stack(
-      zones, top: area.minY + 2, limit: bottom, largest: Self.together, smallest: smallest,
+    func measure(_ i: Int, _ scale: CGFloat, _ pitch: CGFloat) -> CGFloat {
+      let rows = max(1, (Self.height(content(i, scale), width: zones[i].width) / single(i, scale)).rounded())
+      return (rows - 1) * line(i, scale, pitch) + first(i, scale, pitch)
+    }
+    let (stack, pitch) = Self.even(
+      zones, top: area.minY + 2, limit: bottom, slack: max(lines[longest], distance) * 0.5, smallest: smallest,
       height: measure)
+    func text(_ i: Int) -> NSAttributedString {
+      content(i, stack.scale, line: line(i, stack.scale, pitch))
+    }
     // A single paragraph may already exceed the entire panel at minimum size.
     // Show its continuation before advancing to the next group of paragraphs.
     var pages: [(Range<Int>, NSRange?)] = []
     for group in stack.pages {
       let i = group.lowerBound
       let available = max(1, bottom - stack.tops[i])
-      if group.count == 1, Self.height(content(i, stack.scale), width: zones[i].width) > available {
-        for range in Self.split(content(i, stack.scale), width: zones[i].width, height: available) {
+      if group.count == 1, measure(i, stack.scale, pitch) > available + 0.5 {
+        for range in Self.split(text(i), width: zones[i].width, height: available) {
           pages.append((group, range))
         }
       } else {
@@ -340,8 +335,8 @@ import AppKit
       }
     }
     let (page, part) = pages[lastPage % pages.count]
-    let end = page.map { stack.tops[$0] + Self.height(content($0, stack.scale), width: zones[$0].width) }
-      .max() ?? area.maxY
+    // The last paragraph can take the free space below the panel, and its background follows it.
+    let end = page.map { stack.tops[$0] + measure($0, stack.scale, pitch) }.max() ?? area.maxY
     let filled = CGRect(
       x: area.minX, y: area.minY, width: area.width,
       height: min(frame.maxY, max(area.maxY, end + 4)) - area.minY)
@@ -353,12 +348,14 @@ import AppKit
     shape.fill()
     var characters = 0
     for i in page {
-      let full = content(i, stack.scale)
+      let full = text(i)
+      let row = line(i, stack.scale, pitch)
       let visible = part.map { full.attributedSubstring(from: $0) } ?? full
       characters += visible.string.count
       visible.draw(
         with: CGRect(
-          x: zones[i].minX, y: stack.tops[i], width: zones[i].width,
+          x: zones[i].minX, y: stack.tops[i] + (first(i, stack.scale, pitch) - row) / 2,
+          width: zones[i].width,
           height: .greatestFiniteMagnitude), options: Self.drawing)
     }
     if pages.count > 1 { keepVisible(characters) }
