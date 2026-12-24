@@ -35,6 +35,7 @@ DEFAULTS = {
     "delay": 5,
 }
 PAGE = {**DEFAULTS, "delay": 0}
+NEW_GAME = {**DEFAULTS, "enhancedOCR": True}  # A game without saved settings.
 # Previous clients may still explicitly request a band over RPC.
 CONFIG = {**PAGE, "band": "bottom"}
 FIRST = "The Guild is closed"
@@ -606,7 +607,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(status["message"])
                 await asyncio.sleep(BEAT)
                 self.assertEqual(self.deck.reached, set())
-                self.assertEqual((await plugin.profile(GAME, ""))["settings"], DEFAULTS)
+                self.assertEqual((await plugin.profile(GAME, ""))["settings"], NEW_GAME)
 
     async def test_choices_are_remembered_for_each_game(self) -> None:
         plugin = await self.plugin()
@@ -618,7 +619,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         plugin = await self.plugin()
         remembered = {"settings": {**choices, "band": "whole"}, "rules": rules}
         self.assertEqual(await plugin.profile(GAME, ""), remembered)
-        unknown = {"settings": DEFAULTS, "rules": {}}
+        unknown = {"settings": NEW_GAME, "rules": {}}
         self.assertEqual(await plugin.profile(OTHER_GAME, ""), unknown)
 
     async def test_rules_are_kept_only_for_their_game_and_language(self) -> None:

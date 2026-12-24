@@ -81,7 +81,7 @@ def flatten(pixels: bytes, width: int, height: int) -> bytes:
     return bytes(result)
 
 
-def _mean(first: bytes, second: bytes) -> bytes:
+def mean(first: bytes, second: bytes) -> bytes:
     """Average two rows of pixels, all bytes at once inside one large integer."""
     size = len(first)
     a, b = int.from_bytes(first, "big"), int.from_bytes(second, "big")
@@ -94,11 +94,11 @@ def double(pixels: bytes, width: int, height: int) -> bytes:
     size = len(pixels)
     wide = bytearray(size * 2)
     wide[::2] = pixels
-    wide[1::2] = _mean(pixels, pixels[1:] + pixels[-1:])
+    wide[1::2] = mean(pixels, pixels[1:] + pixels[-1:])
     for end in range(width - 1, size, width):  # The last column has no neighbour in its row.
         wide[2 * end + 1] = pixels[end]
     stride = width * 2
-    between = _mean(bytes(wide), bytes(wide[stride:] + wide[-stride:]))
+    between = mean(bytes(wide), bytes(wide[stride:] + wide[-stride:]))
     rows: list[bytes | bytearray] = []
     for start in range(0, size * 2, stride):
         rows += (wide[start : start + stride], between[start : start + stride])

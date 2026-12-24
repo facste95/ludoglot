@@ -183,6 +183,21 @@ class DialogueTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await scene.roles.translate("Loot x15 gold"), "Bottino x15 oro")
             self.assertEqual(await scene.roles.translate("Read Chapter 2"), "Leggi il Capitolo II")
 
+    async def test_an_earlier_answer_given_again_is_asked_without_the_dialogue(self) -> None:
+        runtime = LocalRuntime(Path("/server"), Path("/model"), "hy-mt3")
+        before = [('"Why not?"', '"Perché no?"')]
+        with patch.object(
+            runtime, "generate", side_effect=['"Perché no?"', "Il defunto è una guardia."]
+        ) as generate:
+            reply = await runtime.translate("The deceased is a guard.", "Italian", None, before)
+            self.assertEqual(reply, "Il defunto è una guardia.")
+            self.assertEqual(generate.call_count, 2)
+            self.assertNotIn("turns", generate.call_args.kwargs)
+        # The same question can have the same answer.
+        with patch.object(runtime, "generate", return_value="Perché no?") as generate:
+            await runtime.translate("Why not?", "Italian", None, before)
+            generate.assert_awaited_once()
+
     async def test_the_model_receives_the_lines_as_a_conversation(self) -> None:
         runtime = LocalRuntime(Path("/server"), Path("/model"), "hy-mt3")
         reply = json.dumps({"choices": [{"message": {"content": "Qual è l'accusa?"}}]}).encode()

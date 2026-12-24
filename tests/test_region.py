@@ -49,7 +49,7 @@ class ColorCaptureTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(capture.rgb, b"")
         for _ in range(2):  # The second frame shows that frames stay aligned.
             frame = await asyncio.wait_for(capture.read(), TIMEOUT)
-            self.assertEqual(frame, HEADER + RGB_PIXEL[1:2] * FRAME_BYTES)
+            self.assertEqual(frame, HEADER + b"\x45" * FRAME_BYTES)
             self.assertEqual(capture.rgb, RGB_PIXEL * FRAME_BYTES)
 
     async def test_pause_and_close_drop_the_color_frame(self) -> None:
@@ -92,6 +92,24 @@ class LinesTest(unittest.TestCase):
         row = "5\t1\t{}\t1\t1\t1\t64\t80\t180\t32\t{}\t{}"
         table = "\n".join((row.format(1, 96.5, "Open"), row.format(2, 12.1, "Wx~")))
         self.assertEqual([line["text"] for line in lines(table, 1280, 800)], ["Open"])
+
+    def test_short_and_doubtful_words_and_drawn_buttons_are_not_text(self) -> None:
+        def read(*words: tuple[str, float, int], enhanced: bool = True) -> list[str]:
+            rows = (
+                f"5\t1\t1\t1\t1\t{i}\t{left}\t80\t60\t16\t{sure}\t{text}"
+                for i, (text, sure, left) in enumerate(words)
+            )
+            return [line["text"] for line in lines("\n".join(rows), 1280, 800, enhanced=enhanced)]
+
+        for word, sure in (("ee", 60), ("wey", 56), ("ooo", 73), ("Ad", 87), ("I", 96), ("4)", 95)):
+            with self.subTest(word=word):
+                self.assertEqual(read((word, sure, 10)), [])
+        for word, sure in (("OK", 95), ("MAP", 95), ("Save", 80), ("Kitsuragi", 62)):
+            with self.subTest(word=word):
+                self.assertEqual(read((word, sure, 10)), [word])
+        # A doubtful word beside a sure one stays, but an icon does not.
+        self.assertEqual(read(("©)", 95, 10), ("a", 52, 80), ("castle", 96, 150)), ["a castle"])
+        self.assertEqual(read(("HELP", 96, 10), ("QUICKSAVE", 90, 200)), ["HELP", "QUICKSAVE"])
 
     def test_colours_follow_the_row_and_ignore_the_speaker_ink(self) -> None:
         row = "5\t1\t1\t1\t1\t1\t10\t5\t100\t20\t96\tReply"

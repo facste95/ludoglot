@@ -8,6 +8,8 @@ from asyncio.subprocess import DEVNULL, PIPE, Process
 from collections.abc import Coroutine, Sequence
 from typing import Any
 
+from .ocr_image import mean
+
 WIDTH, HEIGHT = 1280, 800
 BAND_HEIGHT = 240
 TOP = {"top": 0, "middle": 280, "bottom": 560}
@@ -249,7 +251,8 @@ class Capture:
         pixels, self._latest = self._unpadded(self._latest), None
         if self._color:
             self.rgb = pixels
-            pixels = pixels[1::RGB_CHANNELS]  # Green carries most of the luminance.
+            # Red and green together. Green alone would lose red text on a dark panel.
+            pixels = mean(pixels[::RGB_CHANNELS], pixels[1::RGB_CHANNELS])
         return _header(*self.size) + pixels
 
     async def pause(self) -> None:

@@ -4,11 +4,19 @@ from typing import Any
 
 from .capture import RGB_CHANNELS
 
+Word = tuple[str, int, int, int, int]  # Text, left, top, right and bottom.
+
 TSV_COLUMNS = 12
 WORD_LEVEL = "5"  # Rows of other levels describe pages, blocks, paragraphs and lines.
 
 MIN_CONFIDENCE = 30
 ENHANCED_CONFIDENCE = 50  # Local contrast also makes scenery more likely to resemble text.
+# Scenery is read as short and doubtful words, such as "ee" or "wey". A row of real text has at
+# least one word that is sure: the confidence it needs, by its number of letters.
+SURE = {2: 90, 3: 80, 4: 70}
+SURE_WORD = 60  # Longer words are rarely an accident.
+FAR = 3  # Heights of the row between two words.
+ICONS = frozenset("()[]{}@©®»«=\\|~¢€°_<>")  # What the drawing of a button is read as.
 
 
 def _median(samples: list[bytes]) -> bytes:
@@ -72,6 +80,23 @@ def _clearance(rgb: bytes, width: int, box: tuple[int, int, int, int], color: st
     return [edge(left - 3, -1), edge(right + 2, 1)]
 
 
+def _is_sure(text: str, confidence: float) -> bool:
+    letters = sum(map(str.isalpha, text))
+    return letters > 1 and confidence >= SURE.get(letters, SURE_WORD)
+
+
+def _apart(words: list[Word]) -> list[list[Word]]:
+    """Two buttons far apart on the same row are two texts, even if Tesseract joins them."""
+    parts = [[words[0]]]
+    for word in words[1:]:
+        last = parts[-1][-1]
+        height = max(last[4] - last[2], word[4] - word[2])
+        if word[1] - last[3] > FAR * height:
+            parts.append([])
+        parts[-1].append(word)
+    return [part for part in parts if any(map(str.isalnum, "".join(word[0] for word in part)))]
+
+
 def lines(
     tsv: str, width: int, height: int, rgb: bytes = b"", *, enhanced: bool = False
 ) -> list[dict[str, Any]]:
@@ -79,18 +104,24 @@ def lines(
 
     Each line has its text and its box, [x, y, width, height] as fractions of the frame.
     """
-    found: dict[tuple[str, ...], list[tuple[str, int, int, int, int]]] = {}
+    found: dict[tuple[str, ...], list[Word]] = {}
+    sure: set[tuple[str, ...]] = set()
     for row in tsv.split("\n"):
         cells = row.split("\t", TSV_COLUMNS - 1)
         if len(cells) < TSV_COLUMNS or cells[0] != WORD_LEVEL or not cells[-1].strip():
             continue
         if float(cells[10]) < (ENHANCED_CONFIDENCE if enhanced else MIN_CONFIDENCE):
             continue
+        text = cells[-1].strip()
+        if ICONS.issuperset(text):
+            continue
         left, top, across, down = map(int, cells[6:10])
-        word = (cells[-1].strip(), left, top, left + across, top + down)
-        found.setdefault(tuple(cells[1:5]), []).append(word)
+        key = tuple(cells[1:5])
+        found.setdefault(key, []).append((text, left, top, left + across, top + down))
+        if _is_sure(text, float(cells[10])):
+            sure.add(key)
     result: list[dict[str, Any]] = []
-    for words in found.values():
+    for words in (part for key, row in found.items() if key in sure for part in _apart(row)):
         texts, lefts, tops, rights, bottoms = zip(*words, strict=True)
         left, top = min(lefts), min(tops)
         box = [

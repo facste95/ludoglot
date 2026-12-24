@@ -17,6 +17,7 @@ from typing import BinaryIO, cast
 from urllib.request import urlopen
 
 from .catalog import Artifact
+from .tls import context
 
 CHUNK = 512 * 1024
 SERVER = "llama-server"
@@ -28,7 +29,9 @@ Opener = Callable[[str], AbstractContextManager[BinaryIO]]
 
 
 def _open(url: str) -> AbstractContextManager[BinaryIO]:
-    return cast(AbstractContextManager[BinaryIO], urlopen(url, timeout=NETWORK_TIMEOUT))
+    return cast(
+        AbstractContextManager[BinaryIO], urlopen(url, timeout=NETWORK_TIMEOUT, context=context())
+    )
 
 
 def _check(cancel: Event) -> None:

@@ -92,7 +92,9 @@ class Plugin:
             return {}
         try:
             path = self.root / f"{app}.json"
-            config = settings(json.loads(path.read_text())) if path.exists() else DEFAULTS.copy()
+            # Small letters over a drawn background are common on the screen of the Deck.
+            new = {**DEFAULTS, "enhancedOCR": True}
+            config = settings(json.loads(path.read_text())) if path.exists() else new
         except (ValueError, TypeError, KeyError, RecursionError):
             config = DEFAULTS.copy()
         except OSError:

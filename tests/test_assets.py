@@ -87,7 +87,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def open(self, url: str, timeout: float) -> BytesIO:
+    def open(self, url: str, timeout: float, context: object) -> BytesIO:
         self.requests.append(url)
         if url not in self.online:
             raise URLError("offline")

@@ -247,6 +247,16 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
       </PanelSection>
       {!session.active && catalog && (
         <>
+          {!game.id && (
+            <PanelSection title="Settings">
+              <PanelSectionRow>
+                <div>
+                  Every game has its own settings. Start a game, then open this panel again to
+                  choose the area, languages, models, context and style.
+                </div>
+              </PanelSectionRow>
+            </PanelSection>
+          )}
           {error && game.id ? (
             <PanelSection>
               <PanelSectionRow>

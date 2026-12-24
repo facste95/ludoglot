@@ -4,7 +4,6 @@ import asyncio
 import json
 import re
 import socket
-import ssl
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from functools import partial
@@ -14,6 +13,8 @@ from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from threading import Event
 from typing import Any
 from urllib.parse import quote, urlsplit
+
+from .tls import context
 
 
 class TranslationError(RuntimeError):
@@ -95,7 +96,7 @@ class _Exchange:
                 host,
                 parts.port or 443,
                 timeout=CONNECT_TIMEOUT,
-                context=ssl.create_default_context(),
+                context=context(),
             )
             if parts.scheme == "https"
             else HTTPConnection(host, parts.port or 80, timeout=CONNECT_TIMEOUT)

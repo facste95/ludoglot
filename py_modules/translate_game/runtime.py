@@ -145,6 +145,17 @@ def is_degenerate(source: str, reply: str) -> bool:
     return bool(_REPEAT_PHRASE.search(reply) and not _REPEAT_PHRASE.search(source))
 
 
+def _repeats(source: str, reply: str, before: list[tuple[str, str]]) -> bool:
+    """Tell whether the model gave again the translation of an earlier line of the dialogue."""
+
+    def words(text: str) -> str:
+        return " ".join(re.findall(r"\w+", text.casefold()))
+
+    return any(words(reply) == words(value) != "" for line, value in before) and not any(
+        words(source) == words(line) for line, _ in before
+    )
+
+
 def prompt(text: str, language: str, glossary: dict[str, str] | None) -> str:
     hints = ""
     if glossary:
@@ -333,6 +344,10 @@ class LocalRuntime:
             prepared, was_caps = _normalize_caps(text) if not glossary else (text, False)
             raw = await self.generate(prompt(prepared, language, glossary), turns=turns)
             reply = _clean_reply(prepared, raw)
+            if _repeats(text, reply, before or []):
+                reply = _clean_reply(
+                    prepared, await self.generate(prompt(prepared, language, glossary))
+                )
             if was_caps:
                 reply = reply.upper()
             if is_degenerate(text, reply):

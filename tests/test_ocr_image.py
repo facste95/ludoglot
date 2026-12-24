@@ -91,7 +91,7 @@ class RecognizeTest(unittest.IsolatedAsyncioTestCase):
 import sys
 size = sys.stdin.buffer.read().split(b"\\n")[1].decode()
 if "tessedit_create_tsv=1" in sys.argv:
-    print("5\\t1\\t1\\t1\\t1\\t1\\t80\\t40\\t160\\t20\\t96\\t" + size.replace(" ", "x"))
+    print("5\\t1\\t1\\t1\\t1\\t1\\t80\\t40\\t160\\t20\\t96\\t" + "Size" + size.replace(" ", "x"))
 else:
     print(size)
 """
@@ -103,10 +103,10 @@ else:
             image = pgm(bytes(WIDTH * HEIGHT), WIDTH, HEIGHT)
             self.assertEqual(await recognize(executable, data, image), "320 160")
             basic = await recognize(executable, data, image, tsv=True)
-            self.assertEqual(lines(basic, WIDTH, HEIGHT)[0]["text"], "320x160")
+            self.assertEqual(lines(basic, WIDTH, HEIGHT)[0]["text"], "Size320x160")
             table = await recognize(executable, data, image, tsv=True, enhanced=True)
         row = lines(table, WIDTH, HEIGHT)[0]
-        self.assertEqual((row["text"], row["box"]), ("640x320", [0.125, 0.125, 0.25, 0.0625]))
+        self.assertEqual((row["text"], row["box"]), ("Size640x320", [0.125, 0.125, 0.25, 0.0625]))
 
 
 if __name__ == "__main__":

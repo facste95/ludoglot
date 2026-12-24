@@ -14,7 +14,14 @@ On Mac and Steam Deck:
 - **Translations the size of the original.** The text is as wide as in the game, and each paragraph keeps its place, its indentation and its space. If a translation is longer, all the text of the panel gets a little smaller together before it moves the others.
 - **Cleaner zones of text.** A tip below a column, a title above its description, the price beside an item and each message of a chat are translated separately. A subtitle over a varied scene stays whole, and centered text stays centered.
 - **Screens and Deep analysis are gone.** Text is grouped by its position and size, and images of the game are never sent to any service. Files of learned screens stay on disk and are not used. The optional vision component of Gemma is removed at the first start.
+- `Hy-MT3 1.8B` no longer gives the previous line of a dialogue as the translation of the next one.
 - Centered paragraphs with a short last line stay whole. Cached translations from earlier versions are recalculated on first use.
+
+On Steam Deck:
+
+- **Downloads and online services work again.** With Decky Loader 4, every secure connection failed, because its Python did not find the certificates of SteamOS.
+- Without a game open, the panel says where its settings are.
+- **Cleaner reading.** Drawings are no longer read as short words, buttons far apart are separate, and red or orange text on a dark panel is read. **Enhanced OCR** is on for new games.
 
 On Mac:
 
