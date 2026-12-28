@@ -7,6 +7,11 @@
 set -euo pipefail
 TIMEFORMAT='%0R s'
 cd "$(dirname "$0")/.."
+# These checks read real windows, and a locked screen shows none.
+if ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+    echo "Unlock the screen of the Mac, then try again." >&2
+    exit 1
+fi
 temp=$(mktemp -d out/smoke.XXXXXXXX)
 choices=it.translategame.checks
 trap 'rm -rf "$temp"

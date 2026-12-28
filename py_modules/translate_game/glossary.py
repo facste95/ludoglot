@@ -157,7 +157,8 @@ def _pattern(phrase: str) -> str:
     return before + r"\s+".join(map(re.escape, phrase.split())) + after
 
 
-@lru_cache(maxsize=256)
+# More than the terms and the names of a session: with fewer, each search would compile them all.
+@lru_cache(maxsize=1024)
 def _compiled(phrase: str, flags: re.RegexFlag) -> re.Pattern[str]:
     # Reuse escaping and boundary construction as well as the compiled expression.
     return re.compile(_pattern(phrase), flags)

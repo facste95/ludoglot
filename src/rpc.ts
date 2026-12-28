@@ -12,11 +12,11 @@ export type Cache = { cacheLimit: number; cacheCount: number };
 type Methods = {
   picture: [[number], string];
   opening: [[Shortcut, number[]], boolean];
-  input_devices: [[], string[]];
   record_shortcut: [["begin" | "poll" | "end"], number[] | null];
   list_models: [[Choice], string[]];
   catalog: [[], Catalog];
   profile: [[number, string, number?], { settings: Settings; rules: Rules; automatic?: string[] }];
+  save_profile: [[number, Settings], boolean];
   accounts: [[], Record<string, Account>];
   save_account: [[string, string, string], boolean];
   cache: [[number, (number | null)?, boolean?], Partial<Cache>];

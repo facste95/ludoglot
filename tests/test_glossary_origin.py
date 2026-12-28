@@ -314,4 +314,6 @@ class DeckyOriginTest(Shared.OriginTest):
         await self.learn({"Vale": "Valle"})
         await self.assert_profile({"Vale": "Valle"}, ["Vale"])
         self.glossary = None
+        await self.assert_profile({"Vale": "Valle"}, ["Vale"])  # The choice stays.
+        self.glossary = GAME
         await self.assert_profile({}, [])

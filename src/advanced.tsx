@@ -1,7 +1,8 @@
-import { DropdownItem, PanelSection, PanelSectionRow as Row, ToggleField } from "@decky/ui";
+import { PanelSection, PanelSectionRow as Row, ToggleField } from "@decky/ui";
 import { useState } from "react";
 import { type AI, PRESETS, pace } from "./ai";
 import { labelLook } from "./display";
+import { Select } from "./select";
 
 const story: Record<string, { label: string; description: string }> = {
   context: {
@@ -112,11 +113,7 @@ export function ScreenOptions({
         <ToggleField
           label="Font, colors and opacity"
           checked={baseOpen}
-          description={
-            anonymous
-              ? "Temporary for this session."
-              : "Saved for this game when translation starts."
-          }
+          description={anonymous ? "Temporary for this session." : "Saved for this game."}
           onChange={setBaseOpen}
         />
       </Row>
@@ -128,7 +125,7 @@ export function ScreenOptions({
             </div>
           </Row>
           <Row>
-            <DropdownItem
+            <Select
               label="Font"
               selectedOption={base.font ?? "sans"}
               rgOptions={list(fonts)}
@@ -136,7 +133,7 @@ export function ScreenOptions({
             />
           </Row>
           <Row>
-            <DropdownItem
+            <Select
               label="Text size"
               description="Long translations may still use smaller text."
               selectedOption={base.size ?? 0}
@@ -149,7 +146,7 @@ export function ScreenOptions({
           </Row>
           {(["color", "background"] as const).map((key) => (
             <Row key={key}>
-              <DropdownItem
+              <Select
                 label={key === "color" ? "Text color" : "Background"}
                 selectedOption={base[key] ?? ""}
                 rgOptions={list(colors)}
@@ -158,7 +155,7 @@ export function ScreenOptions({
             </Row>
           ))}
           <Row>
-            <DropdownItem
+            <Select
               label="Background opacity"
               selectedOption={base.opacity ?? 100}
               rgOptions={Array.from({ length: 11 }, (_, i) => ({
@@ -181,7 +178,7 @@ export function ScreenOptions({
           if (!pair) return null;
           return fields.map((i) => (
             <Row key={key + i}>
-              <DropdownItem
+              <Select
                 label={title + (i ? " · timeout (s)" : " · interval (ms)")}
                 selectedOption={pair[i]}
                 rgOptions={timingOptions(pair[i], i === 1)}

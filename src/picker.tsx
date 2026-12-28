@@ -1,7 +1,8 @@
-import { Focusable, GamepadButton, Navigation, Router } from "@decky/ui";
+import { Focusable, GamepadButton, Navigation, QuickAccessTab, Router } from "@decky/ui";
 import { type PointerEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { areaFor, overlayPosition } from "./display";
 import { type Box, draw, fit, move, type Point, resize } from "./geometry";
+import { keep } from "./profile";
 import { rpc } from "./rpc";
 import { type Controller, report, type Settings } from "./session";
 import { currentGame, menuVisible } from "./steam";
@@ -102,7 +103,7 @@ export function Picker() {
       const { controller, game, config } = value;
       const band = box.join() === whole.join() ? "whole" : "custom";
       const current = controller.drafts.get(game) ?? config;
-      controller.drafts.set(game, {
+      void keep(controller, game, {
         ...current,
         band,
         position: overlayPosition(band, current.position),
@@ -113,6 +114,8 @@ export function Picker() {
     if (same) {
       Navigation.CloseSideMenus();
       Router.NavigateToRunningApp?.(false);
+      // Back to the panel, where the choice started.
+      Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
     }
   }
   const [x, y, w, h] = box;

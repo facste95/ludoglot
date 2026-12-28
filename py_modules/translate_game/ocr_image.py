@@ -6,6 +6,8 @@ stretched around its own background and becomes dark ink on light paper.
 """
 
 import struct
+from bisect import bisect_left
+from functools import lru_cache
 from zlib import compress, crc32
 
 SCALE = 2  # What double() does to each side.
@@ -25,9 +27,8 @@ def _measure(samples: bytes) -> tuple[int, int]:
     for shade in samples:
         counts[shade >> 3] += 1
     common = counts.index(max(counts))
-    near = sorted(shade for shade in samples if shade >> 3 == common)
-    paper = near[len(near) // 2]
     ordered = sorted(samples)
+    paper = ordered[bisect_left(ordered, common << 3) + counts[common] // 2]
     tail = int(len(ordered) * TAIL)
     darker, lighter = ordered[tail] - paper, ordered[-1 - tail] - paper
     return paper, lighter if lighter >= -darker else darker
@@ -47,15 +48,18 @@ def _strongest(measures: list[list[tuple[int, int]]], i: int, j: int) -> int:
     )
 
 
+@lru_cache(maxsize=512)  # The tiles of a frame share a few hundred of them.
+def _ramp(paper: int, sign: int, limit: int) -> bytes:
+    return bytes(255 - min(255, max(0, sign * (v - paper)) * 255 // limit) for v in range(256))
+
+
 def _table(paper: int, spread: int, strongest: int) -> bytes:
     """Map the background to white and the letters to black."""
     # A faint tile next to real text is scenery, or the tip of a letter. A gain of its own
     # would draw the noise as strokes and change the weight of the letters across a word.
     if abs(spread) < abs(strongest) * NEIGHBOUR:
         spread = int(strongest * NEIGHBOUR)
-    sign = 1 if spread >= 0 else -1
-    limit = max(MIN_SPREAD, abs(spread))
-    return bytes(255 - min(255, max(0, sign * (v - paper)) * 255 // limit) for v in range(256))
+    return _ramp(paper, 1 if spread >= 0 else -1, max(MIN_SPREAD, abs(spread)))
 
 
 def flatten(pixels: bytes, width: int, height: int) -> bytes:

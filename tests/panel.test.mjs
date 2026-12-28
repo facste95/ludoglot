@@ -88,7 +88,11 @@ async function ship(t) {
         view.pressed = false;
         return !!pressed;
       }
-      if (method === "input_devices") return view.devices ?? [];
+      if (method === "save_profile") {
+        view.profiles = [...(view.profiles ?? []), args];
+        if (view.answers) return view.answers.shift().promise;
+        return !view.rejectProfile;
+      }
       if (method === "record_shortcut") return args[0] === "poll" ? view.chord : null;
       if (["suspend", "sleep"].includes(method)) return true;
       if (method === "available") return true;
@@ -100,6 +104,7 @@ async function ship(t) {
         return true;
       }
       if (method === "profile") {
+        view.asked = args;
         if (view.dictionary) return { settings, ...view.dictionary };
         if (args[0] === 456)
           return {
@@ -107,7 +112,10 @@ async function ship(t) {
             rules: { Sword: "剣" },
           };
         if (view.slow) await delayed.promise;
-        return { settings, rules: args[1] === "fr" ? { Guild: "Guilde" } : {} };
+        return {
+          settings: view.options ? { ...settings, options: view.options } : settings,
+          rules: args[1] === "fr" ? { Guild: "Guilde" } : {},
+        };
       }
     },
     routerHook: {
@@ -173,6 +181,7 @@ async function ship(t) {
         },
       },
     },
+    NavEntryPositionPreferences: { PREFERRED_CHILD: 4 },
     GamepadButton: { DIR_UP: 9, DIR_DOWN: 10, DIR_LEFT: 11, DIR_RIGHT: 12 },
     Navigation: {
       CloseSideMenus() {
@@ -220,7 +229,7 @@ async function ship(t) {
     "DialogButton",
     "PanelSection",
     "PanelSectionRow",
-    "DropdownItem",
+    "Field",
     "ToggleField",
     "ButtonItem",
     "TextField",
@@ -234,7 +243,10 @@ async function ship(t) {
     }
     const { type, props } = node;
     if (typeof type === "function") {
-      const name = (out === view.screen ? "screen " : "") + type.name + (node.key ?? "");
+      const menu = type.name === "Select";
+      if (menu) out.push(node);
+      const id = node.key ?? (menu ? props.label : "");
+      const name = (out === view.screen ? "screen " : "") + type.name + id;
       used.add(name);
       slots = contexts[name] ??= [];
       i = 0;
@@ -242,7 +254,8 @@ async function ship(t) {
     }
     const pointer = props.style?.pointerEvents;
     const ignoresInput = pointer ? pointer === "none" : passive;
-    out.push({ ...node, ignoresInput });
+    // A menu already has the label of its field.
+    out.push({ ...node, ignoresInput, props: type === "Field" ? { ...props, label: "" } : props });
     draw(props.children, out, ignoresInput);
   }
   async function render() {
@@ -691,6 +704,7 @@ test("a delayed profile cannot inherit a different game's language or settings",
     }
     await render();
     assert.equal(field("API key").value, "synthetic");
+    assert.equal(field("API key").type, "password");
     assert.ok(!JSON.stringify([...plugin.content.props.controller.drafts]).includes("synthetic"));
     await switchGame(456);
     assert.equal(field("Provider").selectedOption, "local");
@@ -789,7 +803,7 @@ async function editing(t, { busy = false, picture = "" } = {}) {
   return { ...app, box, pad, edit, drafts: plugin.content.props.controller.drafts };
 }
 
-test("tabs remember the selection, restrict idle settings and reset on start", async (t) => {
+test("tabs remember the selection and restrict idle settings", async (t) => {
   const { field, view, switchGame, render, plugin } = await ship(t);
   t.after(() => plugin.onDismount());
   const tabs = () =>
@@ -803,6 +817,13 @@ test("tabs remember the selection, restrict idle settings and reset on start", a
   view.mounted = true;
   await render();
   assert.equal(field("Screen")["aria-selected"], true);
+  const row = view.elements.find((n) => n.props.role === "tablist").props;
+  assert.equal(row.navEntryPreferPosition, 4, "the controller enters at the open tab");
+  const first = view.elements.filter((n) => n.props.role === "tab" && n.props.preferredFocus);
+  assert.deepEqual(
+    first.map((n) => n.props.children),
+    ["Screen"],
+  );
   await switchGame(null);
   assert.deepEqual(tabs(), ["Play", "Model"]);
   assert.equal(field("Start"), undefined);
@@ -823,7 +844,95 @@ test("tabs remember the selection, restrict idle settings and reset on start", a
   assert.ok(field("Stop"));
   ctl.stop();
   await render();
-  assert.equal(field("Play")["aria-selected"], true);
+  assert.equal(field("Model")["aria-selected"], true, "a session does not move the tab");
+});
+
+test("a menu of the panel opens in place, without the one of Steam", async (t) => {
+  const { field, view, render, plugin } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  const list = () => view.elements.filter((n) => n.props.role === "option");
+  const button = () => {
+    const from = view.elements.findIndex((n) => n.props.label === "Translate to");
+    return view.elements.slice(from).find((n) => n.props["aria-haspopup"]).props;
+  };
+  const pick = async (label) => {
+    list()
+      .find((n) => n.props.children === label)
+      .props.onClick();
+    await render();
+  };
+  assert.deepEqual(list(), []);
+  button().onClick();
+  await render();
+  assert.equal(list().length, 10);
+  assert.equal(list().filter((n) => n.props["aria-selected"]).length, 1);
+  const back = event();
+  view.elements.find((n) => n.props.role === "listbox").props.onCancelButton(back);
+  await render();
+  assert.ok(back.stopped, "B closes the list and not the plugin");
+  assert.deepEqual(list(), []);
+  button().onClick();
+  await render();
+  await pick("Italian");
+  assert.equal(view.profiles, undefined, "the same choice changes nothing");
+  button().onClick();
+  await render();
+  await pick("French");
+  assert.deepEqual(list(), []);
+  assert.equal(field("Translate to").selectedOption, "fr");
+});
+
+test("every change is saved at once, and a closed panel keeps its place", async (t) => {
+  const { field, view, render, plugin } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  await field.tab("Screen");
+  field("Font, colors and opacity").onChange(true);
+  await render();
+  field("Font").onChange({ data: "serif" });
+  await render();
+  const [id, saved] = view.profiles.at(-1);
+  assert.equal(id, 123);
+  assert.equal(saved.options.baseStyle.font, "serif");
+  const read = () => view.calls.filter((name) => name === "profile").length;
+  const before = read();
+  view.visible = false;
+  await render();
+  view.visible = true;
+  await render();
+  assert.equal(field("Font").selectedOption, "serif", "the open section is still there");
+  assert.equal(read(), before);
+  const alert = () => view.elements.some((n) => n.props.role === "alert");
+  view.rejectProfile = true;
+  field("Font").onChange({ data: "mono" });
+  await render();
+  assert.ok(alert());
+  assert.equal(field("Font").selectedOption, "mono");
+  view.rejectProfile = false;
+  field("Font").onChange({ data: "sans" });
+  await render();
+  assert.ok(!alert());
+  // Two changes in a row: the failure of the first one arrives when the second is on the disk.
+  const answers = [Promise.withResolvers(), Promise.withResolvers()];
+  view.answers = [...answers];
+  for (const data of ["serif", "mono"]) {
+    field("Font").onChange({ data });
+    await render();
+  }
+  answers[1].resolve(true);
+  answers[0].resolve(false);
+  view.answers = undefined;
+  await render();
+  assert.ok(!alert());
+  await field.tab("Words");
+  field("Glossary profile").onChange({ data: 0 });
+  await render();
+  const count = view.profiles.length;
+  await field.tab("Screen");
+  field("Wait 5 seconds").onChange(false);
+  await render();
+  assert.equal(view.profiles.length, count, "no profile leaves nothing on the disk");
 });
 
 test("one picture, no idle overlay, D-pad and repeat, confirm after panel unmount", async (t) => {
@@ -979,18 +1088,24 @@ test("recorded shortcuts show button names and On input ignores motion", async (
   field("Enhanced OCR").onChange(true);
   await render();
   await field.tab("Keys");
-  assert.ok(!field("Hide/show").rgOptions.some((o) => o.data === "device"));
   field("Hide/show").onChange({ data: "record" });
   await render();
-  assert.match(field("Cancel").description, /1 to 4/);
+  assert.equal(field("Hide/show").rgOptions, undefined);
+  assert.equal(field("Open/stop").disabled, true);
+  const pressed = event(2);
+  view.elements.find((n) => n.props.onButtonDown).props.onButtonDown(pressed);
+  assert.ok(pressed.stopped && pressed.prevented, "B is recorded and does not close the panel");
   field("Cancel").onClick();
   await render();
   assert.equal(view.buttonEvent, undefined);
   field("Hide/show").onChange({ data: "record" });
   await render();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   view.buttonEvent(0, 4, true);
   view.buttonEvent(0, 2, true);
   view.buttonEvent(0, 4, false);
+  t.mock.timers.tick(300);
+  t.mock.timers.reset();
   await render();
   assert.ok(field("Hide/show").rgOptions.some((v) => v.label === "D-pad up + X"));
   await field.tab("Play");
@@ -1086,6 +1201,7 @@ test("a notice over the game says what happens and leaves before the screen is r
   assert.equal(await shown(undefined), undefined);
   assert.equal(await shown("reading"), "Reading…");
   assert.equal(await shown("ready"), undefined, "hiding a page needs no explanation");
+  assert.equal(await shown("hidden"), "L5 + R5 · Show again");
   assert.equal(await shown("off"), "Translation off");
   assert.equal(await shown("ready"), "R4 · Translate");
   await controller.tick(123, true);
@@ -1112,13 +1228,12 @@ test("a short notice goes away by itself", async (t) => {
   assert.deepEqual(view.layers, []);
 });
 
-test("a keyboard is added to the buttons, and similar combinations are refused", async (t) => {
+test("a keyboard is added to the buttons, and only the same combination is refused", async (t) => {
   const { plugin, field, view, render, ticks } = await ship(t);
   t.after(() => plugin.onDismount());
-  view.devices = ["Keyboard"];
   const draft = () => plugin.content.props.controller.drafts.get(123);
   const press = async (label, chord) => {
-    field(label).onChange({ data: "device" });
+    field(label).onChange({ data: "record" });
     await render();
     view.chord = chord;
     for (let n = 0; n < 3; n++) {
@@ -1129,18 +1244,57 @@ test("a keyboard is added to the buttons, and similar combinations are refused",
   await render();
   await render();
   await field.tab("Keys");
-  assert.ok(field("Hide/show").rgOptions.some((o) => o.data === "device"));
+  // The back buttons, as the plugin reads them from the Deck.
+  await press("Hide/show", [549, 551]);
+  assert.deepEqual(draft().pauseShortcut, [45, 33]);
+  assert.ok(field("Hide/show").rgOptions.some((o) => o.label === "R4 + R5"));
+  field("Hide/show").onChange({ data: "lower" });
+  await render();
   await press("Hide/show", [29, 20]);
   assert.deepEqual(draft().deviceKeys, { pauseShortcut: [29, 20] });
   assert.equal(field("Hide/show").selectedOption, "lower");
   assert.ok(field("Hide/show").rgOptions.some((o) => o.label === "Remove Ctrl + T"));
-  await press("Open/stop", [29, 20, 30]);
+  await press("Open/stop", [20, 29]);
   assert.deepEqual(draft().deviceKeys, { pauseShortcut: [29, 20] });
-  const problem = view.elements.find((el) => el.props.role === "status").props.children;
-  assert.match(problem, /Too similar to the combination of “Hide\/show”/);
+  const problem = () => view.elements.find((el) => el.props.role === "status")?.props.children;
+  assert.match(problem(), /“Hide\/show” already uses these buttons/);
+  // One button of a combination, and the same button with others, are free.
+  await press("Open/stop", [551]);
+  assert.deepEqual(draft().sessionShortcut, [33]);
+  await press("Open/stop", [548, 550]);
+  assert.deepEqual(draft().sessionShortcut, [44, 32]);
+  assert.equal(problem(), undefined);
+  await press("Hide/show", [551]);
+  await press("Open/stop", [550, 551]);
+  assert.deepEqual(draft().sessionShortcut, [32, 33], "R5 alone does not block L5 + R5");
+  const labels = field("Open/stop").rgOptions.map((o) => o.label);
+  assert.deepEqual(labels, ["Record buttons…", "L5 + R5", "L4 + R4", "None"]);
   field("Hide/show").onChange({ data: "remove" });
   await render();
   assert.deepEqual(draft().deviceKeys, {});
+});
+
+test("a preset that Hide/show would move to cannot be the one of another action", async (t) => {
+  const { plugin, field, view, render } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const draft = () => plugin.content.props.controller.drafts.get(123);
+  await render();
+  await field.tab("Screen");
+  field("Reading preset").onChange({ data: 0 });
+  await render();
+  await field.tab("Keys");
+  const set = async (label, data) => {
+    field(label).onChange({ data });
+    await render();
+  };
+  await set("Translate", [45]);
+  await set("Open/stop", "upper");
+  assert.equal(draft().sessionShortcut, "upper");
+  // Hide/show has L5 + R5 only until Translate takes it. Then it would have L4 + R4.
+  await set("Translate", "lower");
+  assert.deepEqual(draft().shortcut, [45], "Start would refuse it");
+  const problem = view.elements.find((el) => el.props.role === "status")?.props.children;
+  assert.match(problem, /“Hide\/show” already uses these buttons/);
 });
 
 test("Google Translate needs no model list and cannot follow the story", async (t) => {
@@ -1150,7 +1304,7 @@ test("Google Translate needs no model list and cannot follow the story", async (
   await field.tab("Model");
   field("Provider").onChange({ data: "google" });
   await render();
-  assert.equal(field("Cloud Translation API key").bIsPassword, true);
+  assert.equal(field("Cloud Translation API key").type, "password");
   assert.equal(field("Character limit per session").selectedOption, 10000);
   field("Character limit per session").onChange({ data: 1000 });
   await render();
@@ -1199,6 +1353,8 @@ test("a saved key returns for every role and changes only when the user edits it
   t.mock.timers.tick(800);
   await render();
   assert.deepEqual(view.savedAccounts, [["openai", "fake-two", ""]]);
+  const written = view.profiles.map(([, settings]) => JSON.stringify(settings));
+  assert.equal(new Set(written).size, written.length, "a key is not in the profile");
   assert.match(field("API key").description, /Could not save/);
   view.rejectAccounts = false;
   field("API key").onChange({ target: { value: "" } });
@@ -1207,6 +1363,22 @@ test("a saved key returns for every role and changes only when the user edits it
   await render();
   assert.deepEqual(view.savedAccounts.at(-1), ["openai", "", ""]);
   assert.match(field("API key").description, /Saved on this Deck/);
+});
+
+test("the first letter of a key does not save the profile again", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const role = { provider: "openai", model: "gpt-6-luna", effort: "" };
+  view.options = { translation: role, analysis: role };
+  await render();
+  assert.deepEqual(view.asked, [123, "", undefined], "the glossary is the saved one");
+  await field.tab("Model");
+  for (const { props } of view.elements.filter((e) => e.props.label === "API key")) {
+    props.onChange({ target: { value: "fake" } });
+    await render();
+  }
+  assert.equal(field("API key").value, "fake");
+  assert.equal(view.profiles, undefined);
 });
 
 test("the translations of a game are kept or cleared from the panel", async (t) => {

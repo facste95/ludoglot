@@ -1,15 +1,18 @@
-import { ButtonItem, DropdownItem, PanelSectionRow as Row } from "@decky/ui";
+import { Focusable, type GamepadEvent, PanelSectionRow as Row } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import {
   binding,
   buttons,
   conflict,
+  padButtons,
   padCodes,
   SHORTCUTS,
   type Shortcut,
   type ShortcutAction,
+  sameButtons,
 } from "./display";
 import { rpc } from "./rpc";
+import { Select } from "./select";
 import { report, type Settings } from "./session";
 
 const keyNames: Record<number, string> = {
@@ -78,7 +81,8 @@ function options(value: Shortcut) {
   const label = Array.isArray(value)
     ? value.map((key) => buttons[key]).join(" + ") || "None"
     : `${deviceLabel(value.keys)} · Device`;
-  return [...presets, { data: value, label }];
+  // A recording can be the same as a preset.
+  return [{ data: value, label }, ...presets.filter(({ data }) => !sameButtons(data, value))];
 }
 
 const labels: Record<ShortcutAction, string> = {
@@ -87,11 +91,17 @@ const labels: Record<ShortcutAction, string> = {
   sessionShortcut: "Open/stop",
 };
 const invalid = "Use 1 to 4 buttons. Leave Steam and Quick Access free.";
+const RECORD_MS = 10_000;
+const POLL_MS = 100;
+/** Steam can miss the back buttons. The reading of the plugin, the one used in the game, goes first. */
+const STEAM_DELAY_MS = 3 * POLL_MS;
 
-function record(native: boolean, finish: (value?: Shortcut, error?: string) => void) {
-  let index: number | undefined;
+/** Waits for one combination, from Steam or from any device the plugin can read. */
+function record(finish: (value?: Shortcut, error?: string) => void) {
   const keys = new Set<number>();
+  let pad: number | undefined;
   let done = false;
+  let late: ReturnType<typeof setTimeout> | undefined;
   const end = (value?: Shortcut, error?: string) => {
     if (done) return;
     done = true;
@@ -99,56 +109,101 @@ function record(native: boolean, finish: (value?: Shortcut, error?: string) => v
   };
   let listener: { unregister(): void } | undefined;
   try {
-    if (!native)
-      listener = SteamClient.Input?.RegisterForControllerInputMessages?.((id, key, down) => {
-        if (key === 34 || key === 46) return end(undefined, invalid);
-        if (!buttons[key] || (index !== undefined && index !== id)) return;
-        if (down) {
-          index = id;
-          keys.add(key);
-          if (keys.size > 4) end(undefined, invalid);
-        } else if (keys.has(key)) end([...keys]);
-      });
+    listener = SteamClient.Input?.RegisterForControllerInputMessages?.((id, key, down) => {
+      if (key === 34 || key === 46) return end(undefined, invalid);
+      if (late || !buttons[key] || (pad !== undefined && pad !== id)) return;
+      if (down) {
+        pad = id;
+        keys.add(key);
+        if (keys.size > 4) end(undefined, invalid);
+      } else if (keys.has(key)) late = setTimeout(() => end([...keys]), STEAM_DELAY_MS);
+    });
   } catch (error) {
     report("controller", error);
   }
-  // Choose one input source per binding so a pad cannot fire the same action twice.
-  let polling = native;
-  if (native)
-    void rpc("record_shortcut", "begin")
-      .then(() => {
-        polling = false;
+  let asking = true;
+  const ask = (action: "begin" | "poll") => {
+    asking = true;
+    void rpc("record_shortcut", action)
+      .then((codes) => {
+        asking = false;
+        if (!codes) return;
+        const known = padButtons(codes);
+        if (!codes.length) end(undefined, invalid);
+        else end(known ?? { device: "evdev", keys: codes });
       })
-      .catch(() => end(undefined, "Could not record this shortcut."));
-  const poll = native
-    ? setInterval(() => {
-        if (done || polling) return;
-        polling = true;
-        void rpc("record_shortcut", "poll")
-          .then((value) => {
-            polling = false;
-            if (done || !value) return;
-            if (value.length) end({ device: "evdev", keys: value });
-            else end(undefined, invalid);
-          })
-          .catch(() => end(undefined, "Could not record this shortcut."));
-      }, 100)
-    : undefined;
-  const timer = setTimeout(() => end(undefined, "No shortcut recorded."), 10000);
+      // Without the plugin, Steam can still answer.
+      .catch(() => {});
+  };
+  ask("begin");
+  const poll = setInterval(() => {
+    if (!done && !asking) ask("poll");
+  }, POLL_MS);
+  const timer = setTimeout(() => end(undefined, "No button arrived. Try again."), RECORD_MS);
   return () => {
     done = true;
     clearTimeout(timer);
+    clearTimeout(late);
     clearInterval(poll);
     try {
       listener?.unregister();
     } catch (error) {
       report("shortcut", error);
     }
-    if (native)
-      void rpc("record_shortcut", "end").catch(() => {
-        // rpc reports disconnects. The backend expires the recording independently.
-      });
+    void rpc("record_shortcut", "end").catch(() => {
+      // rpc reports disconnects. The backend expires the recording independently.
+    });
   };
+}
+
+/** While it has the focus, the buttons are only recorded: they do not move or close the panel. */
+function Recorder({ label, cancel }: { label: string; cancel: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  const swallow = (e: GamepadEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return (
+    <Focusable
+      ref={box}
+      preferredFocus
+      noFocusRing
+      tabIndex={0}
+      onButtonDown={swallow}
+      onButtonUp={swallow}
+      style={{
+        display: "grid",
+        gap: 8,
+        margin: "6px 0",
+        padding: 12,
+        borderRadius: 6,
+        color: "white",
+        background: "#79ddff1f",
+        boxShadow: "inset 0 0 0 2px #79ddff",
+      }}
+    >
+      <strong>{label}</strong>
+      <span role="status" style={{ fontSize: 13 }}>
+        Press 1 to 4 buttons together, then release them.
+      </span>
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={cancel}
+        style={{
+          background: "#30465b",
+          color: "white",
+          border: 0,
+          borderRadius: 3,
+          fontSize: 13,
+          minHeight: 34,
+        }}
+      >
+        Cancel
+      </button>
+    </Focusable>
+  );
 }
 
 export function Shortcuts({
@@ -158,108 +213,97 @@ export function Shortcuts({
   config: Settings;
   change: (patch: Partial<Settings>) => void;
 }) {
-  const [devices, setDevices] = useState<string[]>();
-  const [recording, setRecording] = useState<{ action: ShortcutAction; native: boolean }>();
-  const [message, setMessage] = useState("");
-  useEffect(() => {
-    let mounted = true;
-    const scan = () =>
-      void rpc("input_devices")
-        .then((names) => {
-          if (mounted) setDevices(names);
-        })
-        .catch(() => {
-          if (mounted) setDevices([]);
-        });
-    scan();
-    const timer = setInterval(scan, 5000);
-    return () => {
-      mounted = false;
-      clearInterval(timer);
-    };
-  }, []);
-  function choose(action: ShortcutAction, value: Shortcut, native = false) {
-    const keys = native && typeof value === "object" && !Array.isArray(value) ? value.keys : [];
-    const patch = native
-      ? { deviceKeys: { ...config.deviceKeys, [action]: keys } }
+  const [recording, setRecording] = useState<ShortcutAction>();
+  const [message, setMessage] = useState<{ action: ShortcutAction; text: string }>();
+  const rows = useRef<HTMLDivElement>(null);
+  function choose(action: ShortcutAction, value: Shortcut) {
+    // A keyboard or a mouse is added to the buttons of the pad.
+    const device = typeof value === "object" && !Array.isArray(value);
+    const patch = device
+      ? { deviceKeys: { ...config.deviceKeys, [action]: value.keys } }
       : { [action]: value };
-    const other = conflict({ ...config, ...patch }, action, native);
+    const other = conflict({ ...config, ...patch }, action, device);
     if (other) {
-      setMessage(`Too similar to the combination of “${labels[other]}”.`);
+      setMessage({ action, text: `“${labels[other]}” already uses these buttons.` });
       return;
     }
-    setMessage("");
+    setMessage(undefined);
     change(patch);
   }
   function forget(action: ShortcutAction) {
     const { [action]: _, ...deviceKeys } = config.deviceKeys ?? {};
-    setMessage("");
+    setMessage(undefined);
     change({ deviceKeys });
   }
   const latest = useRef(choose);
   latest.current = choose;
-  const available = !!devices?.length;
   useEffect(() => {
     if (!recording) return;
-    return record(recording.native, (value, error) => {
+    const stop = record((value, error) => {
       setRecording(undefined);
-      if (value) latest.current(recording.action, value, recording.native);
-      else setMessage(error ?? invalid);
+      if (value) latest.current(recording, value);
+      else setMessage({ action: recording, text: error ?? invalid });
     });
+    return () => {
+      stop();
+      // The box had the focus: give it back to the row that it replaced.
+      setTimeout(() =>
+        rows.current
+          ?.querySelector<HTMLElement>(`[data-action=${recording}] [aria-haspopup]`)
+          ?.focus(),
+      );
+    };
   }, [recording]);
   function field(action: ShortcutAction) {
     const value = binding(config, action);
     const keys = config.deviceKeys?.[action];
     return (
       <Row key={action}>
-        {recording?.action === action ? (
-          <ButtonItem
-            layout="below"
-            description="Press 1 to 4 buttons, then release"
-            onClick={() => setRecording(undefined)}
-          >
-            Cancel
-          </ButtonItem>
-        ) : (
-          <DropdownItem
-            label={labels[action]}
-            selectedOption={value}
-            disabled={!!recording}
-            description={keys ? `Also ${deviceLabel(keys)} during play` : undefined}
-            rgOptions={[
-              ...options(value),
-              { data: "record", label: "Record buttons…" },
-              ...(available ? [{ data: "device", label: "Record keyboard or mouse…" }] : []),
-              ...(keys ? [{ data: "remove", label: `Remove ${deviceLabel(keys)}` }] : []),
-            ]}
-            onChange={({ data }) => {
-              if (data === "remove") return forget(action);
-              if (data === "record" || data === "device") {
-                setMessage("");
-                setRecording({ action, native: data === "device" });
-              } else choose(action, data);
-            }}
-          />
-        )}
+        <div data-action={action}>
+          {recording === action ? (
+            <Recorder label={labels[action]} cancel={() => setRecording(undefined)} />
+          ) : (
+            <Select<Shortcut | "record" | "remove">
+              label={labels[action]}
+              selectedOption={value}
+              disabled={!!recording}
+              description={keys ? `Also ${deviceLabel(keys)} during play` : undefined}
+              rgOptions={[
+                { data: "record", label: "Record buttons…" },
+                ...options(value),
+                ...(keys
+                  ? [{ data: "remove" as const, label: `Remove ${deviceLabel(keys)}` }]
+                  : []),
+              ]}
+              onChange={({ data }) => {
+                if (data === "remove") return forget(action);
+                if (data !== "record") return choose(action, data);
+                setMessage(undefined);
+                setRecording(action);
+              }}
+            />
+          )}
+          {message?.action === action && (
+            <div role="status" style={{ fontSize: 13, padding: "4px 0 10px", color: "#ffc651" }}>
+              {message.text}
+            </div>
+          )}
+        </div>
       </Row>
     );
   }
   return (
-    <>
+    <div ref={rows}>
       {config.manual && field("shortcut")}
       {field("pauseShortcut")}
       {field("sessionShortcut")}
-      {message && (
-        <Row>
-          <div role="status">{message}</div>
-        </Row>
-      )}
       <Row>
         <div style={{ fontSize: 13 }}>
-          Choose buttons unused by the game. Open/stop opens Decky before play and stops a running
-          session.
+          Choose buttons unused by the game. A keyboard or a mouse works too. If a combination
+          contains another one, the shorter one answers when you release it. Open/stop opens Decky
+          before play and stops a running session.
         </div>
       </Row>
-    </>
+    </div>
   );
 }

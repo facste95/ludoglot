@@ -197,11 +197,14 @@ class ReviewTest(unittest.IsolatedAsyncioTestCase):
         memory.save.side_effect = saved.update
         self.answers = {CASE: RIGHT}
         self.gate.clear()
-        await self.read(scene, CASE, "Load game")
+        await self.read(scene, CASE, GUARD, "Load game")
         self.assertEqual(list(saved), ["Load game"])
+        writes = memory.save.call_count
         self.gate.set()
         await self.checked(scene)
         self.assertEqual(saved[CASE], RIGHT)
+        self.assertIn(GUARD, saved)
+        self.assertEqual(memory.save.call_count, writes + 1, "the whole page at once")
 
     async def test_only_an_automatic_reading_waits_for_the_interval(self) -> None:
         scene = await self.scene(wait=60_000)

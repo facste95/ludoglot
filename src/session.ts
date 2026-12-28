@@ -1,4 +1,4 @@
-import type { AI } from "./ai";
+import type { AI, Saved } from "./ai";
 import type { Band, Position, Shortcut, ShortcutAction } from "./display";
 
 export type PanelBox = {
@@ -37,6 +37,7 @@ export type Stage =
   | "done"
   | "empty"
   | "failed"
+  | "hidden"
   | "off";
 export type Status = {
   diag?: Reading;
@@ -77,7 +78,9 @@ export function lastReading({ phase, raw, kept, shown }: Reading) {
 export type Settings = {
   ai?: AI;
   glossary?: number;
-  options?: Partial<AI>;
+  options?: Partial<
+    Omit<AI, "translation" | "analysis"> & Record<"translation" | "analysis", Saved>
+  >;
   source: string;
   target: string;
   model: string;
@@ -200,6 +203,8 @@ export class Controller {
   gameKey?: number;
   picks?: { game: number; target: string; terms: Record<string, string> };
   readonly drafts = new Map<number, Settings>();
+  /** The games whose last change is not on the disk. */
+  readonly unsaved = new Set<number>();
 
   constructor(backend: Backend) {
     this.backend = backend;

@@ -449,11 +449,12 @@ class Blocks:
             if (value := row.get("preset") or self._shown.get(row["text"]))
         ]
 
-    def revise(self, text: str, result: str) -> None:
-        """Take the corrected version of a translation already made in this session."""
-        if text in self._cache:
-            self._publish(self._cache, text, result)
-            self._flush()
+    def revise(self, results: dict[str, str]) -> None:
+        """Take the corrected version of translations already made in this session."""
+        for text, result in results.items():
+            if text in self._cache:
+                self._publish(self._cache, text, result)
+        self._flush()
 
     def _remember(self, cache: dict[str, str], text: str, result: str) -> None:
         # Drop a stale template on replacement as well as on eviction. A new

@@ -24,6 +24,9 @@ REASONING_MODELS = {"qwen3", "qwen3-1.7b", "qwen3-4b", "gemma4-e2b"}
 TEXT_CONTEXT = 2048
 # Parallel decoding on Apple Silicon. Keep the CPU-only Deck server to one slot.
 HY_SLOTS = 4 if sys.platform == "darwin" else 1
+# In tokens. A line is sent with the ones before it, and each request drops the oldest. The server
+# moves the rest in its memory instead of reading it again, the longest part of the work on a Deck.
+HY_REUSE = 32
 HY_REPEAT_PENALTY = 1.05
 HY_RETRY_PENALTY = 1.15
 GROUP_LINES = 16
@@ -498,6 +501,8 @@ class LocalRuntime:
             "--cache-ram",
             "0",
         ]
+        if self._model_id == "hy-mt3" and slots == 1:
+            command += ["--cache-reuse", str(HY_REUSE)]
         if self._model_id in REASONING_MODELS:
             command += ["--reasoning", "off"]
         return command

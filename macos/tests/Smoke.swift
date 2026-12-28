@@ -32,8 +32,8 @@ import SwiftUI
       SampleGame.run()
       return
     }
-    // Vision can block without honoring a cancellation.
-    DispatchQueue.global().asyncAfter(deadline: .now() + 120) { fatalError("checks too slow") }
+    // Vision can block without honoring a cancellation. A busy Mac is slow, but not blocked.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 240) { fatalError("checks too slow") }
     MacState.defaults = UserDefaults(suiteName: "it.translategame.checks")!
     Accounts.store = MemoryStore()
     let app = NSApplication.shared
@@ -204,11 +204,14 @@ import SwiftUI
     let id = CGWindowID(window.windowNumber)
     let second = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
     second.orderFrontRegardless()
-    try await Task.sleep(nanoseconds: 300_000_000)
-    precondition(GameWindow.front(pid: getpid()) == CGWindowID(second.windowNumber))
+    // A busy Mac takes longer than usual to order its windows.
+    try await expect("the second window in front", within: 5) {
+      GameWindow.front(pid: getpid()) == CGWindowID(second.windowNumber)
+    }
     second.orderOut(nil)
-    try await Task.sleep(nanoseconds: 300_000_000)
-    precondition(GameWindow.front(pid: getpid()) == id)
+    try await expect("the first window in front", within: 5) {
+      GameWindow.front(pid: getpid()) == id
+    }
     precondition(
       GameWindow(
         id: id, pid: getpid(), owner: "PathOfExileSteam.exe", title: "", frame: rect, bundle: ""

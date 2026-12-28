@@ -4,6 +4,7 @@ import asyncio
 import errno
 import time
 from collections.abc import Mapping
+from hashlib import sha256
 from threading import Event
 from typing import Any
 
@@ -18,7 +19,7 @@ from .pad import pads
 from .region import lines
 from .roles import Roles
 from .scene import Scene
-from .session import Session
+from .session import Session, valid_game
 
 HEARTBEAT_LIMIT = 2.0
 # Counted while awake: this clock stops with the console.
@@ -83,6 +84,8 @@ def settings(config: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Invalid area")
         rectangle("custom", area)
         values["area"] = area
+    if valid_game(config.get("glossary")):
+        values["glossary"] = config["glossary"]
     if band not in (*TOP, "whole", "custom") or values["position"] not in ("top", "bottom"):
         raise ValueError
     if values["position"] == band:
@@ -140,6 +143,7 @@ class Running:
         self.on_input = config.get("onInput", False)
         self.snapshot = self.manual or self.on_input
         self.suspended = False
+        self.hidden = False  # In Manual, a translated page that is ready to be shown again.
         self.devices = Devices(pads=pads)
         self.shortcuts = listen(_bindings(config), config.get("deviceKeys", {}))
         self.next_read = 0.0
@@ -151,6 +155,7 @@ class Running:
         self.can_snap = False
         self.scanned = False
         self.compare = False  # The next reading may find what was just hidden.
+        self.last_page: tuple[bytes, list[dict[str, Any]]] | None = None  # Digest and its lines.
         self.awaiting_clear = self.full  # The notice about loading may still be on screen.
         self.capture_epoch = 0
         self.capture = Capture(self.band, screen=screen, area=config.get("area"), color=self.full)
@@ -195,14 +200,19 @@ class Running:
             return "off"
         if not self.manual or self.requested:
             return ""
+        if self.hidden:
+            return "hidden"
         if self.ocr:
             return "reading"
         if self.scanned:
-            phase = self.scene.blocks.outcome(self.scene.raw, self.scene.kept)["phase"]
-            return OUTCOMES.get(phase, phase)
+            return OUTCOMES.get(self._phase, self._phase)
         if self.enabled.is_set() or not self.can_snap:
             return ""
         return "empty" if self.warning else "ready"
+
+    @property
+    def _phase(self) -> str:
+        return self.scene.blocks.outcome(self.scene.raw, self.scene.kept)["phase"]
 
     @property
     def _frame_id(self) -> tuple[int, int]:
@@ -211,13 +221,21 @@ class Running:
     async def _read_page(
         self, paths: Paths, frame: bytes, token: tuple[int, int], timeout: int
     ) -> None:
-        table = await recognize(
-            paths.ocr, paths.data, frame, timeout=timeout, tsv=True, enhanced=self.enhanced
-        )
-        if token != self._frame_id or not self.enabled.is_set():
-            return
-        size = self.capture.size
-        detected = lines(table, *size, self.capture.rgb, enhanced=self.enhanced)
+        digest = sha256(self.capture.rgb or frame).digest()
+        # A still screen has the same text, but a new command in Manual deserves a new reading.
+        if self.last_page and self.last_page[0] == digest and (not self.manual or self.compare):
+            detected = self.last_page[1]
+            if not self.snapshot:
+                self.next_read = max(self.next_read, time.monotonic() + RECHECK)
+        else:
+            table = await recognize(
+                paths.ocr, paths.data, frame, timeout=timeout, tsv=True, enhanced=self.enhanced
+            )
+            if token != self._frame_id or not self.enabled.is_set():
+                return
+            size = self.capture.size
+            detected = lines(table, *size, self.capture.rgb, enhanced=self.enhanced)
+            self.last_page = digest, detected
         if self.on_input:
             if self.scene.texts and self.scene.unchanged(detected, self.area, exact=True):
                 self.scanned = True
@@ -312,6 +330,7 @@ class Running:
                     continue
                 if self.snapshot:
                     self.enabled.clear()
+                    self.compare = False  # Nothing was compared: the next command reads.
                     self.warning = "OCR is slow. Try again with a longer timeout."
                     await self.capture.pause()
                     continue
@@ -358,14 +377,19 @@ class Running:
         if trigger:
             if self.scanned and self.scene.blocks.items:
                 # Hide the translation, which the capture would see, and read again. A new
-                # dialogue replaces it with one command. The same page stays hidden.
-                self.scanned = False
-                self.compare = self.requested = True
+                # dialogue replaces it with one command. The same page stays hidden, unless it
+                # already was: then the command asks to see it.
+                self.compare = not self.hidden
+                self.scanned = self.hidden = False
+                self.requested = True
                 self.capture_epoch += 1
             elif self.scanned or self.enabled.is_set() or self.requested:
+                # In progress, a second command cancels it. After a failure, it tries again.
+                failed = self.scanned and self._phase == "failed"
                 self.scene.pause()
                 await self._interrupt()
                 self.can_snap = True
+                self.requested = failed
             else:
                 self.requested = True
         if self.requested and clear is True:
@@ -375,6 +399,15 @@ class Running:
         if not self.scanned and not self.enabled.is_set():
             self.message = "Waiting for the shortcut"
 
+    async def _toggle(self) -> None:
+        """Hide the page or show it again as it was, without a reading. Translate goes on."""
+        if self.scanned and self.scene.blocks.items:
+            self.hidden = not self.hidden
+        elif self.enabled.is_set() or self.requested:
+            self.scene.pause()
+            await self._interrupt()
+            self.can_snap = True
+
     async def _interrupt(self) -> None:
         self.capture_epoch += 1
         self.enabled.clear()
@@ -382,7 +415,7 @@ class Running:
             self.ocr.cancel()
         self.previous = None
         self.rechecks = 0
-        self.scanned = self.compare = self.can_snap = False
+        self.scanned = self.hidden = self.compare = self.can_snap = False
         self.requested = self.on_input
         self.next_read = self.replace_until = 0
         self.reschedule.set()
@@ -442,7 +475,11 @@ class Running:
                     self.finish("Translation stopped")
                     return ""
                 if PAUSE in events.actions:
-                    await self.suspend(not self.suspended)
+                    # Nothing is read in Manual without a command, so there is nothing to stop.
+                    if self.manual and not self.suspended:
+                        await self._toggle()
+                    else:
+                        await self.suspend(not self.suspended)
                     return ""
                 if self.suspended:
                     return ""
@@ -508,6 +545,7 @@ class Running:
         self.watchdog.cancel()
         self.worker.cancel()
         await asyncio.gather(self.watchdog, self.worker, return_exceptions=True)
+        self.last_page = None
         try:
             await self.scene.close()
             await self.capture.close()

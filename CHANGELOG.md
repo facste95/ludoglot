@@ -19,14 +19,24 @@ On Mac and Steam Deck:
 
 On Steam Deck:
 
-- **Five tabs in Quick Access.** Play, Screen, Keys, Model and Words keep session controls and settings separate. Each shortcut has one menu for presets and recording.
+- **Five tabs in Quick Access.** Play, Screen, Keys, Model and Words keep session controls and settings separate. Each shortcut has one menu for presets and recording, also for a keyboard or a mouse.
+- **Faster dialogue.** With the local model `Hy-MT3 1.8B`, Ludoglot now remembers the lines before instead of reading them again for each new one. The next lines of a dialogue can arrive in almost half the time.
 - **Shortcuts work in games.** Steam no longer reports buttons to plugins during a game, and hides the back buttons. Ludoglot now reads the controls of the Deck itself.
+- **Shortcuts can share a button.** **R4** can translate while **L4 + R4** hides. Before, the panel refused the longer combination, and the reason was out of sight at the bottom.
+- **Hide without stopping.** In **Manual**, **Hide/show** now only takes the translation off the screen and brings it back at once. **Translate** goes on working meanwhile. Before, it turned translation off until you pressed it again.
+- **Retry in one press.** In **Manual**, after a failed translation, pressing **Translate** once tries again. Before, it took two.
+- **The panel stays open.** With the current Steam, every drop-down menu closed Quick Access during a game, moved the focus and cancelled the recording of a shortcut. The menus of Ludoglot now open inside the panel, and **B** closes only the menu.
+- **Changes are saved at once.** They no longer wait for **Start**, and the panel opens again on the same tab, with the focus on it.
+- **API keys are hidden again.** The current Steam showed them as plain text in their field.
 - **Notices over the game.** A short line shows loading, the shortcut to press, reading, translating, no text and translation off.
+- **Closes at once.** When you update or remove the plugin, Decky Loader 4 could keep it busy and then end it by force after five seconds. It now closes in order, in a moment.
 - **Gentler screen reading.** Gamescope can crash when a reader connects or leaves. One connection now serves every session and is paused between readings. It no longer fills the system log.
 - **Choose an area on a picture of the game.** Move and resize with the D-pad or drag on the screen. A grid works when no picture is available.
 - **Downloads and online services work again.** With Decky Loader 4, every secure connection failed, because its Python did not find the certificates of SteamOS.
 - **Start works with the current Steam.** An update of Steam removed two functions that Ludoglot needed, so **Start** stayed blocked and most settings were hidden.
 - **Sleep and wake-up.** The session pauses when the Deck goes to sleep and goes on by itself when it wakes up.
+- **Saved glossary choice.** When you pick a glossary from another game, it stays selected after a restart.
+- **Lighter in automatic modes.** A still screen is no longer read again and again, leaving more processor for the game.
 - The installed models take much less space in the panel.
 - **Saved API keys.** Keys, and the address of a compatible server, stay after a restart and are shared by every game. They are in a file that only your user can open, without encryption.
 - **Translation cache.** **Keep on this Deck** reuses the translations of a game in later sessions. It is off at first.

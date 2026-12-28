@@ -1,14 +1,9 @@
-import {
-  ButtonItem,
-  DropdownItem,
-  PanelSection,
-  PanelSectionRow as Row,
-  TextField,
-} from "@decky/ui";
+import { ButtonItem, PanelSection, PanelSectionRow as Row, TextField } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { type Choice, choice, connectionOk, providers } from "./ai";
 import { type Catalog, names } from "./models";
 import { rpc } from "./rpc";
+import { Select } from "./select";
 
 type Props = {
   analysis?: boolean;
@@ -21,6 +16,8 @@ type Props = {
   unsaved: boolean;
 };
 
+/** The field of Steam gives these to its input. Its own option for passwords no longer hides them. */
+const secret = { type: "password", bShowCopyAction: false, bShowClearAction: true };
 const keyNote = (unsaved: boolean) =>
   unsaved
     ? "Could not save the key. It lasts until the plugin restarts."
@@ -53,7 +50,7 @@ export function Provider({ analysis, allowJoint, value, change, catalog, local, 
   return (
     <PanelSection title={analysis ? "Context analysis" : "Translation"}>
       <Row>
-        <DropdownItem
+        <Select
           label="Provider"
           selectedOption={value.provider}
           rgOptions={options.map(([data, label]) => ({ data, label }))}
@@ -62,7 +59,7 @@ export function Provider({ analysis, allowJoint, value, change, catalog, local, 
       </Row>
       {value.provider === "local" && (
         <Row>
-          <DropdownItem
+          <Select
             label={analysis ? "Context model" : "Local model"}
             selectedOption={value.model}
             rgOptions={localOptions.map((data) => ({
@@ -77,9 +74,7 @@ export function Provider({ analysis, allowJoint, value, change, catalog, local, 
         <Row>
           <TextField
             label="Cloud Translation API key"
-            bIsPassword
-            bShowCopyAction={false}
-            bShowClearAction
+            {...secret}
             description={`${keyNote(unsaved)} Google charges by character.`}
             value={value.token}
             onChange={(e) => change({ ...value, token: e.target.value.trim() })}
@@ -165,7 +160,7 @@ function Connection({ value, change, unsaved }: Pick<Props, "value" | "change" |
       )}
       {(cli || provider === "claude" || provider === "openai") && (
         <Row>
-          <DropdownItem
+          <Select
             label="Reasoning effort"
             selectedOption={value.effort || ""}
             rgOptions={levels.map((data) => ({
@@ -180,10 +175,8 @@ function Connection({ value, change, unsaved }: Pick<Props, "value" | "change" |
         <Row>
           <TextField
             label={custom ? "Optional token" : "API key"}
-            bIsPassword
+            {...secret}
             disabled={busy}
-            bShowCopyAction={false}
-            bShowClearAction
             description={keyNote(unsaved)}
             value={value.token}
             onChange={(e) => change({ ...value, token: e.target.value.trim() })}
@@ -207,7 +200,7 @@ function Connection({ value, change, unsaved }: Pick<Props, "value" | "change" |
       </Row>
       {models.length > 0 && (
         <Row>
-          <DropdownItem
+          <Select
             label="Model"
             disabled={busy}
             selectedOption={value.model}

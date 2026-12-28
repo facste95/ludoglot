@@ -1,6 +1,7 @@
-import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
+import { ButtonItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { readingPreset } from "./advanced";
 import { type AI, PRESETS, pace } from "./ai";
+import { Select } from "./select";
 import { type Settings, START_DELAY } from "./session";
 
 export function AreaSettings({
@@ -35,7 +36,7 @@ export function AreaSettings({
         </ButtonItem>
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem
+        <Select
           label="Reading preset"
           description={
             config.manual

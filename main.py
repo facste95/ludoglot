@@ -4,9 +4,12 @@ import asyncio
 import base64
 import errno
 import json
+import logging
 import os
+import signal
 import sqlite3
 import time
+from collections.abc import Awaitable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -29,15 +32,34 @@ from translate_game.storage import save_private
 from translate_game.supervisor import DEFAULTS, Running, Status, listen, settings
 from translate_game.translation_cache import attach, configure
 
+log = logging.getLogger("ludoglot")
 # The panel asks five times a second. A menu stops it, and the buttons pressed there do not count.
 LISTEN_SECONDS = 0.6
+
+
+def hang_up_with_decky(loop: asyncio.AbstractEventLoop) -> None:
+    """Stop listening to Decky as soon as it asks the plugin to close, with SIGTERM.
+
+    Decky 4.0.0 closes its end of the channel right after. The loop that reads the channel then
+    never waits again and keeps the processor: nothing else runs, until Decky kills the plugin.
+    """
+
+    def hang_up(*_: object) -> None:
+        for task in asyncio.all_tasks(loop):
+            if getattr(task.get_coro(), "__name__", "") == "_listen_for_method_call":
+                task.cancel()
+
+    # The handler of Decky is in asyncio, which is woken up in another way and still runs it.
+    # This one runs before, also when the loop is busy and both events are waiting for it.
+    if callable(signal.getsignal(signal.SIGTERM)):
+        signal.signal(signal.SIGTERM, hang_up)
 
 
 class Plugin:
     def __init__(self) -> None:
         self.running: Running | None = None
         self.screen = Screen()
-        self.recorder = Devices()
+        self.recorder = Devices(pads=pads)
         self.waiting: Devices | None = None  # For the shortcut that opens the panel.
         self.idle: asyncio.TimerHandle | None = None
         self.expiry: asyncio.TimerHandle | None = None
@@ -51,6 +73,7 @@ class Plugin:
         self.root.mkdir(parents=True, exist_ok=True)
         self.assets = Assets(Path(os.getenv("DECKY_PLUGIN_RUNTIME_DIR", folder)) / "assets")
         self.glossary = Glossary(self.root / "glossary")
+        hang_up_with_decky(asyncio.get_running_loop())
         self.ready = True
 
     async def available(self) -> bool:
@@ -145,27 +168,37 @@ class Plugin:
             if config["band"] != "custom":
                 config["band"] = "whole"
             language = config["target"] if target == "" else target
-            identity = app if glossary is None else glossary
+            identity = config.get("glossary", app) if glossary is None else glossary
             if type(identity) is not int or (identity and not valid_game(identity)):
                 return {}
             folder = self._folder(app) if identity else None
             options = recall(folder / "options.json" if folder else None)
             if options:
                 config["options"] = options
-            entries = self.glossary.profile(identity, language) if identity else {"rules": {}}
+            try:
+                entries = self.glossary.profile(identity, language) if identity else {"rules": {}}
+            except (OSError, ValueError):
+                if glossary is not None or identity == app:
+                    raise
+                # The damaged glossary of another game must not lock the profile of this one.
+                del config["glossary"]
+                entries = self.glossary.profile(app, language)
             return {"settings": config, **entries}
         except (OSError, ValueError, TypeError, KeyError):
             return {}
 
-    async def input_devices(self) -> list[str]:
-        if not self.ready or self._occupied():
-            return []
-        devices = Devices()
+    async def save_profile(self, app: int, config: Status) -> bool:
+        """Keep a change at once, so that it does not wait for Start."""
+        if not self.ready or not valid_game(app):
+            return False
         try:
-            devices.scan()
-            return devices.names
-        finally:
-            devices.close()
+            values = settings(config)
+            if options := config.get("options"):
+                remember(self._folder(app) / "options.json", options)
+            save_private(self.root / f"{app}.json", json.dumps(values))
+            return True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return False
 
     def _end_recording(self) -> None:
         self.recorder.close()
@@ -177,7 +210,7 @@ class Plugin:
         """Only return a completed chord, and only during an explicit recording."""
         if action == "begin" and self.ready and not self._occupied():
             self._end_recording()
-            self.recorder.scan()
+            self.recorder.refresh()
             self.expiry = asyncio.get_running_loop().call_later(10, self._end_recording)
             return None
         if action == "poll" and self.expiry:
@@ -242,7 +275,8 @@ class Plugin:
         if not run:
             return {"active": False, "suspended": False, "message": "", "text": ""}
         active = run.session.active
-        message = "Translation hidden" if active and run.suspended else run.message
+        hidden = active and (run.suspended or run.hidden)
+        message = "Translation hidden" if hidden else run.message
         if active and run.roles.warning:
             message = f"{run.roles.warning} · {message}"
         if active and run.warning:
@@ -252,7 +286,8 @@ class Plugin:
         except CliError as error:
             run.finish(str(error))
             return {"active": False, "suspended": False, "message": run.message, "text": ""}
-        if run.full and not run.replace_until and not (run.snapshot and run.scanned):
+        reading = run.full and not run.replace_until and not (run.snapshot and run.scanned)
+        if reading or run.hidden:
             info.pop("blocks", None)
         return {
             "active": active,
@@ -367,8 +402,17 @@ class Plugin:
         if not self.ready:
             return
         self.ready = False
+        self.assets.cancel()  # A download needs a moment to notice.
         try:
-            await self.stop()
+            await self._close("session", self.stop())
         finally:
-            await self.screen.close()
-            await self.assets.close()
+            await self._close("screen reader", self.screen.close())
+            await self._close("downloads", self.assets.close())
+
+    async def _close(self, name: str, closing: Awaitable[None]) -> None:
+        """Decky ends the plugin after five seconds. Its log tells which part was slow."""
+        started = time.monotonic()
+        try:
+            await closing
+        finally:
+            log.info("Closed %s in %.1f s", name, time.monotonic() - started)

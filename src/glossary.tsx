@@ -1,6 +1,5 @@
 import {
   ButtonItem,
-  DropdownItem,
   PanelSection,
   PanelSectionRow as Row,
   TextField,
@@ -9,6 +8,7 @@ import {
 import { useState } from "react";
 import { editRule, type Rules } from "./preferences";
 import { rpc } from "./rpc";
+import { Select } from "./select";
 import { currentGame } from "./steam";
 
 const groups = ["mine", "model", "proposals"] as const;
@@ -101,7 +101,7 @@ export function Glossary({
   return (
     <PanelSection title={`Glossary · ${target.toUpperCase()}`}>
       <Row>
-        <DropdownItem
+        <Select
           label="List"
           description={groups
             .filter((key) => key !== group && lists[key].length > 0)
@@ -118,7 +118,7 @@ export function Glossary({
         />
       </Row>
       <Row>
-        <DropdownItem
+        <Select
           label="Rule"
           disabled={busy}
           selectedOption={previous}

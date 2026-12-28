@@ -1,6 +1,7 @@
-import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow as Row } from "@decky/ui";
+import { ButtonItem, PanelSection, PanelSectionRow as Row } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { type Cache, rpc } from "./rpc";
+import { Select } from "./select";
 
 const limits = [
   { data: 0, label: "Session only" },
@@ -35,7 +36,7 @@ export function TranslationCache({ id }: { id: number }) {
   return (
     <PanelSection title="Translation cache">
       <Row>
-        <DropdownItem
+        <Select
           label="Keep on this Deck"
           description={
             failed

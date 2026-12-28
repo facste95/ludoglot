@@ -290,15 +290,21 @@ export const padCodes: Record<number, number> = {
   44: 548,
   45: 549,
 };
+/** The buttons of a pad from their Linux codes, or nothing for a keyboard or a mouse. */
+export function padButtons(codes: number[]) {
+  const known = Object.keys(padCodes).map(Number);
+  const found = codes.map((code) => known.find((button) => padCodes[button] === code));
+  return found.every((button) => button !== undefined) ? found : undefined;
+}
 function codes(value: Shortcut) {
   return typeof value === "object" && !Array.isArray(value)
     ? value.keys
     : steamKeys(value).map((k) => padCodes[k]);
 }
-/** With one combination inside another, the short one would answer before the long one. */
-export function overlapping(a: Shortcut, b: Shortcut) {
-  const [short, long] = [codes(a), codes(b)].sort((x, y) => x.length - y.length);
-  return short.length > 0 && short.every((k) => long.includes(k));
+/** Two actions can share a button, not the whole combination: the longer one goes first. */
+export function sameButtons(a: Shortcut, b: Shortcut) {
+  const [one, two] = [codes(a), codes(b)];
+  return one.length > 0 && one.length === two.length && one.every((k) => two.includes(k));
 }
 export type ShortcutAction = "shortcut" | "pauseShortcut" | "sessionShortcut";
 type Bindings = Partial<Record<ShortcutAction, Shortcut>> & {
@@ -306,7 +312,7 @@ type Bindings = Partial<Record<ShortcutAction, Shortcut>> & {
 };
 export function pauseBinding(config: Bindings): Shortcut {
   return (
-    config.pauseShortcut ?? (overlapping(config.shortcut ?? "upper", "lower") ? "upper" : "lower")
+    config.pauseShortcut ?? (sameButtons(config.shortcut ?? "upper", "lower") ? "upper" : "lower")
   );
 }
 export function binding(config: Bindings, action: ShortcutAction): Shortcut {
@@ -324,7 +330,11 @@ export function conflict(config: Bindings, action: ShortcutAction, device: boole
     },
   ]);
   const own = all.find((v) => v.name === action && v.device === device);
-  return own && all.find((v) => v !== own && overlapping(v.value, own.value))?.name;
+  const other = (one?: (typeof all)[number]) =>
+    one && all.find((v) => v !== one && sameButtons(v.value, one.value))?.name;
+  // Hide/show leaves its preset to Translate, and the one it moves to can be taken.
+  const pause = all.find((v) => v.name === "pauseShortcut" && !v.device);
+  return other(own) ?? (other(pause) && "pauseShortcut");
 }
 export const SHORTCUTS: { data: Shortcut; label: string; buttons: number[] }[] = [
   { data: "upper", label: "L4 + R4", buttons: [44, 45] },
@@ -337,16 +347,18 @@ export function notice(
   last: Stage | undefined,
   config: Bindings,
 ): { text: string; ms?: number } | undefined {
+  const label = (action: ShortcutAction) =>
+    steamKeys(binding(config, action))
+      .map((key) => buttons[key])
+      .join(" + ");
   switch (stage) {
     case "loading":
       return { text: "Ludoglot · Loading the model…" };
     case "ready": {
       // Hiding a translation is its own answer. Say it again only after a menu or a pause.
       if (last && last !== "loading" && last !== "off") return;
-      const label = steamKeys(binding(config, "shortcut"))
-        .map((key) => buttons[key])
-        .join(" + ");
-      return { text: label ? `${label} · Translate` : "Ready to translate", ms: 5000 };
+      const keys = label("shortcut");
+      return { text: keys ? `${keys} · Translate` : "Ready to translate", ms: 5000 };
     }
     case "reading":
       return { text: "Reading…" };
@@ -356,6 +368,10 @@ export function notice(
       return { text: "No text to translate", ms: 2500 };
     case "failed":
       return { text: "Translation failed. Open the panel for details.", ms: 5000 };
+    case "hidden": {
+      const keys = label("pauseShortcut");
+      return { text: keys ? `${keys} · Show again` : "Translation hidden", ms: 2500 };
+    }
     case "off":
       return { text: "Translation off", ms: 2500 };
     default:

@@ -2,8 +2,8 @@ import { useQuickAccessVisible } from "@decky/api";
 import {
   ButtonItem,
   DialogButton,
-  DropdownItem,
   Focusable,
+  NavEntryPositionPreferences,
   PanelSection,
   PanelSectionRow,
   ToggleField,
@@ -30,16 +30,18 @@ import { cancelArea, chooseArea, useEdit } from "./picker";
 import { canStart } from "./preferences";
 import { useConnections, useProfile } from "./profile";
 import { Provider } from "./provider";
+import { Select } from "./select";
 import { type Controller, lastReading } from "./session";
 import { Shortcuts } from "./shortcuts";
 import { currentGame, menuAvailable, overlayAvailable } from "./steam";
 
 declare const LUDOGLOT_VERSION: string;
 
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
 const languageOptions = (languages: Record<string, string>) =>
   Object.entries(languages).map(([data, label]) => ({
     data,
-    label: new Intl.DisplayNames(["en"], { type: "language" }).of(data) || label,
+    label: languageNames.of(data) || label,
   }));
 
 const GAME_POLL_MS = 500;
@@ -57,11 +59,19 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
   const { config, profile, error, change, retry, savedRules } = useProfile(
     controller,
     game.id,
-    visible && !session.active,
+    !session.active,
   );
   useEffect(() => {
+    if (visible && error) retry();
+  }, [visible]);
+  useEffect(() => {
     if (!visible) return;
-    const update = () => setGame(currentGame());
+    // The same object, while the game is the same, does not draw the panel again.
+    const update = () =>
+      setGame((old) => {
+        const next = currentGame();
+        return old.id === next.id && old.name === next.name ? old : next;
+      });
     update();
     const poll = setInterval(update, GAME_POLL_MS);
     return () => clearInterval(poll);
@@ -86,9 +96,6 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     ? tabs
     : tabs.filter((t) => t === "Play" || t === "Model");
   const tab = session.active || !available.includes(selected) ? "Play" : selected;
-  useEffect(() => {
-    if (session.active) open("Play");
-  }, [session.active]);
   useEffect(() => {
     if (error && draftArea) cancelArea();
   }, [error, draftArea]);
@@ -128,12 +135,14 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     revoke();
     const options = {
       ...opts,
-      [role]: { ...choice(value.provider, value.model), effort: value.effort },
+      // Exactly what is saved: typing a key must not look like a change.
+      [role]: { provider: value.provider, model: value.model, effort: value.effort ?? "" },
     };
     if (role === "translation" && remote !== (value.provider !== "local") && ai.timing) {
       options.timing = changeProvider(ai.timing, remote);
     }
     if (
+      opts.linked &&
       role === "translation" &&
       (value.provider === "google" || (value.provider === "local" && value.model !== "gemma4-e2b"))
     )
@@ -166,14 +175,14 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
     (m) => !catalog || !(m === "ocr-only" ? catalog.ocr?.installed : canStart(catalog, m)),
   );
   const installed = catalog && !catalog.busy && !missing.length;
-  const ready = !draftArea && !unavailable && !failure && profile && installed;
+  const ready = !draftArea && !unavailable && !failure && profile?.rules && installed;
   const supported = ready && canSend(ai);
   function status() {
     if (session.active) return session.message || "Translating";
     if (unavailable || error || failure) return unavailable || error || failure;
     if (catalog?.busy) return "Installing";
     if (!game.id) return "Open an offline game.";
-    if (!profile || !catalog) return "Loading…";
+    if (!profile?.rules || !catalog) return "Loading…";
     if (draftArea) return "Confirm or cancel the area in Screen.";
     if (conflict) return conflict;
     if (!allowJoint && ai.analysis.provider === "joint")
@@ -210,11 +219,14 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             <Focusable
               role="tablist"
               flow-children="horizontal"
+              // Enter at the open tab, not at the first.
+              navEntryPreferPosition={NavEntryPositionPreferences.PREFERRED_CHILD}
               style={{ display: "flex", gap: 2, width: "100%" }}
             >
               {available.map((name) => (
                 <DialogButton
                   key={name}
+                  preferredFocus={tab === name}
                   {...{ role: "tab", "aria-selected": tab === name }}
                   style={{
                     flex: "1 1 auto",
@@ -234,6 +246,11 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             </Focusable>
           </PanelSectionRow>
         )}
+        {!session.active && game.id && controller.unsaved.has(game.id) && (
+          <PanelSectionRow>
+            <div role="alert">Could not save the last change. It lasts until Steam restarts.</div>
+          </PanelSectionRow>
+        )}
         {tab === "Play" && !game.id && !session.active && (
           <PanelSectionRow>
             Open an offline game to choose its settings. You can install local models in Model.
@@ -244,7 +261,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
             {profile && catalog && (
               <>
                 <PanelSectionRow>
-                  <DropdownItem
+                  <Select
                     label="Source language"
                     selectedOption={config.source}
                     rgOptions={languageOptions(catalog.sources)}
@@ -255,7 +272,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                   />
                 </PanelSectionRow>
                 <PanelSectionRow>
-                  <DropdownItem
+                  <Select
                     label="Translate to"
                     selectedOption={config.target}
                     rgOptions={languageOptions(catalog.targets)}
@@ -284,7 +301,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 <div role="status">{outcome}</div>
               </PanelSectionRow>
             )}
-            {session.active && (
+            {session.active && (!controller.settings.manual || session.suspended) && (
               <PanelSectionRow>
                 <ButtonItem onClick={() => void controller.suspend(!session.suspended)}>
                   {session.suspended ? "Show translation" : "Hide translation"}
@@ -426,7 +443,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                     <PanelSection>
                       {google && (
                         <PanelSectionRow>
-                          <DropdownItem
+                          <Select
                             label="Character limit per session"
                             description="Counts attempted characters from Start to Stop. Google's monthly usage is separate."
                             selectedOption={ai.googleLimit}
@@ -490,7 +507,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
                 })}
               <PanelSection>
                 <PanelSectionRow>
-                  <DropdownItem
+                  <Select
                     label="Local catalog"
                     selectedOption={downloadModel}
                     rgOptions={Object.keys({
@@ -516,7 +533,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               <PanelSection>
                 {game.id && profile && (
                   <PanelSectionRow>
-                    <DropdownItem
+                    <Select
                       label="Glossary profile"
                       selectedOption={config.glossary ?? game.id}
                       rgOptions={[
@@ -537,7 +554,7 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
               {config.glossary !== 0 && (
                 <TranslationCache key={`cache-${profile.id}`} id={profile.id} />
               )}
-              {game.id && config.glossary !== 0 ? (
+              {game.id && config.glossary !== 0 && profile.rules ? (
                 <Glossary
                   key={[game.id, config.glossary ?? game.id, config.target].join("-")}
                   automatic={profile.automatic}

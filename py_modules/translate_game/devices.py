@@ -87,6 +87,8 @@ class _Device:
     name: str
     inode: int
     held: set[int] = field(default_factory=set)
+    # Complete combinations that a longer one contains, until a button goes up.
+    waiting: dict[str, tuple[int, ...]] = field(default_factory=dict)
     tail: bytes = b""
     pad: bool = False
     pressed: int | None = None
@@ -125,6 +127,7 @@ class Devices:
         self._drainer: asyncio.Task[None] | None = None
         self._open: dict[Path, _Device] = {}
         self._recording: _Device | None = None
+        self._chord: set[int] = set()
 
     @property
     def names(self) -> list[str]:
@@ -134,6 +137,7 @@ class Devices:
         device = self._open.pop(path)
         if self._recording is device:
             self._recording = None
+            self._chord.clear()
         os.close(device.fd)
 
     def close(self) -> None:
@@ -172,7 +176,7 @@ class Devices:
         found = {}
         try:
             pads = set(self._pads())
-            for path in (*self.root.glob("event[0-9]*"), *pads):
+            for path in (*pads, *self.root.glob("event[0-9]*")):
                 try:
                     found[path] = path.stat().st_ino
                 except OSError:
@@ -231,44 +235,85 @@ class Devices:
         """Between polls retain only the buttons of configured shortcuts.
 
         Each action can have several combinations, for example one of a keyboard and one of a pad.
+        When a longer combination contains another, the short one answers on release, and only if
+        the long one was not completed.
         """
         result = Input()
         now = time.monotonic()
-        used = {code for chords in shortcuts.values() for chord in chords for code in chord}
+        chosen = [(action, chord) for action, chords in shortcuts.items() for chord in chords]
+        used = {code for _, chord in chosen for code in chord}
+
+        def answer(device: _Device, action: str) -> None:
+            if self._echo(device, action, now):
+                return
+            self._fired[action] = now, device.pad
+            result.actions.add(action)
+
         for device, code, down in self._events():
             if not allowed(code):
                 continue
             if not down:
                 device.held.discard(code)
+                for action, chord in list(device.waiting.items()):
+                    if code in chord:
+                        del device.waiting[action]
+                        if action in shortcuts:
+                            answer(device, action)
                 continue
             if code in device.held:
                 continue
             if count:
                 result.presses += 1
-            if code in used:
-                device.held.add(code)
-                for action, chords in shortcuts.items():
-                    if not any(code in c and device.held.issuperset(c) for c in chords):
-                        continue
-                    fired, by_pad = self._fired.get(action, (0.0, device.pad))
-                    if by_pad == device.pad or now - fired >= ECHO_SECONDS:
-                        self._fired[action] = now, device.pad
-                        result.actions.add(action)
+            if code not in used:
+                continue
+            device.held.add(code)
+            complete = [(a, c) for a, c in chosen if code in c and device.held.issuperset(c)]
+            for action, chord in complete:
+                if any(set(chord) < set(other) for _, other in complete):
+                    continue
+                if self._echo(device, action, now):
+                    continue
+                # Also while this one waits: only the longest one can answer on release.
+                for inner, short in chosen:
+                    if inner != action and set(short) < set(chord):
+                        self._replace(inner, device.pad, now)
+                if any(set(chord) < set(other) for _, other in chosen):
+                    device.waiting[action] = chord
+                    # Its echo comes now, also as a key chosen in Steam, and not on release.
+                    self._fired[action] = now, device.pad
+                    continue
+                answer(device, action)
         return result
 
+    def _echo(self, device: _Device, action: str, now: float) -> bool:
+        """Whether this press is the one that the pad, or its copy, has just reported."""
+        fired, by_pad = self._fired.get(action, (0.0, device.pad))
+        return by_pad != device.pad and now - fired < ECHO_SECONDS
+
+    def _replace(self, action: str, by_pad: bool, now: float) -> None:
+        """A longer combination answers for this one, also on the copy of the pad."""
+        self._fired[action] = now, by_pad
+        for device in self._open.values():
+            device.waiting.pop(action, None)
+
     def record(self) -> list[int] | None:
-        """Finish on first release. An invalid chord returns no codes."""
+        """Finish on first release. Too many buttons return no codes."""
         for device, code, down in self._events():
-            if down and not self._recording:
+            if not allowed(code):
+                continue
+            # Steam repeats the buttons of the pad on devices of its own, without the back ones.
+            if down and (not self._recording or (device.pad and not self._recording.pad)):
                 self._recording = device
+                self._chord.clear()
             if device is not self._recording:
                 continue
             if down:
-                device.held.add(code)
-                if not allowed(code) or len(device.held) > MAX_KEYS:
+                self._chord.add(code)
+                if len(self._chord) > MAX_KEYS:
                     self.close()
                     return []
-            elif code in device.held:
+            elif code in self._chord:
+                chord = sorted(self._chord)
                 self.close()
-                return sorted(device.held)
+                return chord
         return None

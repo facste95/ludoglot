@@ -10,15 +10,27 @@ import { currentGame } from "./steam";
 type Profile = {
   id: number;
   settings: Settings;
-  rules: Rules;
+  /** Missing while the ones of another language or glossary are being read. */
+  rules?: Rules;
   automatic?: string[];
 };
+
+/** Every change is used at once and saved at once. "No profile" leaves nothing on the disk. */
+export async function keep(controller: Controller, id: number, settings: Settings) {
+  controller.drafts.set(id, settings);
+  controller.unsaved.delete(id);
+  if (settings.glossary === 0) return;
+  const saved = await rpc("save_profile", id, settings).catch(() => false);
+  // A later change has its own answer.
+  if (!saved && controller.drafts.get(id) === settings) controller.unsaved.add(id);
+}
 
 /** The saved settings and rules of a game, with the changes not started yet. */
 export function useProfile(controller: Controller, id: number | null, enabled: boolean) {
   const [loaded, setLoaded] = useState<Profile>();
   const [error, setError] = useState("");
   const [revision, reload] = useState(0);
+  const [, redraw] = useState(0);
   const retry = () => reload((n) => n + 1);
   // A single snapshot owns the settings and rules. Never combine different games or languages.
   const profile =
@@ -26,20 +38,22 @@ export function useProfile(controller: Controller, id: number | null, enabled: b
       ? { ...loaded, settings: controller.drafts.get(loaded.id) ?? loaded.settings }
       : undefined;
   useEffect(() => {
-    setLoaded(undefined);
     setError("");
-    if (!enabled || !id) return;
+    if (!enabled || !id) return setLoaded(undefined);
     const draft = controller.drafts.get(id);
     let stale = false;
+    const fail = (message: string) => {
+      setLoaded(undefined);
+      setError(message);
+    };
     void Promise.all([
       controller.available(),
-      rpc("profile", id, draft?.target ?? "", draft?.glossary ?? id),
+      rpc("profile", id, draft?.target ?? "", draft?.glossary),
     ])
       .then(([available, next]) => {
         if (stale) return;
         if (!available || !next?.settings) {
-          setError(available ? "Profile unavailable." : "Local service unavailable.");
-          return;
+          return fail(available ? "Profile unavailable." : "Local service unavailable.");
         }
         const saved = draft ?? next.settings;
         const settings: Settings = {
@@ -55,7 +69,7 @@ export function useProfile(controller: Controller, id: number | null, enabled: b
         });
       })
       .catch(() => {
-        if (!stale) setError("Profile unavailable.");
+        if (!stale) fail("Profile unavailable.");
       });
     return () => {
       stale = true;
@@ -65,11 +79,15 @@ export function useProfile(controller: Controller, id: number | null, enabled: b
     if (!id || !profile || currentGame().id !== id) return;
     const value = { ...profile.settings, ...next };
     value.position = overlayPosition(value.band, value.position);
-    controller.drafts.set(id, value);
-    if (value.target === profile.settings.target && value.glossary === profile.settings.glossary)
-      setLoaded({ ...profile, settings: value });
+    // The key of a service is not in the profile, so typing it changes nothing here.
+    if (JSON.stringify(value) === JSON.stringify(profile.settings)) return;
+    void keep(controller, id, value).then(() => redraw((n) => n + 1));
+    const { target, glossary } = profile.settings;
+    if (value.target === target && value.glossary === glossary)
+      setLoaded((old) => (old?.id === id ? { ...old, settings: value } : old));
     else {
-      setLoaded(undefined);
+      // The panel stays as it is. Only the rules belong to the language and to the glossary.
+      setLoaded({ id, settings: value });
       retry();
     }
   }

@@ -298,8 +298,16 @@ import AppKit
     let longest = zones.indices.max { rowCount(members[$0]) < rowCount(members[$1]) } ?? 0
     let count = CGFloat(rowCount(members[longest]))
     let distance = count > 1 ? (zones[longest].height - lines[longest]) / (count - 1) : 0
+    // The search below asks for the same few sizes many times, and each layout is slow.
+    var singles: [[CGFloat]: CGFloat] = [:]
+    var rows: [[CGFloat]: CGFloat] = [:]
     func single(_ i: Int, _ scale: CGFloat) -> CGFloat {
-      Self.height(attributed("X", style: styles[i], on: background, size: points(i, scale), align: "left"), width: 1000)
+      let key = [CGFloat(i), scale]
+      if let known = singles[key] { return known }
+      let height = Self.height(
+        attributed("X", style: styles[i], on: background, size: points(i, scale), align: "left"), width: 1000)
+      singles[key] = height
+      return height
     }
     func line(_ i: Int, _ scale: CGFloat, _ pitch: CGFloat) -> CGFloat {
       // A title in a larger font keeps its own height.
@@ -311,8 +319,12 @@ import AppKit
       max(single(i, scale), min(lines[i], line(i, scale, pitch)))
     }
     func measure(_ i: Int, _ scale: CGFloat, _ pitch: CGFloat) -> CGFloat {
-      let rows = max(1, (Self.height(content(i, scale), width: zones[i].width) / single(i, scale)).rounded())
-      return (rows - 1) * line(i, scale, pitch) + first(i, scale, pitch)
+      let key = [CGFloat(i), scale]
+      let count =
+        rows[key]
+        ?? max(1, (Self.height(content(i, scale), width: zones[i].width) / single(i, scale)).rounded())
+      rows[key] = count
+      return (count - 1) * line(i, scale, pitch) + first(i, scale, pitch)
     }
     let (stack, pitch) = Self.even(
       zones, top: area.minY + 2, limit: bottom, slack: max(lines[longest], distance) * 0.5, smallest: smallest,

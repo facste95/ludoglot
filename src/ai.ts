@@ -5,6 +5,8 @@ export type Choice = {
   token: string;
   base: string;
 };
+/** What a profile remembers of a service: never its key. */
+export type Saved = Pick<Choice, "provider" | "model" | "effort">;
 export type AI = {
   linked?: boolean;
   googleLimit?: number;

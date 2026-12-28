@@ -185,7 +185,7 @@ class Roles:
         self.checked = self.corrected = 0
         self.asked = False  # A reading made by the user does not wait for the next interval.
         # Replaces a translation on screen with its corrected version.
-        self.revised: Callable[[str, str], None] | None = None
+        self.revised: Callable[[dict[str, str]], None] | None = None
         self.suggestions = self.story.suggestions
         self.warning = ""
         self._generation = 0
@@ -636,14 +636,16 @@ class Roles:
                 return
             if generation != self._generation:
                 return
+            checked: dict[str, str] = {}
             for text, draft in page.items():
                 # Meanwhile the text may have been translated again.
                 if self._drafts.get(text) == draft:
                     del self._drafts[text]
-                    self.checked += 1
-                    self.corrected += better.get(text, draft) != draft
-                    if self.revised:
-                        self.revised(text, better.get(text, draft))
+                    checked[text] = better.get(text, draft)
+                    self.corrected += checked[text] != draft
+            self.checked += len(checked)
+            if self.revised:
+                self.revised(checked)
 
     async def _corrections(self, page: dict[str, str]) -> dict[str, str]:
         rules = self.rules.copy()

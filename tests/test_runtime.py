@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from translate_game.runtime import LocalRuntime
 
@@ -18,6 +19,7 @@ def option(name):
 
 model = Path(option("-m"))
 model.with_suffix(".pid").write_text(str(os.getpid()))
+model.with_suffix(".args").write_text(" ".join(sys.argv))
 if model.name == "broken.gguf":
     sys.exit(1)
 sock = Path(option("--host"))
@@ -101,6 +103,19 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
                 await runtime.close()
                 await runtime.close()
                 self.assert_reaped(f"{name}.pid")
+
+    async def test_only_one_dialogue_at_a_time_reuses_the_lines_before_it(self) -> None:
+        # With more slots the lines of a dialogue are spread among them.
+        for name, slots, reused in (("hy-mt3", 1, True), ("hy-mt3", 4, False), ("qwen3", 1, False)):
+            with (
+                self.subTest(model=name, slots=slots),
+                patch("translate_game.runtime.HY_SLOTS", slots),
+            ):
+                runtime = self.runtime(name)
+                await asyncio.wait_for(runtime.start(), 5)
+                arguments = (self.root / f"{name}.args").read_text()
+                self.assertEqual("--cache-reuse 32" in arguments, reused)
+                await runtime.close()
 
     async def test_failed_load_is_reported_and_reaped(self) -> None:
         runtime = self.runtime("broken")
