@@ -1,4 +1,8 @@
-"""One llama-server process per instance, reachable only through a private Unix socket."""
+"""One llama-server process per instance, reachable only through a private Unix socket.
+
+Python has no Unix sockets on Windows. There the server listens on the loopback address, so its
+random key is what keeps the other programs out.
+"""
 
 import asyncio
 import json
@@ -6,6 +10,7 @@ import math
 import os
 import re
 import secrets
+import socket
 import sys
 from asyncio.subprocess import DEVNULL, Process
 from contextlib import suppress
@@ -36,6 +41,9 @@ GROUP_SPLIT_MIN = 6
 HTTP_OK = (b"HTTP/1.0 200", b"HTTP/1.1 200")
 # The kernel kills the server if the plugin dies without closing it. Linux only.
 DIE_WITH_PARENT = ["/usr/bin/setpriv", "--pdeathsig", "KILL"]
+WINDOWS = sys.platform == "win32"
+LOOPBACK = "127.0.0.1"
+NO_WINDOW = 0x08000000  # subprocess.CREATE_NO_WINDOW, which exists only on Windows.
 
 # Common game and hardware acronyms that should stay uppercase when normalizing all-caps menus.
 # fmt: off
@@ -246,6 +254,27 @@ def _plan_chunks(sources: list[str], slots: int, busy: int = 0) -> list[list[str
     return chunks
 
 
+def _free_port() -> int:
+    """Ask the system for a free port. If another program takes it first, the server ends."""
+    with socket.socket() as probe:
+        probe.bind((LOOPBACK, 0))
+        port: int = probe.getsockname()[1]
+        return port
+
+
+def _server_env(folder: Path) -> dict[str, str]:
+    """No inherited loader libraries or LLAMA_ARG_* options, and an empty config folder.
+
+    The user's llama config could enable remote access.
+    """
+    env = {"PATH": os.defpath, "XDG_CONFIG_HOME": str(folder)}
+    if WINDOWS:
+        # Without the system folder, Windows opens no socket and finds no graphics driver.
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        env |= dict.fromkeys(("APPDATA", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"), str(folder))
+    return env
+
+
 class LocalRuntime:
     """Closing is final: use a new instance to load a model again."""
 
@@ -257,6 +286,7 @@ class LocalRuntime:
         self._process: Process | None = None
         self._private: TemporaryDirectory[str] | None = None
         self._socket = Path()
+        self._port = 0  # Only on Windows, in place of the socket.
         self._closed = False
         self._lock = asyncio.Lock()
         self._inflight = 0
@@ -466,15 +496,15 @@ class LocalRuntime:
         self._private = TemporaryDirectory()
         folder = Path(self._private.name)
         self._socket = folder / "llama.sock"
+        self._port = _free_port() if WINDOWS else 0
         key_file = folder / "key"
         try:
             key_file.touch(mode=0o600)
             key_file.write_text(self._key)
             self._process = await asyncio.create_subprocess_exec(
                 *self._command(key_file),
-                # No inherited loader libraries or LLAMA_ARG_* options, and an empty
-                # config folder: the user's llama config could enable remote access.
-                env={"PATH": os.defpath, "XDG_CONFIG_HOME": str(folder)},
+                env=_server_env(folder),
+                creationflags=NO_WINDOW if WINDOWS else 0,
                 stdin=DEVNULL,
                 stdout=DEVNULL,
                 stderr=DEVNULL,
@@ -488,7 +518,11 @@ class LocalRuntime:
     def _command(self, key_file: Path) -> list[str]:
         command = DIE_WITH_PARENT.copy() if sys.platform == "linux" else []
         command += [str(self._server), "-m", str(self._model)]
-        command += ["--host", str(self._socket), "--api-key-file", str(key_file)]
+        if WINDOWS:
+            command += ["--host", LOOPBACK, "--port", str(self._port)]
+        else:
+            command += ["--host", str(self._socket)]
+        command += ["--api-key-file", str(key_file)]
         command += ["--offline", "--no-ui", "--no-slots", "--log-disable"]
         slots = HY_SLOTS if self._model_id == "hy-mt3" else 1
         command += [
@@ -526,7 +560,10 @@ class LocalRuntime:
             f"Authorization: Bearer {self._key}\r\nContent-Type: application/json\r\n"
             f"Content-Length: {len(payload)}\r\n\r\n"
         )
-        reader, writer = await asyncio.open_unix_connection(self._socket)
+        if WINDOWS:
+            reader, writer = await asyncio.open_connection(LOOPBACK, self._port)
+        else:
+            reader, writer = await asyncio.open_unix_connection(self._socket)
         try:
             writer.write(head.encode() + payload)
             await writer.drain()

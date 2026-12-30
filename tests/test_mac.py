@@ -2,6 +2,8 @@
 
 import asyncio
 import io
+import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -9,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from macos.bridge import Bridge
+from desktop.bridge import Bridge
 
 TIMEOUT = 5  # Only bounds a failing test. No assertion depends on elapsed time.
 SETTLE_STEPS = 10
@@ -276,13 +278,12 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_pipe_correlates_replies_and_exits_on_eof_or_signal(self) -> None:
         import json
-        import os
-        import sys
 
-        for send_signal in (False, True):
+        # Windows has no signal that asks a program to end.
+        for send_signal in (False,) if sys.platform == "win32" else (False, True):
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
-                "macos/bridge.py",
+                "desktop/bridge.py",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 env={**os.environ, "HOME": str(self.folder), "PYTHONPATH": "py_modules"},
@@ -304,12 +305,9 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                     await process.wait()
 
     async def test_a_message_over_the_limit_ends_the_engine(self) -> None:
-        import os
-        import sys
-
         process = await asyncio.create_subprocess_exec(
             sys.executable,
-            "macos/bridge.py",
+            "desktop/bridge.py",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             env={**os.environ, "HOME": str(self.folder), "PYTHONPATH": "py_modules"},

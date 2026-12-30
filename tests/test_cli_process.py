@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
+from support import needs_unix
 from translate_game import cli
 from translate_game.cli import Cli
 from translate_game.providers import MAX_REPLY
@@ -58,6 +59,7 @@ def alive(pid: int) -> bool:
     return True
 
 
+@needs_unix
 class TestCliProcess(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temporary = TemporaryDirectory()

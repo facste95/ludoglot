@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from support import needs_unix
 from translate_game.live import recognize
 from translate_game.ocr_image import double, flatten, prepare, restore
 from translate_game.region import lines
@@ -85,6 +86,7 @@ class RestoreTest(unittest.TestCase):
         self.assertEqual(restore(""), "")
 
 
+@needs_unix
 class RecognizeTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_page_is_read_enlarged_and_a_band_as_it_is(self) -> None:
         reader = f"""#!{sys.executable}

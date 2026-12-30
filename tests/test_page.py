@@ -5,15 +5,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from support import settled
+from support import needs_unix, settled
 from translate_game.assets import Paths
 from translate_game.roles import Roles
 from translate_game.scene import Scene
 
-from macos.bridge import Bridge
+from desktop.bridge import Bridge
 
 
 class PageTest(unittest.IsolatedAsyncioTestCase):
+    @needs_unix
     async def test_missing_cli_stops_before_reading_any_text(self) -> None:
         with tempfile.TemporaryDirectory() as name, patch("translate_game.cli.FOLDERS", ()):
             bridge = Bridge(Path(name), Path("unused"))

@@ -1,14 +1,20 @@
-"""Private JSON-lines channel between the native window and the shared engine."""
+"""Private JSON-lines channel between the native window and the shared engine.
+
+The Mac and the Windows app start this same file as a child process.
+"""
 
 import asyncio
 import hashlib
 import json
+import os
 import signal
 import sqlite3
 import sys
+from collections.abc import Callable
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from typing import Any
 
 if __name__ == "__main__":
@@ -25,6 +31,7 @@ from translate_game.scene import Scene
 from translate_game.translation_cache import attach, configure
 
 Message = dict[str, Any]
+CHUNK = 64 * 1024
 
 
 class Bridge:
@@ -251,16 +258,45 @@ def answer(request: int | None, reply: Message) -> None:
     print(json.dumps({"id": request, **reply}), flush=True)
 
 
-async def run() -> None:
-    root = Path.home() / "Library/Application Support/TranslateGame"
-    engine = Path(__file__).resolve().parent / "engine/llama-server"
-    bridge = Bridge(root, engine)
+def places(system: str) -> tuple[Path, Path]:
+    """The folder of the data and the engine that comes with the app."""
+    bundled = Path(__file__).resolve().parent / "engine"
+    if system == "win32":
+        return Path(os.environ["LOCALAPPDATA"]) / "Ludoglot", bundled / "llama-server.exe"
+    # The first name of the project, so that models and profiles stay where they were.
+    return Path.home() / "Library/Application Support/TranslateGame", bundled / "llama-server"
+
+
+def pump(fd: int, reader: asyncio.StreamReader, loop: asyncio.AbstractEventLoop) -> None:
+    """Read the commands in a thread.
+
+    Windows has no asynchronous reads on the pipe that another program gives to a new process.
+    """
+    # The loop can be closed while a read is waiting. Nobody needs those bytes any more.
+    with suppress(RuntimeError):
+        # Not sys.stdin: its lock would stop Python from exiting during a read.
+        while chunk := os.read(fd, CHUNK):
+            loop.call_soon_threadsafe(reader.feed_data, chunk)
+        loop.call_soon_threadsafe(reader.feed_eof)
+
+
+async def commands(reader: asyncio.StreamReader) -> Callable[[], None]:
+    """Fill the reader with the commands of the app. The result stops doing it."""
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=6 * 1024 * 1024)
+    if sys.platform == "win32":
+        Thread(target=pump, args=(sys.stdin.fileno(), reader, loop), daemon=True).start()
+        return lambda: None
     transport, _ = await loop.connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
     )
     loop.add_signal_handler(signal.SIGTERM, transport.close)
+    return transport.close
+
+
+async def run() -> None:
+    bridge = Bridge(*places(sys.platform))
+    reader = asyncio.StreamReader(limit=6 * 1024 * 1024)
+    disconnect = await commands(reader)
 
     async def respond(msg: Message) -> None:
         answer(msg["id"], await bridge.handle(msg))
@@ -295,7 +331,7 @@ async def run() -> None:
                 await respond(msg)
             del msg, raw
     finally:
-        transport.close()
+        disconnect()
         if listing:
             listing.cancel()
             await asyncio.gather(listing, return_exceptions=True)

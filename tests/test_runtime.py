@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from support import needs_unix
 from translate_game.runtime import LocalRuntime
 
 SERVER = r"""#!/usr/bin/env python3
@@ -64,6 +65,7 @@ socketserver.UnixStreamServer(str(sock), Handler).serve_forever()
 """
 
 
+@needs_unix
 class RuntimeTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()

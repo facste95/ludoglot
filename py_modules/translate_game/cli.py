@@ -110,6 +110,10 @@ async def _diagnostic(stream: asyncio.StreamReader | None, tail: bytearray) -> N
 
 
 def _program(name: str) -> Path:
+    if sys.platform == "win32":
+        # These folders do not exist there, and any user could create them. Ending the whole
+        # process group needs another way too.
+        raise CliError("Codex and Claude Code are not available on Windows yet")
     for folder in FOLDERS:
         path = folder / name
         if path.is_file() and os.access(path, os.X_OK):

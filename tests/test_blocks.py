@@ -295,7 +295,7 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         self.confirm(blocks, block(KEYS, TOP), block(DOOR, BOTTOM))
         await self.shown(blocks, translated(KEYS, TOP), translated(DOOR, BOTTOM))
         # The event loop may wake a moment before the requested time.
-        self.assertGreaterEqual(self.starts[1] - self.starts[0], SHORT * 0.9)
+        self.assertGreaterEqual(self.starts[1] - self.starts[0], SHORT * 0.9 - 1e-6)
 
     async def test_manual_retries_only_the_failed_label(self) -> None:
         async def translate(text: str) -> str:

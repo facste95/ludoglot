@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+from support import needs_unix
 from translate_game.live import Live, recognize
 
 TIMEOUT = 5  # Only bounds a failing test. No assertion depends on elapsed time.
@@ -271,6 +272,7 @@ elif pixels == b"HANG":
 """
 
 
+@needs_unix
 class RecognizeTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()

@@ -7,6 +7,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
+from support import needs_unix
 from translate_game.live import Live, recognize
 
 TIMEOUT = 5  # Only bounds a failing test.
@@ -203,6 +204,7 @@ class PacingTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: live.text == "new")
 
 
+@needs_unix
 class RecognizeTimeoutTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_session_can_shorten_the_reading_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

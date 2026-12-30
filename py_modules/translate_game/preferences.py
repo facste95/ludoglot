@@ -142,7 +142,7 @@ def recall(path: Path | None) -> dict[str, Any]:
     if not path:
         return {}
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         return _public(data) if isinstance(data, dict) else {}
     except (OSError, ValueError, RecursionError):
         return {}

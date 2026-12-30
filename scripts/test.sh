@@ -2,12 +2,19 @@
 # Run the Python tests in groups at the same time, then on their own the ones that measure time.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-export PYTHONPATH=py_modules:tests
+export PYTHONPATH=py_modules:tests:.
+deck=
+if [[ ${OS:-} == Windows_NT ]]; then
+    export PYTHONPATH='py_modules;tests;.' PYTHONUTF8=1
+    # The Steam Deck plugin, its package and its controls need modules that only Unix has.
+    deck=$(grep -lE '^from main |translate_game\.(devices|capture|screen_reader|supervisor|pad) |^ARCHIVE' tests/test*.py)
+fi
 groups=("" "" "" "")
 timed=()
 i=0
 # From the largest file to the smallest, so that the groups take a similar time.
 for file in $(ls -S tests/test*.py); do
+    if [[ $deck == *"$file"* ]]; then continue; fi
     name=$(basename "$file" .py)
     if [[ $name == *_performance ]]; then
         timed+=("$name")

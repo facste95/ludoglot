@@ -10,7 +10,7 @@ from translate_game.live import MAX_BLOCKS, Blocks
 from translate_game.runtime import LocalRuntime
 from translate_game.translation_cache import TranslationCache, configure
 
-from macos.bridge import Bridge
+from desktop.bridge import Bridge
 
 AI: dict[str, Any] = {
     "translation": {"provider": "openai", "model": "small", "token": "fake-private-key"},

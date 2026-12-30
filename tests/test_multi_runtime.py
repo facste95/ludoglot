@@ -14,6 +14,7 @@ from typing import Any
 from unittest import mock
 from urllib.error import URLError
 
+from support import needs_unix
 from translate_game import catalog
 from translate_game.assets import Assets, Paths
 from translate_game.catalog import Artifact
@@ -200,6 +201,7 @@ socketserver.UnixStreamServer(sys.argv[sys.argv.index("--host") + 1], Handler).s
 """
 
 
+@needs_unix
 class ServerTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()

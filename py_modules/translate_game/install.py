@@ -17,6 +17,7 @@ from typing import BinaryIO, cast
 from urllib.request import urlopen
 
 from .catalog import Artifact
+from .storage import put
 from .tls import context
 
 CHUNK = 512 * 1024
@@ -69,7 +70,7 @@ class Installer:
             try:
                 self._download(item, partial, cancel, progress)
                 _check(cancel)
-                partial.replace(path)
+                put(partial, path)
             except (OSError, HTTPException) as exc:
                 _check(cancel)
                 raise OSError("Download interrupted") from exc

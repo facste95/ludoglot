@@ -13,7 +13,7 @@ from unittest import mock
 from test_service import BEAT, GAME, PAGE, PATIENCE, Deck, FakeCapture, FakeRuntime
 from translate_game.live import MAX_BLOCKS
 
-from macos.bridge import Bridge
+from desktop.bridge import Bridge
 from main import Plugin
 
 SETTLE_STEPS = 20

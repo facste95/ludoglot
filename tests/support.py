@@ -1,8 +1,13 @@
 """Helpers shared by the tests."""
 
 import asyncio
+import sys
+import unittest
 
 from translate_game.live import Blocks
+
+# Scripts used as programs, signals, process groups and links that need no permission.
+needs_unix = unittest.skipIf(sys.platform == "win32", "Needs Linux or macOS")
 
 
 async def settled(blocks: Blocks) -> None:
