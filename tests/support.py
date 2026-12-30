@@ -18,3 +18,15 @@ async def settled(blocks: Blocks) -> None:
         else:
             await asyncio.sleep(0.01)
         await asyncio.sleep(0)
+
+
+class Awake:
+    """What a session asks of a local model that never rests."""
+
+    asleep = waking = False
+
+    def touch(self) -> None:
+        pass
+
+    async def rest(self) -> None:
+        pass

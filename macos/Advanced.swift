@@ -7,13 +7,20 @@ struct BaseStyle: Equatable {
   var font = "sans"
   /// Zero follows the size of the original text.
   var size = 0
+  var scale = 100
 
   init(_ data: Message = [:]) {
     color = data["color"] as? String
     background = data["background"] as? String
     opacity = max(0, min(100, data["opacity"] as? Int ?? 100))
-    font = data["font"] as? String ?? "sans"
-    size = data["size"] as? Int ?? 0
+    if let name = data["font"] as? String, ["serif", "mono", "legible"].contains(name) {
+      font = name
+    }
+    if let fixed = data["size"] as? Int, (8...80).contains(fixed) {
+      size = fixed
+    } else if let percent = data["scale"] as? Int, (101...200).contains(percent) {
+      scale = percent
+    }
   }
 
   var json: Message {
@@ -22,7 +29,11 @@ struct BaseStyle: Equatable {
     if let background { values["background"] = background }
     if opacity < 100 { values["opacity"] = opacity }
     if font != "sans" { values["font"] = font }
-    if size > 0 { values["size"] = size }
+    if size > 0 {
+      values["size"] = size
+    } else if (101...200).contains(scale) {
+      values["scale"] = scale
+    }
     return values
   }
 }
@@ -64,7 +75,7 @@ struct Extras {
 extension MacState {
   /// Hy-MT3 and Google cannot read notes, so the context model checks their dialogue with them.
   var checksDialogue: Bool {
-    translation.provider == "google"
+    translation.google
       || translation.provider == "local" && translation.model == "hy-mt3"
   }
 
@@ -161,8 +172,11 @@ extension MacState {
 
   private var timing: some View {
     Section(state.manual || state.onInput ? "Request limits" : "Frequency and timeouts") {
-      Toggle("Accurate OCR for small text", isOn: $state.accurateOCR)
-        .disabled(state.active)
+      Toggle(
+        "Accurate OCR for small text",
+        isOn: state.source == WindowOCR.fast ? $state.accurateOCR : .constant(true)
+      )
+      .disabled(state.active || state.source != WindowOCR.fast)
       Text("The first scan may take longer. If it stalls, turn this off and reopen Ludoglot.")
         .font(.callout).foregroundStyle(.secondary)
       DisclosureGroup("Adjust timing") {
@@ -210,9 +224,15 @@ extension MacState {
 private struct BaseStyleFields: View {
   @Binding var style: BaseStyle
   let temporary: Bool
-  private var sizes: [Int] {
-    Array(Set([14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48] + (style.size > 0 ? [style.size] : [])))
-      .sorted()
+  private let scales = [125, 150, 175, 200]
+  private var textSize: Binding<Int> {
+    Binding(
+      get: { style.size > 0 ? style.size : style.scale },
+      set: { percent in
+        guard percent >= 100 else { return }
+        style.size = 0
+        style.scale = percent
+      })
   }
 
   private func picker(_ label: String, _ value: Binding<String?>, fallback: String) -> some View {
@@ -229,16 +249,21 @@ private struct BaseStyleFields: View {
 
   var body: some View {
     let sample = style.json.merging(["customInk": style.color != nil, "align": "center"]) { a, _ in a }
-    StyleSample(style: sample).frame(height: sampleHeight)
+    StyleSample(style: sample).frame(height: StyleSample.height)
       .background(LinearGradient(colors: [.gray, .black], startPoint: .leading, endPoint: .trailing))
     Picker("Font", selection: $style.font) {
       Text("Sans serif").tag("sans")
       Text("Serif").tag("serif")
       Text("Monospace").tag("mono")
+      Text("Easy to read").tag("legible")
     }
-    Picker(selection: $style.size) {
-      Text("Same as the game").tag(0)
-      ForEach(sizes, id: \.self) { Text("\($0)").tag($0) }
+    Picker(selection: textSize) {
+      Text("Same as the game").tag(100)
+      ForEach(scales, id: \.self) { Text("\($0)%").tag($0) }
+      if style.scale > 100 && !scales.contains(style.scale) {
+        Text("\(style.scale)%").tag(style.scale)
+      }
+      if style.size > 0 { Text("Fixed · \(style.size)").tag(style.size) }
     } label: {
       Text("Text size")
       Text("Long translations may still use smaller text.")
@@ -258,9 +283,9 @@ private struct BaseStyleFields: View {
   }
 }
 
-private let sampleHeight = 56.0
-
-private struct StyleSample: NSViewRepresentable {
+struct StyleSample: NSViewRepresentable {
+  static let height = 68.0
+  static let line = 29.0
   let style: Message
   func makeNSView(context: Context) -> TranslationCanvas {
     let preview = TranslationCanvas()
@@ -270,8 +295,10 @@ private struct StyleSample: NSViewRepresentable {
   func updateNSView(_ view: TranslationCanvas, context: Context) {
     var sample = style
     // Sizes refer to a surface 800 points high.
-    sample["size"] = Double(style["size"] as? Int ?? 24) * 800 / sampleHeight
-    view.blocks = [["text": "Sample text", "box": [0.0, 0.0, 1.0, 1.0], "style": sample]]
+    if let fixed = style["size"] as? Int { sample["size"] = Double(fixed) * 800 / Self.height }
+    view.blocks = [
+      ["text": "Sample text", "box": [0.0, 0.0, 1.0, 1.0], "line": Self.line / Self.height, "style": sample]
+    ]
   }
 }
 

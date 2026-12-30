@@ -4,14 +4,16 @@ import asyncio
 import re
 import sys
 from asyncio.subprocess import DEVNULL, PIPE
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from .capture import child_env, terminate
 from .cli import CliError
 from .ocr_image import prepare, restore
-from .providers import TranslationError
+from .providers import ServicePaused, TranslationError
 from .runtime import DIE_WITH_PARENT
 
 if TYPE_CHECKING:
@@ -22,6 +24,35 @@ CACHE_SIZE = 64
 MAX_LINE = 512
 OCR_TIMEOUT = 4
 TRANSLATE_TIMEOUT = 25
+
+
+# The time limit of the request being made, which a wait can suspend.
+_limit: ContextVar[tuple[asyncio.Timeout, float] | None] = ContextVar("limit", default=None)
+
+
+@asynccontextmanager
+async def limited(seconds: float) -> AsyncIterator[None]:
+    """A time limit that does not run during unhurried()."""
+    async with asyncio.timeout(seconds) as limit:
+        token = _limit.set((limit, seconds))
+        try:
+            yield
+        finally:
+            _limit.reset(token)
+
+
+async def unhurried(waiting: Awaitable[Any]) -> None:
+    """Wait for something else, then give the current request its whole time."""
+    current = _limit.get()
+    if current is None:
+        await waiting
+        return
+    limit, seconds = current
+    limit.reschedule(None)
+    try:
+        await waiting
+    finally:
+        limit.reschedule(asyncio.get_running_loop().time() + seconds)
 
 
 class ReadingTimeout(RuntimeError):
@@ -40,7 +71,9 @@ async def recognize(
     """Return the text of the frame, or with tsv the position of every word as Tesseract TSV."""
     # Sparse text finds separate writings on a full screen. The variable replaces the
     # "tsv" config file, which is not installed.
-    layout = ["11", "-c", "tessedit_create_tsv=1"] if tsv else ["6"]
+    # It breaks the Korean rows in pieces, which a block of text does not.
+    sparse = tsv and data.stem != "kor"
+    layout = ["11" if sparse else "6", *(["-c", "tessedit_create_tsv=1"] if tsv else [])]
     if tsv and enhanced:
         frame = await asyncio.to_thread(prepare, frame)
     prefix = DIE_WITH_PARENT if sys.platform == "linux" else []
@@ -53,7 +86,7 @@ async def recognize(
             "--tessdata-dir",
             str(data.parent),
             "-l",
-            "eng",
+            data.stem,  # The language, as Tesseract names it.
             "--psm",
             *layout,
             stdin=PIPE,
@@ -171,7 +204,7 @@ class Live:
             self._next_start = loop.time() + self._interval
             cache = self._cache
             try:
-                async with asyncio.timeout(self._timeout or TRANSLATE_TIMEOUT):
+                async with limited(self._timeout or TRANSLATE_TIMEOUT):
                     result = await self._translate(line)
             except asyncio.CancelledError:
                 # Only this request ends. A line confirmed since then still has to run.
@@ -210,6 +243,9 @@ class Live:
 # Limit the number of zones sent for inference per observation, independently of resolution.
 MAX_BLOCKS = 96
 PAGE_CHARS = 3200
+PAGE_WAIT = (
+    4  # Seconds. Then an automatic reading shows the lines it has, and the others join them.
+)
 NUMBER = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?(?!\w)")
 Block = dict[str, Any]
 
@@ -250,11 +286,13 @@ class Blocks:
         workers: int = 1,
         page_from: int | None = None,
         page_text: int | None = None,
+        page_chars: int = PAGE_CHARS,
     ) -> None:
         """Run up to workers requests at once, starting them at least interval seconds apart.
 
         With together, nothing is shown until the whole page is ready. A page request takes at
-        least page_from texts, by default 4, none of them longer than page_text characters.
+        least page_from texts, by default 4, none of them longer than page_text characters, and
+        about page_chars in all.
         """
         self._translate = translate
         self._interval = interval
@@ -264,7 +302,8 @@ class Blocks:
         self._translate_page = translate_page
         self._workers = workers
         self._page_from = page_from
-        self._page_text = page_text or PAGE_CHARS
+        self._page_text = page_text or page_chars
+        self._page_chars = page_chars
         self._batch_limit = MAX_BLOCKS
         self._singles: set[str] = set()
         self.memory: TranslationCache | None = None
@@ -286,8 +325,13 @@ class Blocks:
         self._timer: asyncio.TimerHandle | None = None
         self._failed = ""
         self._closed = False
+        self._page_texts: set[str] = set()  # What the page had when it opened.
+        self._opened = 0.0  # When it did, in the time of the event loop.
+        self.settled = False  # The last two readings found the same texts.
+        self.fresh = False  # The last one found mostly texts that were not there before.
+        self.news = False  # The last one found a text that is not confirmed yet.
+        self._before: set[str] = set()  # The reading before the previous one.
         self.problem = ""  # Why a one-shot reading is incomplete. The session goes on.
-        self._limits: dict[asyncio.Task[Any], asyncio.Timeout] = {}
         # Tells the texts whose translation depends on the scene, so another day it can be wrong.
         self.passing: Callable[[str], bool] = lambda _: False
         # Tells whether a page with all its translations must still wait for their corrections.
@@ -325,8 +369,12 @@ class Blocks:
             self.problem = ""
             self._retry.clear()
         current = {row["text"] for row in reading}
-        confirmed = current if snapshot else current & self._previous
-        self._previous = current
+        self.settled = snapshot or current == self._previous
+        # Two readings confirm a text, also when the one between them missed it.
+        confirmed = current if snapshot else current & (self._previous | self._before)
+        self.fresh = 2 * len(confirmed) < len(current)
+        self.news = confirmed != current
+        self._before, self._previous = self._previous, current
         self._snapshot = snapshot
         self._visible = [row for row in reading if row["text"] in confirmed]
         # Screen-specific labels belong only to these rows. Never put them into
@@ -352,6 +400,9 @@ class Blocks:
                 self._flush()
         self._shown = {text: value for text in confirmed if (value := self._lookup(text))}
         # Preserve order for stable neighbours even as a changing HUD adds new work.
+        if snapshot or 2 * len(confirmed & self._page_texts) < len(confirmed):
+            self._page_texts = confirmed
+            self._opened = asyncio.get_running_loop().time()
         remaining = confirmed - self._shown.keys()
         now = asyncio.get_running_loop().time()
         self._retry = {
@@ -387,12 +438,15 @@ class Blocks:
         if not self._together:
             return False
         # Only confirmed labels participate. A changing counter must not block a stable page.
+        texts = [row["text"] for row in self._visible if "preset" not in row]
+        # A line that comes later joins the page as soon as it is ready, without hiding the rest.
         missing = any(
-            "preset" not in row
-            and row["text"] not in self._shown
-            and row["text"] not in self._retry
-            for row in self._visible
+            text not in self._shown and text not in self._retry and text in self._page_texts
+            for text in texts
         )
+        ready = self._shown or any("preset" in row for row in self._visible)
+        if missing and ready and not self._snapshot:
+            missing = asyncio.get_running_loop().time() - self._opened < PAGE_WAIT
         return missing or self.held()
 
     @property
@@ -540,11 +594,11 @@ class Blocks:
                 if text in self._singles or len(text) > self._page_text:
                     continue
                 length += len(text)
-                if len(page) == self._batch_limit or (page and length > PAGE_CHARS):
+                if len(page) == self._batch_limit or (page and length > self._page_chars):
                     break
                 page.append(text)
         has_page = len(page) >= minimum
-        if self._workers > 1 and self._page_text < PAGE_CHARS:
+        if self._workers > 1 and self._page_text < self._page_chars:
             # Start long unbatchable blocks before a page batch so they overlap with
             # short batches instead of forming a serial tail at the end.
             if has_page:
@@ -562,11 +616,11 @@ class Blocks:
     async def _page(self, page: list[str]) -> None:
         cache = self._cache
         try:
-            async with asyncio.timeout(self._timeout):
+            async with limited(self._timeout):
                 results = await self._translate_page(page) if self._translate_page else None
         except (CliError, TranslationError) as error:
             if asyncio.current_task() in self._jobs:
-                self._refused(str(error), page)
+                self._refused(error, page)
             return
         except Exception:  # noqa: BLE001 - never log a provider exception or retry the same batch
             if asyncio.current_task() in self._jobs:
@@ -587,13 +641,11 @@ class Blocks:
         cache = self._cache
         task = asyncio.current_task()
         try:
-            async with asyncio.timeout(self._timeout) as limit:
-                if task:
-                    self._limits[task] = limit
+            async with limited(self._timeout):
                 result = await self._translate(text)
         except (CliError, TranslationError) as error:
             if task in self._jobs:
-                self._refused(str(error), [text])
+                self._refused(error, [text])
         except Exception as error:  # noqa: BLE001 - prevent private text leaking from tasks
             if task not in self._jobs:
                 return
@@ -618,30 +670,22 @@ class Blocks:
         else:
             if task in self._jobs:
                 self._publish(cache, text, result)
-        finally:
-            if task:
-                self._limits.pop(task, None)
-
-    def restart_limit(self) -> None:
-        """Give the current request its whole time, after it has waited for another one."""
-        task = asyncio.current_task()
-        if task and (limit := self._limits.get(task)):
-            limit.reschedule(asyncio.get_running_loop().time() + self._timeout)
 
     def _on_screen(self, texts: list[str]) -> bool:
         return any(row["text"] in texts for row in self._visible)
 
-    def _refused(self, reason: str, job: list[str]) -> None:
+    def _refused(self, error: Exception, job: list[str]) -> None:
         """The assistant cannot work now, so the other requests would fail too."""
         if not self._on_screen(job):
             # Nobody waits for this answer. A lasting problem returns with the next request.
             for text in job:
                 self._pending.pop(text, None)
             return
-        if not self._snapshot:
-            self._failed = reason
+        if not self._snapshot and not isinstance(error, ServicePaused):
+            self._failed = str(error)
             return
-        self.problem = reason
+        # A pause has a message of its own, which counts the minutes.
+        self.problem = "" if isinstance(error, ServicePaused) else str(error)
         until = asyncio.get_running_loop().time() + 15
         self._retry.update(dict.fromkeys(self._pending, until))
         self._pending.clear()
@@ -656,6 +700,7 @@ class Blocks:
         self._previous.clear()
         self._earlier.clear()
         self._singles.clear()
+        self._page_texts = set()
         self._batch_limit = MAX_BLOCKS
         self._retry.clear()
         self._visible.clear()

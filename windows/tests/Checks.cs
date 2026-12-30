@@ -18,10 +18,27 @@ foreach (var (program, title) in new[]
 foreach (var (program, title) in new[] { ("disco", "Disco Elysium"), ("PathOfExile", "Path of Exile"), ("poe", "Poe 21") })
     Check($"allowed: {program} {title}", !Rules.Blocked(program, title));
 
+// Journal
+var kept = Directory.CreateTempSubdirectory("ludoglot").FullName;
+Journal.Open(kept);
+try { throw new InvalidOperationException("private"); }
+catch (InvalidOperationException error) { Journal.Add(error); }
+Journal.Open(kept);
+var before = File.ReadAllText(Path.Combine(kept, "journal-before.txt"));
+Check("the journal names an error without its message",
+    before.Contains("InvalidOperationException") && !before.Contains("private"));
+Check("a new journal starts empty", File.ReadAllLines(Path.Combine(kept, "journal.txt")).Length == 1);
+Directory.Delete(kept, true);
+
 // Rows
 Word At(string text, double x, double width) => new(text, new(x, 10, width, 20));
 var rows = Pixels.Rows([At("New", 10, 40), At("Game", 58, 50), At("Options", 300, 70), At(" ", 372, 4)]);
 Check("two columns are two rows", rows.Select(row => row.Text).SequenceEqual(["New Game", "Options"]));
+var written = Pixels.Rows([At("开", 10, 20), At("始", 32, 20), At("20", 54, 20), At("새", 300, 20), At("게임", 326, 40)]);
+Check("Chinese has no spaces and Korean has", written.Select(row => row.Text).SequenceEqual(["开始20", "새 게임"]));
+foreach (var (tag, code, right) in new[]
+    { ("en-US", "en", true), ("ja", "ja", true), ("zh-Hans-CN", "zh-Hans", true), ("zh-Hant-TW", "zh-Hans", false), ("de-DE", "en", false) })
+    Check($"recognizer {tag} for {code}", Rules.Speaks(tag, code) == right);
 Check("a row covers its words", rows[0].Box == new Box(10, 10, 98, 20));
 
 // Colours: a dark panel with light strokes, at the edge of the picture.
@@ -51,6 +68,8 @@ using (var engine = new Engine(args[0], bridge))
     Check("each answer reaches its request", replies[0]["models"] is JsonArray { Count: > 0 }
         && replies[1]["active"]!.GetValue<bool>() == false && replies[2]["ok"]!.GetValue<bool>() == false);
     var refused = await engine.Send("start", new() { ["profile"] = "", ["offline"] = false, ["target"] = "it", ["model"] = "hy-mt3" });
+    Check("both lists of languages have a name", $"{replies[0]["sources"]!["ja"]}" == "Japanese"
+        && $"{replies[0]["names"]!["it"]}" == "Italian");
     Check("no session without the consent", refused["ok"]!.GetValue<bool>() == false);
 }
 Check("closing on purpose is not a failure", !ended.Task.IsCompleted);

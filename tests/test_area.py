@@ -25,6 +25,7 @@ class AreaTest(unittest.TestCase):
             region.lines(tsv, 100, 100),
             [
                 {"text": "Open gate", "box": [0.1, 0.05, 0.2, 0.1]},
-                {"text": "Close", "box": [0.1, 0.7, 0.4, 0.2]},
+                # No letter goes below the line, and the box keeps the space for one.
+                {"text": "Close", "box": [0.1, 0.7, 0.4, 0.26]},
             ],
         )

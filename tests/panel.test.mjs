@@ -2,294 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import manifest from "../package.json" with { type: "json" };
-
-let copies = 0;
-// Drive the shipped panel and overlay without a Steam client. Run effects after rendering.
-async function ship(t) {
-  const view = { visible: true, mounted: true, calls: [], opened: [], layers: [] };
-  const delayed = Promise.withResolvers();
-  const ticks = new Set();
-  t.mock.method(globalThis, "setInterval", (fn) => {
-    ticks.add(fn);
-    return fn;
-  });
-  t.mock.method(globalThis, "clearInterval", (fn) => ticks.delete(fn));
-  const settings = {
-    band: "bottom",
-    position: "top",
-    delay: 5,
-    model: "hy-mt3",
-    source: "en",
-    target: "it",
-  };
-  const catalog = {
-    busy: "",
-    sources: { en: "English" },
-    targets: Object.fromEntries(
-      "it es fr de pt nl pl tr ja ko".split(" ").map((lang) => [lang, lang]),
-    ),
-    models: Object.fromEntries(
-      ["hy-mt3", "qwen3", "gemma4-e2b"].map((id) => [
-        id,
-        {
-          url: "https://huggingface.co/test/example",
-          size: 1200,
-          needed: 2300,
-          installed: id === "hy-mt3",
-        },
-      ]),
-    ),
-    ocr: { installed: true, size: 12, needed: 0 },
-    common: [],
-    free: 123000,
-  };
-  const pulses = [];
-  let Overlay;
-  const api = {
-    _version: 3,
-    useQuickAccessVisible: () => view.visible,
-    call: async (method, ...args) => {
-      view.calls.push(method);
-      if (view.fail === method) throw new Error("offline fixture");
-      if (method === "start") {
-        view.started = args[2];
-        return { active: true, message: "", text: "" };
-      }
-      if (method === "heartbeat") {
-        pulses.push(args[3]);
-        return {
-          active: true,
-          message: args[1] ? "Close the Steam menus" : "",
-          text: "",
-          canSnap: !args[1],
-          diag: view.diag,
-          stage: args[1] ? undefined : view.stage,
-          blocks: args[1] ? undefined : view.blocks,
-        };
-      }
-      if (method === "picture") {
-        view.pictureGame = args[0];
-        return view.picture ?? "";
-      }
-      if (method === "accounts") return view.accounts ?? {};
-      if (method === "save_account") {
-        view.savedAccounts = [...(view.savedAccounts ?? []), args];
-        return !view.rejectAccounts;
-      }
-      if (method === "cache") {
-        view.cacheCalls = [...(view.cacheCalls ?? []), args];
-        const [, limit, clear] = args;
-        if (limit !== null) view.cache = { cacheLimit: limit, cacheCount: clear ? 0 : 12 };
-        return view.cache ?? { cacheLimit: 0, cacheCount: 0 };
-      }
-      if (method === "opening") {
-        view.listening = args;
-        const pressed = view.pressed;
-        view.pressed = false;
-        return !!pressed;
-      }
-      if (method === "save_profile") {
-        view.profiles = [...(view.profiles ?? []), args];
-        if (view.answers) return view.answers.shift().promise;
-        return !view.rejectProfile;
-      }
-      if (method === "record_shortcut") return args[0] === "poll" ? view.chord : null;
-      if (["suspend", "sleep"].includes(method)) return true;
-      if (method === "available") return true;
-      if (method === "catalog") return view.busy ? { ...catalog, busy: "qwen3" } : catalog;
-      if (method === "save_rules") {
-        view.saved = args;
-        if (view.rejectSave) return false;
-        view.dictionary = { rules: args[2], automatic: args[3] };
-        return true;
-      }
-      if (method === "profile") {
-        view.asked = args;
-        if (view.dictionary) return { settings, ...view.dictionary };
-        if (args[0] === 456)
-          return {
-            settings: { ...settings, target: "ja", delay: 0, band: "middle" },
-            rules: { Sword: "剣" },
-          };
-        if (view.slow) await delayed.promise;
-        return {
-          settings: view.options ? { ...settings, options: view.options } : settings,
-          rules: args[1] === "fr" ? { Guild: "Guilde" } : {},
-        };
-      }
-    },
-    routerHook: {
-      addRoute(path, component) {
-        assert.equal(path, "/ludoglot-area");
-        view.route = component;
-      },
-      removeRoute() {
-        view.route = undefined;
-      },
-      addGlobalComponent: (_name, component) => {
-        Overlay = component;
-      },
-      removeGlobalComponent() {},
-    },
-  };
-  globalThis.window = {
-    innerWidth: 854,
-    innerHeight: 534,
-    addEventListener() {},
-    removeEventListener() {},
-    __DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit: {
-      connect: () => api,
-    },
-  };
-  globalThis.SP_JSX = {
-    jsx: (type, props, key) => ({ type, props, key }),
-    jsxs: (type, props, key) => ({ type, props, key }),
-  };
-  globalThis.SP_REACT = { useSyncExternalStore: (_s, get) => get() };
-  const listen = () => ({ unregister() {} });
-  globalThis.SteamClient = {
-    Input: {
-      RegisterForControllerInputMessages: (cb) => {
-        view.buttonEvent = cb;
-        return {
-          unregister() {
-            view.buttonEvent = undefined;
-          },
-        };
-      },
-    },
-    System: {
-      UI: {
-        RegisterForFocusChangeEvents: (cb) => {
-          view.focusEvent = cb;
-          return listen();
-        },
-      },
-    },
-  };
-  globalThis.DFL = {
-    Router: {
-      MainRunningApp: { appid: 123, display_name: "Fixture" },
-      WindowStore: {
-        GamepadUIMainWindowInstance: {
-          MenuStore: { IsAnySideMenuVisible: () => false },
-          CompositionStateStore: {
-            AddMinimumCompositionStateRequest: (level) => view.layers.push(level),
-            RemoveMinimumCompositionStateRequest: (level) =>
-              view.layers.splice(view.layers.indexOf(level), 1),
-          },
-        },
-      },
-    },
-    NavEntryPositionPreferences: { PREFERRED_CHILD: 4 },
-    GamepadButton: { DIR_UP: 9, DIR_DOWN: 10, DIR_LEFT: 11, DIR_RIGHT: 12 },
-    Navigation: {
-      CloseSideMenus() {
-        view.closed = true;
-      },
-      Navigate(path) {
-        view.path = path;
-      },
-      NavigateBack() {
-        view.path = undefined;
-      },
-      OpenQuickAccessMenu: (tab) => view.opened.push(tab),
-    },
-    QuickAccessTab: { Decky: 999 },
-  };
-  const { default: init } = await import(`../dist/index.js?copy=${++copies}`);
-  const plugin = init();
-
-  const contexts = {};
-  let slots, i, pending, used;
-  SP_REACT.useState = (init) => {
-    const idx = i++;
-    if (!(idx in slots)) slots[idx] = typeof init === "function" ? init() : init;
-    const here = slots;
-    return [
-      here[idx],
-      (v) => {
-        here[idx] = typeof v === "function" ? v(here[idx]) : v;
-      },
-    ];
-  };
-  SP_REACT.useEffect = (fn, deps) => {
-    const idx = i++,
-      here = slots;
-    if (deps?.every((d, n) => here[idx]?.deps[n] === d) && here[idx]) return;
-    pending.push(() => {
-      here[idx]?.cleanup?.();
-      here[idx] = { deps, cleanup: fn() };
-    });
-  };
-  SP_REACT.useLayoutEffect = SP_REACT.useEffect;
-  SP_REACT.useRef = (current) => SP_REACT.useState({ current })[0];
-  for (const type of [
-    "Focusable",
-    "DialogButton",
-    "PanelSection",
-    "PanelSectionRow",
-    "Field",
-    "ToggleField",
-    "ButtonItem",
-    "TextField",
-  ])
-    DFL[type] = type;
-  function draw(node, out, passive = false) {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      for (const child of node) draw(child, out, passive);
-      return;
-    }
-    const { type, props } = node;
-    if (typeof type === "function") {
-      const menu = type.name === "Select";
-      if (menu) out.push(node);
-      const id = node.key ?? (menu ? props.label : "");
-      const name = (out === view.screen ? "screen " : "") + type.name + id;
-      used.add(name);
-      slots = contexts[name] ??= [];
-      i = 0;
-      return draw(type(props), out, passive);
-    }
-    const pointer = props.style?.pointerEvents;
-    const ignoresInput = pointer ? pointer === "none" : passive;
-    // A menu already has the label of its field.
-    out.push({ ...node, ignoresInput, props: type === "Field" ? { ...props, label: "" } : props });
-    draw(props.children, out, ignoresInput);
-  }
-  async function render() {
-    for (let n = 0; n < 3; n++) {
-      pending = [];
-      view.elements = [];
-      view.screen = [];
-      used = new Set();
-      if (view.mounted) draw(plugin.content, view.elements);
-      view.picker = [];
-      if (view.path) draw({ type: view.route, props: {} }, view.picker);
-      draw({ type: Overlay, props: {} }, view.screen);
-      for (const name of Object.keys(contexts).filter((key) => !used.has(key))) {
-        for (const hook of contexts[name]) hook?.cleanup?.();
-        delete contexts[name];
-      }
-      for (const effect of pending) effect();
-      await settle();
-    }
-  }
-  const field = (label) =>
-    view.elements.find((el) => el.props.label === label || el.props.children === label)?.props;
-  field.tab = async (name) => {
-    field(name).onClick();
-    await render();
-  };
-  field.pad = () => view.picker.find((n) => n.type === "Focusable")?.props;
-  const switchGame = async (appid) => {
-    DFL.Router.MainRunningApp = appid ? { appid, display_name: String(appid) } : undefined;
-    for (const tick of ticks) tick();
-    await render();
-  };
-  return { contexts, delayed, field, plugin, pulses, render, settings, switchGame, ticks, view };
-}
+import { layout } from "./layout.mjs";
+import { AREA, event, ship, words } from "./steam.mjs";
 
 test("glossary isolates rules, learned entries and proposals when confirming and deleting", async (t) => {
   const { field, plugin, render, view } = await ship(t);
@@ -300,11 +14,12 @@ test("glossary isolates rules, learned entries and proposals when confirming and
   };
   plugin.content.props.controller.picks = {
     game: 123,
+    source: "en",
     target: "it",
     terms: { Vale: "Valle", Lake: "Lago" },
   };
   await render();
-  await field.tab("Words");
+  await field.open("Words");
   const options = () => field("Rule").rgOptions.map((o) => o.data);
   const select = async (group) => {
     field("List").onChange({ data: group });
@@ -315,7 +30,7 @@ test("glossary isolates rules, learned entries and proposals when confirming and
   assert.deepEqual(options(), ["Gate", "Vale", "Wolf"]);
   field("Save as my rule").onClick();
   await render();
-  assert.deepEqual(view.saved, [123, "it", view.dictionary.rules, ["Vale", "Wolf"]]);
+  assert.deepEqual(view.saved, [123, "it", view.dictionary.rules, ["Vale", "Wolf"], "en"]);
   assert.deepEqual(options(), ["", "Avery", "Gate"]);
   await select("model");
   field("English text").onChange({ target: { value: "Village" } });
@@ -332,6 +47,7 @@ test("glossary isolates rules, learned entries and proposals when confirming and
   assert.deepEqual(view.saved.slice(2), [
     { Avery: "Avery", Gate: "Porta", Village: "Borgo", Wolf: "Lupo" },
     ["Wolf"],
+    "en",
   ]);
   await select("proposals");
   assert.deepEqual(options(), ["Lake"]);
@@ -341,8 +57,8 @@ test("glossary isolates rules, learned entries and proposals when confirming and
   field("Save as my rule").onClick();
   await render();
   assert.equal(view.saved[2].Lake, "Lake");
-  await field.tab("Play");
-  await field.tab("Words");
+  await field.panel();
+  await field.open("Words");
   assert.ok(options().includes("Lake"));
   assert.deepEqual(view.saved[3], ["Wolf"]);
   await select("model");
@@ -351,6 +67,7 @@ test("glossary isolates rules, learned entries and proposals when confirming and
   assert.deepEqual(view.saved.slice(2), [
     { Avery: "Avery", Gate: "Porta", Village: "Borgo", Lake: "Lake" },
     [],
+    "en",
   ]);
 });
 
@@ -358,9 +75,14 @@ test("renaming a proposal consumes it only after a successful save", async (t) =
   const { field, plugin, render, view } = await ship(t);
   t.after(() => plugin.onDismount());
   const controller = plugin.content.props.controller;
-  controller.picks = { game: 123, target: "it", terms: { Lake: "Lago", Shears: "Cesoie" } };
+  controller.picks = {
+    game: 123,
+    source: "en",
+    target: "it",
+    terms: { Lake: "Lago", Shears: "Cesoie" },
+  };
   await render();
-  await field.tab("Words");
+  await field.open("Words");
   field("List").onChange({ data: "proposals" });
   await render();
   field("English text").onChange({ target: { value: "Lake Shore" } });
@@ -372,10 +94,8 @@ test("renaming a proposal consumes it only after a successful save", async (t) =
   view.rejectSave = false;
   field("Save as my rule").onClick();
   await render();
-  view.visible = false;
-  await render();
-  view.visible = true;
-  await render();
+  await field.panel();
+  await field.open("Words");
   field("List").onChange({ data: "proposals" });
   await render();
   assert.deepEqual(
@@ -385,17 +105,20 @@ test("renaming a proposal consumes it only after a successful save", async (t) =
 });
 
 test("a proposal entered by hand stays consumed across remount and deletion", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
+  const { field, plugin, render } = await ship(t);
   t.after(() => plugin.onDismount());
-  plugin.content.props.controller.picks = { game: 123, target: "it", terms: { Lake: "Lago" } };
+  plugin.content.props.controller.picks = {
+    game: 123,
+    source: "en",
+    target: "it",
+    terms: { Lake: "Lago" },
+  };
   const reopen = async () => {
-    view.visible = false;
-    await render();
-    view.visible = true;
-    await render();
+    await field.panel();
+    await field.open("Words");
   };
   await render();
-  await field.tab("Words");
+  await field.open("Words");
   field("English text").onChange({ target: { value: " lake " } });
   await render();
   field("Save rule").onClick();
@@ -415,11 +138,16 @@ test("a proposal entered by hand stays consumed across remount and deletion", as
 test("glossary changes clear drafts and save only to the selected profile and language", async (t) => {
   const { field, plugin, render, switchGame, view } = await ship(t);
   t.after(() => plugin.onDismount());
-  plugin.content.props.controller.picks = { game: 456, target: "it", terms: { Crown: "Corona" } };
+  plugin.content.props.controller.picks = {
+    game: 456,
+    source: "en",
+    target: "it",
+    terms: { Crown: "Corona" },
+  };
   const proposed = () => field("List").rgOptions.some((o) => o.data === "proposals");
   view.dictionary = { rules: { Sword: "Spada" }, automatic: ["Sword"] };
   await render();
-  await field.tab("Words");
+  await field.open("Words");
   field("List").onChange({ data: "model" });
   await render();
   assert.equal(proposed(), false);
@@ -433,12 +161,12 @@ test("glossary changes clear drafts and save only to the selected profile and la
   field("Save as my rule").onClick();
   await render();
   assert.equal(proposed(), true);
-  assert.deepEqual(view.saved, [456, "it", { Key: "Chiave" }, []]);
+  assert.deepEqual(view.saved, [456, "it", { Key: "Chiave" }, [], "en"]);
   view.dictionary = undefined;
-  await field.tab("Play");
+  await field.panel();
   field("Translate to").onChange({ data: "fr" });
   await render();
-  await field.tab("Words");
+  await field.open("Words");
   assert.equal(proposed(), false);
   assert.deepEqual(
     field("Rule").rgOptions.map((o) => o.data),
@@ -452,67 +180,67 @@ test("glossary changes clear drafts and save only to the selected profile and la
 });
 
 test("modes group only the effective providers, their options and timing", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
+  const { field, plugin, render } = await ship(t);
   t.after(() => plugin.onDismount());
   await render();
-  const titles = () => view.elements.map((e) => e.props.title).filter(Boolean);
-  const provider = async (index, data) => {
-    view.elements.filter((e) => e.props.label === "Provider")[index].props.onChange({ data });
-    await render();
-  };
   const set = async (label, value) => {
     field(label).onChange(value);
     await render();
   };
 
-  await field.tab("Model");
-  assert.ok(titles().includes("Translation") && titles().includes("Context analysis"));
+  await field.open("Model");
+  assert.match(field.current("Translation"), /Hy-MT3 1\.8B/);
+  assert.match(field.current("Context"), /\bOff\b/);
   assert.equal(field("Remember the dialogue"), undefined);
-  await field.tab("Screen");
-  await set("Frequency and timeouts", true);
+  await field.open("Reading");
+  await set("Advanced", true);
   assert.ok(field("OCR · interval (ms)"));
   assert.equal(field("Context · timeout (s)"), undefined);
-  await set("Reading preset", { data: 0 });
+  await field.panel();
+  field("Manual").onClick();
+  await render();
+  await field.open("Reading");
+  await set("Advanced", true);
   assert.equal(field("OCR · interval (ms)"), undefined);
   assert.ok(field("OCR · timeout (s)"));
   assert.ok(field("Translation · timeout (s)"));
-  await field.tab("Model");
-  await provider(1, "local");
+  await field.open("Model");
+  await field.choose("Context", "Qwen3 0.6B");
   // Hy-MT3 cannot read the notes, so the second model checks its dialogue.
   assert.match(field("Remember the dialogue").description, /checks the dialogue/);
   assert.equal(field("Remember the dialogue").checked, true);
-  await field.tab("Screen");
-  await set("Frequency and timeouts", true);
+  await field.open("Reading");
+  await set("Advanced", true);
   assert.ok(field("Context · interval (ms)"));
-  await field.tab("Model");
-  await set("Local model", { data: "qwen3" });
+  await field.open("Model");
+  await field.choose("Translation", "Qwen3 0.6B");
   assert.doesNotMatch(field("Remember the dialogue").description, /checks the dialogue/);
   assert.equal(field("Accept names automatically").disabled, true);
-  await field.tab("Screen");
-  await set("Frequency and timeouts", true);
+  await field.open("Reading");
+  await set("Advanced", true);
   assert.ok(field("Context · interval (ms)"));
-  await field.tab("Model");
+  await field.open("Model");
   await set("Remember the dialogue", false);
-  await field.tab("Screen");
-  await set("Frequency and timeouts", true);
+  await field.open("Reading");
+  await set("Advanced", true);
   assert.equal(field("Context · interval (ms)"), undefined);
-  await field.tab("Model");
+  await field.open("Model");
   await set("Suggest names", true);
   assert.equal(field("Accept names automatically").disabled, false);
-  await field.tab("Screen");
-  await set("Frequency and timeouts", true);
+  await field.open("Reading");
+  await set("Advanced", true);
   assert.ok(field("Context · interval (ms)"));
-  await field.tab("Model");
-  await provider(1, "joint");
-  await field.tab("Screen");
-  await set("Frequency and timeouts", true);
+  await field.open("Model");
+  await field.choose("Context", "Combine with translation");
+  await field.open("Reading");
+  await set("Advanced", true);
   assert.equal(field("Context · timeout (s)"), undefined);
-  await field.tab("Model");
+  await field.open("Model");
   assert.ok(field("Remember the dialogue"));
-  await field.tab("Play");
+  await field.panel();
   await set("Translate to", { data: "fr" });
-  await field.tab("Model");
-  assert.equal(field("Local model").selectedOption, "qwen3");
+  await field.open("Model");
+  assert.match(field.current("Translation"), /Qwen3 0\.6B/);
 });
 
 test("a single model restores the other roles and asks for the consent again", async (t) => {
@@ -520,22 +248,22 @@ test("a single model restores the other roles and asks for the consent again", a
   t.after(() => plugin.onDismount());
   settings.manual = true;
   await render();
-  await field.tab("Model");
-  field("Provider").onChange({ data: "gemini" });
-  await render();
+  await field.open("Model");
+  await field.choose("Translation", "Google Gemini");
   field("One model for everything").onChange(true);
   await render();
   assert.ok(field("Remember the dialogue"));
-  assert.equal(view.elements.filter((e) => e.props.label === "Provider").length, 1);
-  await field.tab("Play");
+  const context = view.elements.find((e) => e.label === "Context");
+  assert.ok(!context || context.props.disabled, "nothing to choose apart");
+  await field.panel();
   field("Allow text sharing for this session").onChange(true);
   await render();
-  await field.tab("Model");
+  await field.open("Model");
   field("One model for everything").onChange(false);
   await render();
-  await field.tab("Play");
+  await field.panel();
   assert.equal(field("Allow text sharing for this session").checked, false);
-  await field.tab("Model");
+  await field.open("Model");
   assert.equal(field("Remember the dialogue"), undefined);
 });
 
@@ -544,34 +272,43 @@ test("a saved custom interval stays selectable and a preset changes the effectiv
   t.after(() => plugin.onDismount());
   settings.options = { timing: { ocr: [375, 11] } };
   await render();
-  await field.tab("Screen");
-  field("Frequency and timeouts").onChange(true);
-  await render();
-  assert.equal(field("Reading preset").selectedOption, -1);
+  await field.open("Reading");
+  const when = () => field("Pace");
+  const preset = async (data) => {
+    await field.open("Reading");
+    field(data ? "Automatic" : "Manual").onClick();
+    await render();
+    if (!data) return assert.equal(when(), undefined);
+    when().onChange({ data });
+    await render();
+    assert.equal(when().selectedOption, data);
+  };
+  const timings = async () => {
+    await field.open("Reading");
+    if (!field("Advanced").checked) field("Advanced").onChange(true);
+    await render();
+  };
+  assert.equal(when().selectedOption, -1);
+  await timings();
   assert.ok(field("OCR · interval (ms)").rgOptions.some((v) => v.data === 375));
   assert.ok(field("OCR · timeout (s)").rgOptions.some((v) => v.data === 11));
-  field("Reading preset").onChange({ data: 0 });
+  await preset(0);
+  field("Automatic").onClick();
   await render();
-  assert.equal(field("Reading preset").selectedOption, 0);
-  assert.ok(field("Reading preset").rgOptions.some((v) => v.data === -1));
-  field("Reading preset").onChange({ data: -1 });
-  await render();
+  assert.ok(when().rgOptions.some((v) => v.data === -1));
+  await preset(-1);
+  await timings();
   assert.equal(field("OCR · interval (ms)").selectedOption, 375);
   assert.equal(field("OCR · timeout (s)").selectedOption, 11);
-  field("Reading preset").onChange({ data: 1000 });
-  await render();
+  await preset(1000);
+  await timings();
   assert.equal(field("OCR · interval (ms)").selectedOption, 1000);
   assert.equal(field("Translation · interval (ms)").selectedOption, 1500);
-  field("Reading preset").onChange({ data: 0 });
-  await render();
-  assert.equal(field("Reading preset").selectedOption, 0);
-  await field.tab("Keys");
+  await preset(0);
+  await field.open("Keys");
   assert.ok(field("Translate"));
-  await field.tab("Screen");
-  field("Reading preset").onChange({ data: 250 });
-  await render();
-  assert.equal(field("Reading preset").selectedOption, 250);
-  await field.tab("Keys");
+  await preset(250);
+  await field.open("Keys");
   assert.equal(field("Translate"), undefined);
 });
 
@@ -581,10 +318,9 @@ test("the appearance of a game reaches the session", async (t) => {
   settings.manual = true;
   settings.options = { baseStyle: { font: "serif", size: 24 } };
   await render();
-  await field.tab("Model");
-  field("Provider").onChange({ data: "codex" });
-  await render();
-  await field.tab("Play");
+  await field.open("Model");
+  await field.choose("Translation", "Codex CLI · OpenAI");
+  await field.panel();
   field("Allow text sharing for this session").onChange(true);
   field("Confirm offline play").onChange(true);
   await render();
@@ -598,37 +334,32 @@ test("reloading saved settings also drops the discarded providers", async (t) =>
   const { field, plugin, render, view } = await ship(t);
   t.after(() => plugin.onDismount());
   await render();
-  await field.tab("Model");
-  view.elements.filter((e) => e.props.label === "Provider")[1].props.onChange({ data: "codex" });
-  await render();
+  await field.open("Model");
+  await field.choose("Context", "Codex CLI · OpenAI");
   view.fail = "profile";
-  await field.tab("Play");
+  await field.panel();
   field("Translate to").onChange({ data: "fr" });
   await render();
   view.fail = undefined;
   field("Reload saved profile").onClick();
   await render();
   assert.equal(field("Allow text sharing for this session"), undefined);
-  await field.tab("Model");
-  assert.equal(
-    view.elements.filter((e) => e.props.label === "Provider")[1].props.selectedOption,
-    "off",
-  );
+  await field.open("Model");
+  assert.match(field.current("Context"), /\bOff\b/);
 });
 
 test("the preset describes visible timings while preserving hidden custom values", async (t) => {
-  const { field, plugin, render, settings, view } = await ship(t);
+  const { field, plugin, render, settings } = await ship(t);
   t.after(() => plugin.onDismount());
   settings.options = { timing: { analysis: [4123, 60] } };
   await render();
-  await field.tab("Screen");
-  assert.equal(field("Reading preset").selectedOption, 500);
-  await field.tab("Model");
-  view.elements.filter((e) => e.props.label === "Provider")[1].props.onChange({ data: "local" });
-  await render();
-  await field.tab("Screen");
-  assert.equal(field("Reading preset").selectedOption, -1);
-  field("Frequency and timeouts").onChange(true);
+  await field.open("Reading");
+  assert.equal(field("Pace").selectedOption, 500);
+  await field.open("Model");
+  await field.choose("Context", "Qwen3 0.6B");
+  await field.open("Reading");
+  assert.equal(field("Pace").selectedOption, -1);
+  field("Advanced").onChange(true);
   await render();
   assert.equal(field("Context · interval (ms)").selectedOption, 4123);
 });
@@ -638,13 +369,13 @@ test("a delayed profile cannot inherit a different game's language or settings",
     await ship(t);
   try {
     await render();
-    assert.ok(
-      view.elements.some((el) => el.props.title === `Fixture · Ludoglot ${manifest.version}`),
-    );
-    assert.equal(field("Translate to").rgOptions.length, 10);
-    await field.tab("Model");
-    assert.equal(field("Local model").rgOptions.length, 3);
-    await field.tab("Play");
+    assert.ok(field("Fixture"));
+    assert.equal(field("Translate to").rgOptions.length, 11);
+    await field.open("Model");
+    assert.ok(field(`Ludoglot ${manifest.version}`));
+    await field.list("Translation");
+    assert.equal(field.choices().filter(({ text }) => /\bOffline\b/.test(text)).length, 3);
+    await field.panel();
     assert.equal(field("Start").disabled, true);
     field("Translate to").onChange({ data: "fr" });
     await render();
@@ -656,48 +387,48 @@ test("a delayed profile cannot inherit a different game's language or settings",
     DFL.Router.MainRunningApp = { appid: 123, display_name: "A" };
     for (const tick of ticks) tick();
     await render();
-    await field.tab("Screen");
+    await field.open("Reading");
     field("Wait 5 seconds")?.onChange(true);
     delayed.resolve();
     await render();
-    await field.tab("Play");
+    await field.panel();
     assert.equal(field("Translate to").selectedOption, "fr");
-    await field.tab("Screen");
+    await field.open("Reading");
+    assert.equal(field("Pace").selectedOption, 500);
     assert.equal(field("Choose area").description, "Entire screen");
-    assert.equal(field("Reading preset").selectedOption, 500);
-    field("Reading preset").onChange({ data: 0 });
+    await field.panel();
+    field("Manual").onClick();
     await render();
-    await field.tab("Keys");
+    await field.open("Keys");
     assert.equal(field("Translate").selectedOption, "upper");
     field("Translate").onChange({ data: "lower" });
     await render();
     assert.equal(field("Translate").selectedOption, "lower");
-    await field.tab("Words");
+    await field.open("Words");
     assert.ok(field("Rule").rgOptions.some((r) => r.data === "Guild"));
-    await field.tab("Model");
-    field("Provider").onChange({ data: "gemini" });
-    await render();
+    await field.open("Model");
+    await field.choose("Translation", "Google Gemini");
     field("API key").onChange({ target: { value: "synthetic" } });
     await render();
     const consent = "Allow text sharing for this session";
-    await field.tab("Play");
+    await field.panel();
     field(consent).onChange(true);
     await render();
-    await field.tab("Screen");
+    await field.open("Reading");
     t.mock.timers.enable({ apis: ["setTimeout"] });
     field("Choose area").onClick();
     await render();
-    await field.tab("Play");
+    await field.panel();
     assert.equal(field(consent).checked, false);
     assert.equal(field("Confirm offline play").disabled, true);
     assert.match(field("Start").description, /Confirm or cancel/);
-    t.mock.timers.tick(250);
-    await render();
+    assert.doesNotMatch(field("Start").description, /in Screen/, "there are no tabs any more");
+    await pickerOpen({ render, t, view });
     field.pad().onOKButton(event());
     t.mock.timers.reset();
-    await render();
+    await field.panel();
     assert.equal(field("Confirm offline play").description, "Read the selected area");
-    await field.tab("Model");
+    await field.open("Model");
     for (const [key, list] of Object.entries(contexts)) {
       for (const hook of list) hook?.cleanup?.();
       delete contexts[key];
@@ -707,19 +438,18 @@ test("a delayed profile cannot inherit a different game's language or settings",
     assert.equal(field("API key").type, "password");
     assert.ok(!JSON.stringify([...plugin.content.props.controller.drafts]).includes("synthetic"));
     await switchGame(456);
-    assert.equal(field("Provider").selectedOption, "local");
-    field("Provider").onChange({ data: "codex" });
-    await render();
+    assert.match(field.current("Translation"), /Hy-MT3 1\.8B/);
+    await field.choose("Translation", "Codex CLI · OpenAI");
     await switchGame(123);
-    assert.equal(field("Provider").selectedOption, "gemini");
+    assert.match(field.current("Translation"), /Google Gemini/);
     // The key belongs to the service, and the consent to the game.
     assert.equal(field("API key").value, "synthetic");
-    await field.tab("Play");
+    await field.panel();
     assert.equal(field(consent).checked, false);
     await switchGame(456);
-    await field.tab("Model");
-    assert.equal(field("Provider").selectedOption, "codex");
-    await field.tab("Play");
+    await field.open("Model");
+    assert.match(field.current("Translation"), /Codex CLI/);
+    await field.panel();
     assert.equal(field(consent).checked, false);
     const ctl = plugin.content.props.controller;
     await ctl.start(456, true, { ...settings, band: "whole", manual: true, shortcut: "lower" });
@@ -760,16 +490,13 @@ test("a delayed profile cannot inherit a different game's language or settings",
   }
 });
 
-function event(button, is_repeat = false) {
-  return {
-    detail: { button, is_repeat },
-    stopPropagation() {
-      this.stopped = true;
-    },
-    preventDefault() {
-      this.prevented = true;
-    },
-  };
+/** Wait until the area can be drawn, which takes a moment for the menu to close. */
+async function pickerOpen({ render, t, view }) {
+  for (let n = 0; n < 8 && view.path !== AREA; n++) {
+    t.mock.timers.tick(250);
+    await render();
+  }
+  assert.equal(view.path, AREA);
 }
 async function editing(t, { busy = false, picture = "" } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -780,14 +507,11 @@ async function editing(t, { busy = false, picture = "" } = {}) {
   view.picture = picture;
   await render();
   const edit = async () => {
-    await field.tab("Screen");
+    await field.open("Reading");
     view.calls = [];
     field("Choose area").onClick();
-    assert.ok(view.closed);
     assert.ok(!view.calls.includes("picture"));
-    t.mock.timers.tick(250);
-    await render();
-    assert.equal(view.path, "/ludoglot-area");
+    await pickerOpen({ render, t, view });
   };
   const box = () => {
     const style = view.picker.find((n) => n.props["data-kind"] === "move")?.props.style;
@@ -802,50 +526,6 @@ async function editing(t, { busy = false, picture = "" } = {}) {
   };
   return { ...app, box, pad, edit, drafts: plugin.content.props.controller.drafts };
 }
-
-test("tabs remember the selection and restrict idle settings", async (t) => {
-  const { field, view, switchGame, render, plugin } = await ship(t);
-  t.after(() => plugin.onDismount());
-  const tabs = () =>
-    view.elements.filter((n) => n.props.role === "tab").map((n) => n.props.children);
-  await render();
-  assert.deepEqual(tabs(), ["Play", "Screen", "Keys", "Model", "Words"]);
-  assert.equal(field("Reading preset"), undefined);
-  await field.tab("Screen");
-  view.mounted = false;
-  await render();
-  view.mounted = true;
-  await render();
-  assert.equal(field("Screen")["aria-selected"], true);
-  const row = view.elements.find((n) => n.props.role === "tablist").props;
-  assert.equal(row.navEntryPreferPosition, 4, "the controller enters at the open tab");
-  const first = view.elements.filter((n) => n.props.role === "tab" && n.props.preferredFocus);
-  assert.deepEqual(
-    first.map((n) => n.props.children),
-    ["Screen"],
-  );
-  await switchGame(null);
-  assert.deepEqual(tabs(), ["Play", "Model"]);
-  assert.equal(field("Start"), undefined);
-  await field.tab("Model");
-  assert.ok(field("Local catalog"));
-  assert.equal(field("Provider"), undefined);
-  await switchGame(123);
-  field("Local model").onChange({ data: "qwen3" });
-  await render();
-  await field.tab("Play");
-  assert.match(field("Start").description, /In Model, install/);
-  await field.tab("Go to Model");
-  assert.ok(field("Provider"));
-  const ctl = plugin.content.props.controller;
-  await ctl.start(123, true, ctl.settings);
-  await render();
-  assert.deepEqual(tabs(), []);
-  assert.ok(field("Stop"));
-  ctl.stop();
-  await render();
-  assert.equal(field("Model")["aria-selected"], true, "a session does not move the tab");
-});
 
 test("a menu of the panel opens in place, without the one of Steam", async (t) => {
   const { field, view, render, plugin } = await ship(t);
@@ -865,7 +545,7 @@ test("a menu of the panel opens in place, without the one of Steam", async (t) =
   assert.deepEqual(list(), []);
   button().onClick();
   await render();
-  assert.equal(list().length, 10);
+  assert.equal(list().length, 11);
   assert.equal(list().filter((n) => n.props["aria-selected"]).length, 1);
   const back = event();
   view.elements.find((n) => n.props.role === "listbox").props.onCancelButton(back);
@@ -883,26 +563,26 @@ test("a menu of the panel opens in place, without the one of Steam", async (t) =
   assert.equal(field("Translate to").selectedOption, "fr");
 });
 
-test("every change is saved at once, and a closed panel keeps its place", async (t) => {
+test("every change is saved at once, and a closed panel does not read them again", async (t) => {
   const { field, view, render, plugin } = await ship(t);
   t.after(() => plugin.onDismount());
   await render();
-  await field.tab("Screen");
-  field("Font, colors and opacity").onChange(true);
-  await render();
-  field("Font").onChange({ data: "serif" });
-  await render();
-  const [id, saved] = view.profiles.at(-1);
-  assert.equal(id, 123);
-  assert.equal(saved.options.baseStyle.font, "serif");
   const read = () => view.calls.filter((name) => name === "profile").length;
   const before = read();
   view.visible = false;
   await render();
   view.visible = true;
   await render();
-  assert.equal(field("Font").selectedOption, "serif", "the open section is still there");
   assert.equal(read(), before);
+  await field.open("Look");
+  field("Font").onChange({ data: "serif" });
+  await render();
+  const [id, saved] = view.profiles.at(-1);
+  assert.equal(id, 123);
+  assert.equal(saved.options.baseStyle.font, "serif");
+  await field.panel();
+  await field.open("Look");
+  assert.equal(field("Font").selectedOption, "serif");
   const alert = () => view.elements.some((n) => n.props.role === "alert");
   view.rejectProfile = true;
   field("Font").onChange({ data: "mono" });
@@ -925,11 +605,11 @@ test("every change is saved at once, and a closed panel keeps its place", async 
   view.answers = undefined;
   await render();
   assert.ok(!alert());
-  await field.tab("Words");
+  await field.open("Words");
   field("Glossary profile").onChange({ data: 0 });
   await render();
   const count = view.profiles.length;
-  await field.tab("Screen");
+  await field.open("Reading");
   field("Wait 5 seconds").onChange(false);
   await render();
   assert.equal(view.profiles.length, count, "no profile leaves nothing on the disk");
@@ -959,6 +639,7 @@ test("one picture, no idle overlay, D-pad and repeat, confirm after panel unmoun
   assert.equal(drafts.get(123).band, "custom");
   view.mounted = true;
   await render();
+  await field.open("Reading");
   assert.match(field("Choose area").description, /80% × 57%/);
   await edit();
   await pad("onOptionsButton");
@@ -970,7 +651,7 @@ test("one picture, no idle overlay, D-pad and repeat, confirm after panel unmoun
 
 test("closing the game while waiting for the menu prevents capture", async (t) => {
   const { field, render, switchGame, view } = await editing(t);
-  await field.tab("Screen");
+  await field.open("Reading");
   DFL.Router.WindowStore.GamepadUIMainWindowInstance.MenuStore.IsAnySideMenuVisible = () => true;
   field("Choose area").onClick();
   await switchGame(null);
@@ -979,7 +660,7 @@ test("closing the game while waiting for the menu prevents capture", async (t) =
   t.mock.timers.tick(250);
   await render();
   assert.ok(!view.calls.includes("picture"));
-  assert.equal(view.path, undefined);
+  assert.notEqual(view.path, AREA);
 });
 
 test("empty picture uses a grid, touch draws, moves and resizes down to 5%", async (t) => {
@@ -1025,7 +706,7 @@ test("changing language keeps the selection and only confirmed areas survive a g
   const { edit, field, box, pad, render, switchGame, drafts } = await editing(t);
   await edit();
   await pad("onGamepadDirection", event(9));
-  await field.tab("Play");
+  await field.panel();
   field("Translate to").onChange({ data: "fr" });
   await render();
   assert.equal(field("Translate to").selectedOption, "fr");
@@ -1036,6 +717,7 @@ test("changing language keeps the selection and only confirmed areas survive a g
   await pad("onOptionsButton");
   await switchGame(456);
   assert.equal(box(), undefined);
+  await field.open("Reading");
   assert.equal(field("Choose area").description, "Entire screen");
   await edit();
   assert.deepEqual(box(), [10, 20, 80, 60]);
@@ -1055,7 +737,7 @@ test("focus change cancels before the panel poll, and leaving the route discards
   assert.equal(box(), undefined);
   await switchGame(123);
   await edit();
-  view.path = undefined;
+  DFL.Navigation.NavigateBack();
   await render();
   assert.equal(drafts.size, 0);
   await edit();
@@ -1065,12 +747,12 @@ test("a profile failure cancels the selection but a catalog outage does not", as
   const { view, edit, field, box, render } = await editing(t, { busy: true });
   await edit();
   view.fail = "catalog";
+  await field.panel();
   t.mock.timers.tick(500);
   await render();
   assert.ok(view.calls.includes("catalog"));
   assert.deepEqual(box(), [10, 20, 80, 60]);
   view.fail = "profile";
-  await field.tab("Play");
   field("Translate to").onChange({ data: "fr" });
   await render();
   assert.equal(box(), undefined);
@@ -1081,13 +763,13 @@ test("recorded shortcuts show button names and On input ignores motion", async (
   const { plugin, field, view, render } = await ship(t);
   t.after(() => plugin.onDismount());
   await render();
-  await field.tab("Screen");
-  field("Reading preset").onChange({ data: -2 });
+  field("On input").onClick();
   await render();
+  await field.open("Reading");
   assert.equal(field("Enhanced OCR").checked, false);
   field("Enhanced OCR").onChange(true);
   await render();
-  await field.tab("Keys");
+  await field.open("Keys");
   field("Hide/show").onChange({ data: "record" });
   await render();
   assert.equal(field("Hide/show").rgOptions, undefined);
@@ -1108,7 +790,7 @@ test("recorded shortcuts show button names and On input ignores motion", async (
   t.mock.timers.reset();
   await render();
   assert.ok(field("Hide/show").rgOptions.some((v) => v.label === "D-pad up + X"));
-  await field.tab("Play");
+  await field.panel();
   field("Confirm offline play").onChange(true);
   await render();
   field("Start").onClick();
@@ -1154,7 +836,7 @@ test("a shortcut opens Ludoglot only in the game and before a session", async (t
   assert.equal(asked(), before, "the session reads its own shortcuts");
   controller.stop();
   await render();
-  await field.tab("Keys");
+  await field.open("Keys");
   assert.ok(field("Open/stop"));
 });
 
@@ -1198,6 +880,10 @@ test("a notice over the game says what happens and leaves before the screen is r
   assert.equal(await shown("reading"), "Reading…");
   assert.equal(await shown("translating"), "Translating…");
   assert.equal(await shown("done", [{ text: "Ciao", box: [0, 0, 0.5, 0.1] }]), undefined);
+  view.refusal = "Google is refusing requests for now. Trying again in 1 min.";
+  const known = [{ text: "Ciao", box: [0, 0, 0.5, 0.1] }];
+  assert.equal(await shown("refused", known), view.refusal, "why the rest of the page is missing");
+  assert.ok(view.screen.some((el) => el.props.children === "Ciao"));
   assert.equal(await shown(undefined), undefined);
   assert.equal(await shown("reading"), "Reading…");
   assert.equal(await shown("ready"), undefined, "hiding a page needs no explanation");
@@ -1207,6 +893,35 @@ test("a notice over the game says what happens and leaves before the screen is r
   await controller.tick(123, true);
   await render();
   assert.ok(!view.screen.some((el) => el.props.role === "status"), "nothing under a menu");
+});
+
+test("a refusal is told once until the service answers again", async (t) => {
+  const { plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const controller = plugin.content.props.controller;
+  const timers = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => timers.push([fn, ms]));
+  const shown = async (stage, refusal) => {
+    Object.assign(view, { stage, refusal });
+    await controller.tick(123, false);
+    await render();
+    return view.screen.find((el) => el.props.role === "status")?.props.children;
+  };
+  const wait = async () => {
+    for (const [fn, ms] of timers.splice(0)) if (ms === 8000) fn();
+    await render();
+  };
+  const refusal = "Google is refusing requests for now. Trying again in 1 min.";
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await controller.start(123, true, { ...settings, band: "whole", manual: false });
+  assert.equal(await shown("refused", refusal), refusal);
+  await wait();
+  for (let n = 0; n < 3; n++) {
+    assert.equal(await shown("reading", refusal), "Reading…");
+    assert.equal(await shown("refused", refusal), undefined, "it was already told");
+  }
+  await shown("done", undefined);
+  assert.equal(await shown("refused", refusal), refusal, "a new refusal is news");
 });
 
 test("a short notice goes away by itself", async (t) => {
@@ -1243,7 +958,7 @@ test("a keyboard is added to the buttons, and only the same combination is refus
   };
   await render();
   await render();
-  await field.tab("Keys");
+  await field.open("Keys");
   // The back buttons, as the plugin reads them from the Deck.
   await press("Hide/show", [549, 551]);
   assert.deepEqual(draft().pauseShortcut, [45, 33]);
@@ -1258,6 +973,7 @@ test("a keyboard is added to the buttons, and only the same combination is refus
   assert.deepEqual(draft().deviceKeys, { pauseShortcut: [29, 20] });
   const problem = () => view.elements.find((el) => el.props.role === "status")?.props.children;
   assert.match(problem(), /“Hide\/show” already uses these buttons/);
+  assert.match(problem(), /Hide\/show will lose Ctrl \+ T\./);
   // One button of a combination, and the same button with others, are free.
   await press("Open/stop", [551]);
   assert.deepEqual(draft().sessionShortcut, [33]);
@@ -1268,7 +984,7 @@ test("a keyboard is added to the buttons, and only the same combination is refus
   await press("Open/stop", [550, 551]);
   assert.deepEqual(draft().sessionShortcut, [32, 33], "R5 alone does not block L5 + R5");
   const labels = field("Open/stop").rgOptions.map((o) => o.label);
-  assert.deepEqual(labels, ["Record buttons…", "L5 + R5", "L4 + R4", "None"]);
+  assert.deepEqual(labels, ["Record buttons…", "L5 + R5", "L4 + R4", "Off"]);
   field("Hide/show").onChange({ data: "remove" });
   await render();
   assert.deepEqual(draft().deviceKeys, {});
@@ -1279,10 +995,9 @@ test("a preset that Hide/show would move to cannot be the one of another action"
   t.after(() => plugin.onDismount());
   const draft = () => plugin.content.props.controller.drafts.get(123);
   await render();
-  await field.tab("Screen");
-  field("Reading preset").onChange({ data: 0 });
+  field("Manual").onClick();
   await render();
-  await field.tab("Keys");
+  await field.open("Keys");
   const set = async (label, data) => {
     field(label).onChange({ data });
     await render();
@@ -1295,15 +1010,15 @@ test("a preset that Hide/show would move to cannot be the one of another action"
   assert.deepEqual(draft().shortcut, [45], "Start would refuse it");
   const problem = view.elements.find((el) => el.props.role === "status")?.props.children;
   assert.match(problem, /“Hide\/show” already uses these buttons/);
+  assert.match(problem, /Hide\/show will be turned off\./);
 });
 
 test("Google Translate needs no model list and cannot follow the story", async (t) => {
-  const { field, plugin, render, view } = await ship(t);
+  const { field, plugin, render } = await ship(t);
   t.after(() => plugin.onDismount());
   await render();
-  await field.tab("Model");
-  field("Provider").onChange({ data: "google" });
-  await render();
+  await field.open("Model");
+  await field.choose("Translation", "Google Translate · Cloud API");
   assert.equal(field("Cloud Translation API key").type, "password");
   assert.equal(field("Character limit per session").selectedOption, 10000);
   field("Character limit per session").onChange({ data: 1000 });
@@ -1313,15 +1028,47 @@ test("Google Translate needs no model list and cannot follow the story", async (
   assert.equal(field("Model ID"), undefined);
   field("Cloud Translation API key").onChange({ target: { value: "fake" } });
   await render();
-  await field.tab("Play");
+  await field.panel();
   assert.equal(field("Start").description, "Allow text sharing.");
-  await field.tab("Model");
-  assert.equal(
-    view.elements.filter(
-      (e) => e.props.label === "Provider" && e.props.rgOptions.some((o) => o.data === "google"),
-    ).length,
-    1,
-  );
+  await field.open("Model");
+  await field.list("Context");
+  assert.ok(!field.choices().some(({ name }) => /Google Translate/.test(name)));
+});
+
+test("free Google is opt-in and explains the unofficial service before starting", async (t) => {
+  const { catalog, field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.manual = true;
+  catalog.models["hy-mt3"].installed = false;
+  await render();
+  await field.open("Model");
+  assert.match(field.current("Translation"), /Hy-MT3 1\.8B/, "nothing goes online by itself");
+  await field.choose("Translation", "Google Translate (free, unofficial)");
+  for (const label of [
+    "API key",
+    "Cloud Translation API key",
+    "API endpoint",
+    "Character limit per session",
+    "Model ID",
+    "One model for everything",
+  ])
+    assert.equal(field(label), undefined, label);
+  await field.panel();
+  const consent = field("Allow text sharing for this session");
+  assert.equal(consent.checked, false);
+  assert.match(consent.description, /text.*Google|Google.*text/i);
+  assert.match(consent.description, /unofficial/i);
+  assert.match(consent.description, /may stop at any time/i);
+  assert.equal(field("Start").disabled, true);
+  consent.onChange(true);
+  field("Confirm offline play").onChange(true);
+  await render();
+  assert.equal(field("Start").disabled, false);
+  field("Start").onClick();
+  await render();
+  assert.equal(view.started.ai.translation.provider, "google-free");
+  assert.equal(view.started.ai.translation.model, "nmt");
+  assert.equal(view.started.ai.googleLimit, undefined);
 });
 
 test("a saved key returns for every role and changes only when the user edits it", async (t) => {
@@ -1331,16 +1078,12 @@ test("a saved key returns for every role and changes only when the user edits it
   const server = { token: "", base: "http://192.168.1.20:11434/v1" };
   view.accounts = { openai: { token: "fake-one", base: "" }, compatible: server };
   await render();
-  await field.tab("Model");
-  const providers = () => view.elements.filter((e) => e.props.label === "Provider");
-  providers()[0].props.onChange({ data: "openai" });
-  await render();
+  await field.open("Model");
+  await field.choose("Translation", "OpenAI");
   assert.equal(field("API key").value, "fake-one");
-  providers()[1].props.onChange({ data: "compatible" });
-  await render();
+  await field.choose("Context", "OpenAI-compatible");
   assert.equal(field("API endpoint").value, server.base);
-  providers()[1].props.onChange({ data: "gemini" });
-  await render();
+  await field.choose("Context", "Google Gemini");
   t.mock.timers.tick(5000);
   await render();
   assert.equal(view.savedAccounts, undefined);
@@ -1371,8 +1114,8 @@ test("the first letter of a key does not save the profile again", async (t) => {
   const role = { provider: "openai", model: "gpt-6-luna", effort: "" };
   view.options = { translation: role, analysis: role };
   await render();
-  assert.deepEqual(view.asked, [123, "", undefined], "the glossary is the saved one");
-  await field.tab("Model");
+  assert.deepEqual(view.asked, [123, "", null, ""], "the glossary is the saved one");
+  await field.open("Model");
   for (const { props } of view.elements.filter((e) => e.props.label === "API key")) {
     props.onChange({ target: { value: "fake" } });
     await render();
@@ -1386,7 +1129,7 @@ test("the translations of a game are kept or cleared from the panel", async (t) 
   t.after(() => plugin.onDismount());
   await render();
   await render();
-  await field.tab("Words");
+  await field.open("Words");
   assert.equal(field("Keep on this Deck").selectedOption, 0);
   assert.equal(field("Clear cache"), undefined);
   field("Keep on this Deck").onChange({ data: 5000 });
@@ -1460,4 +1203,736 @@ test("a session pauses while the console sleeps and goes on when it wakes up", a
   t.mock.method(performance, "now", () => now + 61_000);
   await tick();
   assert.equal(pulses.length, beats + 2);
+});
+
+const INTERRUPTED = "Download interrupted. Check the network, permissions and disk space.";
+function newInstall(catalog) {
+  Object.assign(catalog.models["hy-mt3"], { installed: false, needed: 1_386_000_000 });
+  Object.assign(catalog.ocr, { installed: false, needed: 17_000_000 });
+  catalog.free = 40_000_000_000;
+}
+
+test("a new player gets to the first translation in three presses, without leaving the panel", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { catalog, field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  await render();
+  const paths = new Set();
+  const main = (label) => {
+    const button = field.button(label);
+    assert.ok(button, `${label} is not in the panel`);
+    assert.equal(view.path, undefined, "no page is needed");
+    paths.add(button.path);
+    return button.props;
+  };
+  const poll = async () => {
+    t.mock.timers.tick(500);
+    await render();
+  };
+  await field.panel();
+  assert.match(main(/^Download Hy-MT3 1\.8B$/).description, /1\.4 GB/);
+  main(/^Download/).onClick(); // 1
+  await render();
+  assert.deepEqual(view.installs, ["hy-mt3"]);
+  main(/^Cancel · 0%$/);
+  catalog.progress = 0.4;
+  await poll();
+  main(/^Cancel · 40%$/);
+  Object.assign(catalog, { busy: "", progress: 1, message: "Installation complete" });
+  catalog.models["hy-mt3"].installed = catalog.ocr.installed = true;
+  await poll();
+  assert.equal(main(/^Start$/).disabled, true);
+  field("Confirm offline play").onChange(true); // 2
+  await render();
+  assert.equal(main(/^Start$/).disabled, false);
+  main(/^Start$/).onClick(); // 3
+  await render();
+  assert.equal(view.started.model, "hy-mt3");
+  assert.ok(field("Stop"));
+  paths.add(field.button(/^Stop$/).path);
+  assert.equal(paths.size, 1, "the focus stays on the same button while its meaning changes");
+});
+
+test("without a game the panel downloads the model, and shows it also after the panel was closed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { catalog, field, plugin, render, switchGame, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  await render();
+  await field.panel();
+  await switchGame(null);
+  const download = field.button(/^Download Hy-MT3 1\.8B$/);
+  assert.ok(download, "a game is not needed to download");
+  download.props.onClick();
+  await render();
+  assert.deepEqual(view.installs, ["hy-mt3"]);
+  view.visible = view.mounted = false;
+  await render();
+  catalog.progress = 0.7;
+  view.visible = view.mounted = true;
+  await render();
+  field.button(/^Cancel · 70%$/).props.onClick();
+  await render();
+  assert.ok(view.calls.includes("cancel_install"));
+  assert.equal(field.button(/^Cancel/), undefined);
+});
+
+test("two quick presses before the catalog replies start one download and never cancel it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { catalog, delayed, field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  await render();
+  view.holdCatalog = true;
+  const download = field("Download Hy-MT3 1.8B");
+  download.onClick();
+  download.onClick();
+  await render();
+  assert.equal(field("Download Hy-MT3 1.8B").disabled, true);
+  delayed.resolve();
+  await render();
+  assert.deepEqual(view.installs, ["hy-mt3"]);
+  assert.ok(!view.calls.includes("cancel_install"));
+  assert.equal(field("Cancel · 0%").disabled, false);
+});
+
+test("a running download clears a lost install reply but keeps a failed cancel", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { catalog, field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  await render();
+  view.loseReply = true;
+  field("Download Hy-MT3 1.8B").onClick();
+  await render();
+  assert.equal(field("Cancel · 0%").description, "Verifying and installing…");
+  view.fail = "cancel_install";
+  field("Cancel · 0%").onClick();
+  await render();
+  t.mock.timers.tick(500);
+  await render();
+  assert.equal(field("Cancel · 0%").description, "Check the connection to Decky.");
+});
+
+test("work that ends before the first look at the catalog explains itself after a lost reply", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { catalog, field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  Object.assign(catalog, { message: INTERRUPTED, messageModel: "hy-mt3" });
+  await render();
+  const again = async () => {
+    field("Try again · Hy-MT3 1.8B").onClick();
+    await render();
+    return field("Try again · Hy-MT3 1.8B").description;
+  };
+  view.fail = "install";
+  assert.match(await again(), /Check the connection to Decky/, "the old message explains nothing");
+  view.fail = undefined;
+  Object.assign(view, { loseReply: true, ended: "Verification failed. Download it again." });
+  const reason = await again();
+  assert.match(reason, /Verification failed/);
+  assert.doesNotMatch(reason, /Check the connection to Decky/);
+});
+
+test("an interrupted Qwen download does not blame Hy-MT3 in the panel", async (t) => {
+  const { catalog, field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  Object.assign(catalog, { message: INTERRUPTED, messageModel: "qwen3" });
+  await render();
+  assert.ok(field("Download Hy-MT3 1.8B"));
+  await field.open("Model");
+  field("Other downloads").onClick();
+  await render();
+  field("Download model").onChange({ data: "qwen3" });
+  await render();
+  assert.doesNotMatch(field("Download and install").description, /interrupted/);
+  assert.ok(view.elements.some((el) => el.props.description === INTERRUPTED));
+});
+
+test("“Settings” receives the focus when the main button goes away", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { catalog, field, plugin, render, switchGame, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  await render();
+  await switchGame(null);
+  field("Download Hy-MT3 1.8B").onClick();
+  await render();
+  field.focus(/^Cancel/);
+  catalog.models["hy-mt3"].installed = catalog.ocr.installed = true;
+  Object.assign(catalog, { busy: "", message: "Installation complete" });
+  t.mock.timers.tick(500);
+  await render();
+  assert.equal(field.button(/^Cancel/), undefined);
+  assert.equal(view.focused, "Settings");
+});
+
+test("a download that failed shows why in the panel and starts again from there", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { catalog, field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  newInstall(catalog);
+  Object.assign(catalog, { message: INTERRUPTED, messageModel: "hy-mt3" });
+  await render();
+  await field.panel();
+  const retry = field.button(/try again/i);
+  assert.ok(retry?.props.description.includes(INTERRUPTED));
+  retry.props.onClick();
+  await render();
+  assert.deepEqual(view.installs, ["hy-mt3"]);
+  // The last message of the catalog is not always a failure.
+  Object.assign(catalog, { busy: "", message: "Model removed" });
+  t.mock.timers.tick(500);
+  await render();
+  assert.ok(field.button(/^Download Hy-MT3 1\.8B$/));
+});
+
+test("offline play is confirmed once for each game, text sharing every time", async (t) => {
+  const { field, plugin, render, settings, switchGame, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const sharing = "Allow text sharing for this session";
+  const confirmed = () => field("Confirm offline play").checked;
+  const reopen = async () => {
+    view.visible = false;
+    await render();
+    view.visible = true;
+    await render();
+  };
+  view.accounts = { gemini: { token: "synthetic", base: "" } };
+  view.options = { translation: { provider: "gemini", model: "test", effort: "" } };
+  await render();
+  await field.panel();
+  assert.equal(confirmed(), false, "an old profile has no confirmation");
+  field("Confirm offline play").onChange(true);
+  await render();
+  const [id, saved] = view.profiles.at(-1);
+  assert.deepEqual([id, saved.offline], [123, true]);
+  field(sharing).onChange(true);
+  await render();
+  assert.equal(field("Start").disabled, false);
+  await reopen();
+  assert.deepEqual([confirmed(), field(sharing).checked], [true, false]);
+  field("Translate to").onChange({ data: "fr" });
+  await render();
+  assert.equal(confirmed(), true, "a setting does not reset it");
+  await switchGame(456);
+  assert.equal(confirmed(), false, "another game asks again");
+  await switchGame(123);
+  assert.equal(confirmed(), true);
+
+  // Steam starts again: only what is on the disk is left.
+  plugin.content.props.controller.drafts.clear();
+  settings.offline = true;
+  await switchGame(null);
+  await switchGame(123);
+  assert.equal(confirmed(), true);
+  field(sharing).onChange(true);
+  await render();
+  assert.equal(field("Start").disabled, false);
+  field("Confirm offline play").onChange(false);
+  await render();
+  assert.equal(confirmed(), false);
+  assert.equal(field("Start").disabled, true);
+  assert.notEqual(view.profiles.at(-1)[1].offline, true);
+});
+
+test("a confirmation that cannot be saved still starts this session", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.rejectProfile = true;
+  await render();
+  await field.panel();
+  field("Confirm offline play").onChange(true);
+  await render();
+  assert.ok(view.elements.some((n) => n.props.role === "alert"));
+  field("Start").onClick();
+  await render();
+  assert.equal(view.started?.offline, true);
+  assert.equal(view.started.unsaved, true);
+});
+
+test("the panel names the buttons to press, as they are now in Keys", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.manual = true;
+  await render();
+  await field.panel();
+  assert.match(words(view), /L4 \+ R4 · Translate/);
+  assert.match(words(view), /L5 \+ R5 · Hide\/show/);
+  await field.open("Keys");
+  field("Translate").onChange({ data: [45] });
+  await render();
+  field("Hide/show").onChange({ data: "panel" });
+  await render();
+  await field.panel();
+  assert.match(words(view), /(?<!\+ )R4 · Translate/);
+  assert.doesNotMatch(words(view), /· Hide\/show/, "no buttons, nothing to press");
+  field("Automatic").onClick();
+  await render();
+  assert.doesNotMatch(words(view), /· Translate\b/, "only Manual reads on a button");
+});
+
+test("the language of the game is chosen beside the other one, with what Steam knows", async (t) => {
+  const { catalog, field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  assert.equal(field("Translate from").rgOptions.length, 5);
+  assert.equal(field("Translate from").description, undefined);
+  view.steamLanguage("polish");
+  await render();
+  assert.equal(field("Translate from").description, "In Steam this game is in Polish.");
+
+  // Polish needs its own small file, and the rules are the ones of Polish.
+  const model = catalog.models["hy-mt3"];
+  Object.assign(model, { installed: false, lacks: "reader", needed: 3_000_000 });
+  Object.assign(catalog, { free: 9e9 });
+  await field.choose("Translate from", "Polish");
+  await render();
+  assert.equal(field("Translate from").description, undefined);
+  assert.equal(view.profiles.at(-1)[1].source, "pl");
+  assert.deepEqual(view.asked, [123, "it", null, "pl"]);
+  await field("Download Polish").onClick();
+  await render();
+  assert.deepEqual(view.installed, ["hy-mt3", "pl"]);
+  Object.assign(model, { installed: true, lacks: undefined });
+  Object.assign(catalog, { busy: "", message: "Installation complete" });
+  await render();
+
+  await field.choose("Translate from", "Italian");
+  assert.equal(view.profiles.at(-1)[1].source, "it");
+  assert.equal(view.profiles.at(-1)[1].target, "pl", "the two languages changed places");
+});
+
+test("a hidden panel does not change the language that the settings read", async (t) => {
+  const { delayed, field, plugin, render, settings, switchGame, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  view.slow = true;
+  await render();
+  view.visible = false;
+  await field.open("Reading");
+  await switchGame(456);
+  assert.ok(field("Pace"));
+  // The answer for the game before arrives now.
+  settings.source = "pl";
+  delayed.resolve();
+  await render();
+  await render();
+  assert.equal(view.catalogFor, "en");
+  assert.ok(field("Pace"), "the page is not loading again");
+});
+
+test("choices without effect and technical ones stay out of the way", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await render();
+  await field.panel();
+  await field.open("Reading");
+  const note = field("Wait 5 seconds").description ?? "";
+  assert.ok(note.length > 0 && note.length <= 90, `one short line, not "${note}"`);
+  assert.doesNotMatch(words(view), /\(ms\)|timeout/i);
+  field("Advanced").onChange(true);
+  await render();
+  assert.ok(field("OCR · interval (ms)"));
+  await field.panel();
+  assert.doesNotMatch(words(view), /\(ms\)|timeout/i);
+  field("Manual").onClick();
+  await render();
+  await field.open("Reading");
+  assert.equal(field("Wait 5 seconds"), undefined);
+
+  await field.open("Model");
+  await field.choose("Translation", "Codex CLI · OpenAI");
+  assert.equal(field("Reasoning effort"), undefined);
+  field("Advanced").onChange(true);
+  await render();
+  assert.ok(field("Reasoning effort"));
+});
+
+test("reading is turned off and on during a session", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  await plugin.content.props.controller.start(123, true, { ...settings, band: "whole" });
+  await render();
+  assert.ok(field("Turn reading off"));
+  field("Turn reading off").onClick();
+  await render();
+  assert.ok(view.calls.includes("suspend"));
+  assert.ok(field("Turn reading on"));
+  assert.equal(field("Turn reading off"), undefined);
+});
+
+test("buttons of another action move only when the player says so", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.manual = true;
+  const draft = () => plugin.content.props.controller.drafts.get(123);
+  const set = async (label, data) => {
+    field(label).onChange({ data });
+    await render();
+  };
+  const answer = async (label) => {
+    assert.ok(field(label), `“${label}” is not offered`);
+    field(label).onClick();
+    await render();
+    assert.equal(field("Use them here"), undefined, "the question is answered");
+  };
+  await render();
+  await field.open("Keys");
+  await set("Open/stop", "upper");
+  assert.ok(field("Use them here"));
+  assert.equal(view.profiles, undefined, "nothing changes before the choice");
+  await answer("Keep things as they are");
+  assert.equal(view.profiles, undefined);
+  assert.equal(field("Open/stop").selectedOption, "panel");
+
+  await set("Open/stop", "upper");
+  await answer("Use them here");
+  assert.equal(field("Open/stop").selectedOption, "upper");
+  assert.equal(field("Translate").selectedOption, "panel");
+  const off = field("Translate").rgOptions.find((o) => o.data === "panel");
+  assert.equal(off.label, "Off");
+
+  // Hide/show never chose its buttons. It would leave L5 + R5 for L4 + R4, which Open/stop has.
+  await set("Translate", "lower");
+  await answer("Use them here");
+  const { shortcut, pauseShortcut, sessionShortcut } = draft();
+  assert.deepEqual([shortcut, pauseShortcut, sessionShortcut], ["lower", "panel", "upper"]);
+});
+
+test("moving pad buttons keeps the other action available on its keyboard", async (t) => {
+  const { field, plugin, render, settings, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.deviceKeys = { pauseShortcut: [29, 20] };
+  await render();
+  await field.open("Keys");
+  field("Open/stop").onChange({ data: "lower" });
+  await render();
+  assert.match(words(view), /Hide\/show will lose L5 \+ R5\./);
+  field("Use them here").onClick();
+  await field.panel();
+  assert.match(words(view), /Ctrl \+ T · Hide\/show/);
+});
+
+test("the keys of a keyboard move to the new action and the buttons stay", async (t) => {
+  const { field, plugin, render, settings, ticks, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  settings.deviceKeys = { pauseShortcut: [29, 20] };
+  await render();
+  await field.open("Keys");
+  field("Open/stop").onChange({ data: "record" });
+  await render();
+  view.chord = [20, 29];
+  for (let n = 0; n < 3; n++) {
+    for (const fn of ticks) fn();
+    await render();
+  }
+  assert.equal(view.profiles, undefined, "nothing changes before the choice");
+  assert.ok(field("Use them here"));
+  field("Use them here").onClick();
+  await render();
+  const draft = plugin.content.props.controller.drafts.get(123);
+  assert.deepEqual(draft.deviceKeys, { sessionShortcut: [20, 29] });
+  assert.equal(field("Hide/show").selectedOption, "lower");
+});
+
+const openLook = async (app) => {
+  await app.render();
+  await app.field.open("Look");
+};
+const plain = (value) => JSON.parse(JSON.stringify(value));
+/** The menu of the text size, read and used through its labels as a player does. */
+const textSize = ({ field, render, view }) => {
+  const menu = () => field("Text size");
+  return {
+    labels: () => menu().rgOptions.map((o) => o.label),
+    chosen: () => menu().rgOptions.find((o) => o.data === menu().selectedOption)?.label,
+    async choose(label) {
+      const option = menu().rgOptions.find((o) => o.label === label);
+      assert.ok(option, `no choice "${label}"`);
+      menu().onChange(option);
+      await render();
+      return plain(view.profiles.at(-1)[1].options.baseStyle ?? {});
+    },
+  };
+};
+const TEXT_SIZES = ["Same as the game", "125%", "150%", "175%", "200%"];
+
+test("the text size is a share of the one of the game, saved only when it is larger", async (t) => {
+  const app = await ship(t);
+  t.after(() => app.plugin.onDismount());
+  await openLook(app);
+  const size = textSize(app);
+  assert.deepEqual(size.labels(), TEXT_SIZES);
+  assert.equal(size.chosen(), "Same as the game");
+  assert.deepEqual(await size.choose("150%"), { scale: 150 });
+  assert.equal(size.chosen(), "150%");
+  assert.deepEqual(await size.choose("Same as the game"), {});
+});
+
+test("a fixed size of an older profile stays until the player chooses another one", async (t) => {
+  const app = await ship(t);
+  t.after(() => app.plugin.onDismount());
+  app.settings.options = { baseStyle: { size: 24 } };
+  await openLook(app);
+  const size = textSize(app);
+  assert.equal(size.chosen(), "Fixed · 24");
+  assert.deepEqual(size.labels().toSorted(), [...TEXT_SIZES, "Fixed · 24"].toSorted());
+  app.field("Font").onChange({ data: "serif" });
+  await app.render();
+  assert.deepEqual(plain(app.view.profiles.at(-1)[1].options.baseStyle), {
+    font: "serif",
+    size: 24,
+  });
+  assert.deepEqual(await size.choose("125%"), { font: "serif", scale: 125 });
+  assert.deepEqual(size.labels(), TEXT_SIZES);
+});
+
+test("the preview draws a scene as the overlay does and follows every choice at once", async (t) => {
+  const app = await ship(t);
+  const { field, plugin, render, view } = app;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => plugin.onDismount());
+  view.layout = layout(window);
+  await openLook(app);
+  const preview = () => {
+    const root = view.elements.find((n) => n.props["aria-label"] === "Preview");
+    assert.ok(root, "no preview beside the settings");
+    return view.elements.filter((n) => n.path?.startsWith(`${root.path}/`));
+  };
+  const texts = () => view.layout.texts(preview().filter((n) => /\/Page\/.*Label\//.test(n.path)));
+  const sizes = () => [...texts().values()].map((node) => node.size);
+  const styles = () => view.layout.styles(preview());
+  assert.ok(texts().size >= 4, "a dialogue and three menu entries");
+  assert.ok(!preview().some((n) => n.type === "img"));
+  assert.doesNotMatch(styles(), /url\(/, "the background is drawn, not a picture");
+
+  const before = sizes();
+  await textSize(app).choose("200%");
+  assert.ok(sizes().every((size, i) => size >= before[i]));
+  assert.ok(
+    sizes().some((size, i) => size > before[i]),
+    "larger text",
+  );
+  for (const [label, data, drawn] of [
+    ["Font", "mono", /monospace/],
+    ["Text color", "#ffca54", /#ffca54/],
+    ["Background", "#142237", /#142237/],
+    ["Background opacity", 40, /#14223766/],
+  ]) {
+    assert.doesNotMatch(styles(), drawn);
+    // A slider gives its number, a menu the choice.
+    field(label).onChange(label === "Background opacity" ? data : { data });
+    await render();
+    assert.match(styles(), drawn, label);
+  }
+  assert.equal(view.layout.texts(view.screen).size, 0, "nothing of it over the game");
+  assert.deepEqual(view.layers, []);
+});
+
+/** Show pages over the game and measure their labels. */
+async function measured(t) {
+  const { plugin, render, settings, view } = await ship(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => plugin.onDismount());
+  view.layout = layout(window);
+  const { controller } = plugin.content.props;
+  view.focusEvent({ focusedApp: { appid: 123 } });
+  await controller.start(123, true, { ...settings, band: "whole", manual: true });
+  const draw = async () => {
+    await render();
+    return view.layout.texts(view.screen);
+  };
+  return {
+    draw,
+    fonts: view.layout.fonts,
+    /** The backend puts the choices of the player in the style of every block and panel. */
+    async show({ blocks, panels = [] }, style = {}) {
+      const styled = (items) => items.map((v) => ({ ...v, style: { ...v.style, ...style } }));
+      Object.assign(view, { stage: "done", blocks: styled(blocks), panels: styled(panels) });
+      await controller.tick(123, false);
+      return draw();
+    },
+  };
+}
+const sizesOf = (nodes) => new Map([...nodes].map(([text, node]) => [text, node.size]));
+/** Tell whether a label is inside an area of the screen, given in shares of it. */
+function assertInside(node, [x, y, width, height], text) {
+  const rect = node.getBoundingClientRect();
+  const [across, down] = [window.innerWidth, window.innerHeight];
+  const slack = 0.6; // The browser rounds to whole pixels.
+  assert.ok(rect.left >= x * across - slack, `${text}: left`);
+  assert.ok(rect.top >= y * down - slack, `${text}: top`);
+  assert.ok(rect.left + rect.width <= (x + width) * across + slack, `${text}: right`);
+  assert.ok(rect.top + rect.height <= (y + height) * down + slack, `${text}: bottom`);
+}
+
+test("larger text in panels and loose labels of one page stays in the space of each", async (t) => {
+  const { show } = await measured(t);
+  const column = (panel, x) => [
+    { panel, text: `Capitolo ${panel}`, box: [x, 0.1, 0.2, 0.05], line: 0.05, room: 0.1 },
+    { panel, text: `Apri la porta ${panel}`, box: [x, 0.2, 0.3, 0.03], line: 0.03, room: 0.2 },
+  ];
+  const page = {
+    panels: [0.05, 0.55].map((x) => ({ box: [x, 0.1, 0.4, 0.15], room: 0.3, count: 2 })),
+    blocks: [
+      ...column(0, 0.05),
+      ...column(1, 0.55),
+      { text: "Mappa", box: [0.05, 0.6, 0.1, 0.04], line: 0.035, room: 0.1, sides: [0.05, 0.4] },
+      // A number of the game follows at once, below and on the right.
+      {
+        text: "Pozioni",
+        box: [0.55, 0.6, 0.08, 0.04],
+        line: 0.035,
+        room: 0.04,
+        sides: [0.55, 0.64],
+      },
+    ],
+  };
+  const before = sizesOf(await show(page));
+  const nodes = await show(page, { scale: 150 });
+  const after = sizesOf(nodes);
+  for (const text of ["Capitolo 0", "Apri la porta 0", "Capitolo 1", "Apri la porta 1", "Mappa"])
+    assert.ok(Math.abs(after.get(text) - before.get(text) * 1.5) < 0.01, `${text} has the room`);
+  assert.ok(after.get("Pozioni") >= before.get("Pozioni"));
+  for (const [i, x] of [0.05, 0.55].entries())
+    for (const text of [`Capitolo ${i}`, `Apri la porta ${i}`])
+      assertInside(nodes.get(text), [x, 0.1, 0.4, 0.3], text);
+  assertInside(nodes.get("Mappa"), [0.05, 0.6, 0.35, 0.1], "Mappa");
+  assertInside(nodes.get("Pozioni"), [0.55, 0.6, 0.09, 0.04], "Pozioni");
+});
+
+test("at 200% the entries of a crowded inventory stay in their cells", async (t) => {
+  const { show } = await measured(t);
+  const names = ["Spada", "Pozione di cura", "Scudo del guardiano", "Chiave", "Mantello di lana"];
+  const cells = new Map();
+  const blocks = Array.from({ length: 40 }, (_, i) => {
+    const cell = [0.02 + (i % 5) * 0.19, 0.05 + Math.floor(i / 5) * 0.11, 0.18, 0.05];
+    const [x, y, width, height] = cell;
+    const text = `${names[i % 5]} ${i}`;
+    cells.set(text, cell);
+    return { text, box: [x, y, 0.12, 0.035], line: 0.03, room: height, sides: [x, x + width] };
+  });
+  const before = sizesOf(await show({ blocks }));
+  const nodes = await show({ blocks }, { scale: 200 });
+  assert.equal(nodes.size, 40);
+  for (const [text, node] of nodes) {
+    assertInside(node, cells.get(text), text);
+    assert.ok(node.size >= before.get(text), `${text} is smaller than at 100%`);
+  }
+  assert.ok(
+    [...nodes].some(([text, node]) => node.size > before.get(text)),
+    "the free part of a cell is used",
+  );
+});
+
+const ONE_LABEL = {
+  blocks: [
+    { text: "Parla con il fabbro", box: [0.1, 0.1, 0.2, 0.04], line: 0.035, sides: [0.1, 0.3] },
+  ],
+};
+const askedFont = (fonts, node) => {
+  const face = fonts.asked[0];
+  assert.ok(face, "the font was not asked for");
+  assert.match(String(face.source), /data:font\/woff2;base64,d09GMg/, "it comes with the plugin");
+  const [first, ...others] = node.inherited("fontFamily").split(",");
+  assert.equal(first.replaceAll('"', ""), face.family.replaceAll('"', ""));
+  assert.match(others.join(","), /Motiva Sans.*sans-serif/, "for the letters it does not have");
+};
+
+test("text shows before its font and fits again when the font arrives", async (t) => {
+  const { draw, fonts, show } = await measured(t);
+  const [node] = (await show(ONE_LABEL, { font: "legible" })).values();
+  askedFont(fonts, node);
+  assert.ok(node.whole, "readable with the font of the system");
+  const before = node.size;
+  fonts.arrive();
+  await draw();
+  assert.ok(node.whole, "the wider letters still fit");
+  assert.ok(node.size < before);
+});
+
+test("a refused font leaves the text on screen with the font of the system", async (t) => {
+  const { draw, fonts, show } = await measured(t);
+  const [node] = (await show(ONE_LABEL, { font: "legible" })).values();
+  askedFont(fonts, node);
+  const before = node.size;
+  fonts.refuse();
+  const [after] = (await draw()).values();
+  assert.equal(after, node);
+  assert.ok(node.whole);
+  assert.equal(node.size, before);
+});
+
+test("a fitted label only covers the width needed at its final size", async (t) => {
+  const { show } = await measured(t);
+  const { innerWidth: w, innerHeight: h } = window;
+  const block = {
+    text: "Riconoscimenti",
+    box: [100 / w, 0.1, 136 / w, 26 / h],
+    sides: [100 / w, 360 / w],
+    room: 34 / h,
+  };
+  for (const scale of [150, 200]) {
+    const [node] = (await show({ blocks: [block] }, { scale })).values();
+    assert.ok(node.whole);
+    assert.equal(node.clientWidth, Math.max(136, Math.ceil(node.long(block.text))));
+  }
+});
+
+test("enlarged menu entries share their tightest size before taking room on the sides", async (t) => {
+  const { show } = await measured(t);
+  const { innerWidth: w, innerHeight: h } = window;
+  for (const align of [undefined, "center", "left", "right"]) {
+    const blocks = Array.from({ length: 5 }, (_, i) => {
+      const width = 100 + 5 * i;
+      const x = align === "left" ? 100 : align === "right" ? 300 - width : 200 - width / 2;
+      return {
+        text: `Opzioni ${i}`,
+        box: [x / w, (34 * i) / h, width / w, 26 / h],
+        sides: [0, 400 / w],
+        room: (i === 4 ? 80 : 34) / h,
+        style: { align },
+      };
+    });
+    const nodes = [...(await show({ blocks }, { scale: 200 })).values()];
+    assert.equal(new Set(nodes.map((n) => n.size)).size, 1, String(align));
+    for (const node of nodes) {
+      assert.ok(node.whole && node.size > 24);
+      assert.equal(node.clientWidth, Math.ceil(node.long(node.text)));
+    }
+  }
+});
+
+test("the preview restores the speaker's own color after Gold and Automatic", async (t) => {
+  const app = await ship(t);
+  t.after(() => app.plugin.onDismount());
+  app.view.layout = layout(window);
+  await openLook(app);
+  const color = () => app.view.layout.texts(app.view.elements).get("Mira").style.color;
+  const before = color();
+  for (const [label, expected] of [
+    ["Gold", "#ffca54"],
+    ["Automatic", before],
+  ]) {
+    const menu = app.field("Text color");
+    menu.onChange(menu.rgOptions.find((o) => o.label === label));
+    await app.render();
+    assert.equal(color(), expected);
+  }
+});
+
+test("preview backgrounds hug their text at the original size", async (t) => {
+  const app = await ship(t);
+  t.after(() => app.plugin.onDismount());
+  app.view.layout = layout(window);
+  await openLook(app);
+  const labels = app.view.elements.filter((n) => /Preview\/.*Label\//.test(n.path));
+  const nodes = app.view.layout.texts(labels);
+  assert.equal(nodes.size, 5);
+  for (const [text, node] of nodes) {
+    assert.ok(node.whole && node.clientHeight <= node.content.height + 3, text);
+  }
 });

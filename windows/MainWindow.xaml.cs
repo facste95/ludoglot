@@ -23,7 +23,7 @@ public partial class MainWindow : Window
 
     private readonly Overlay overlay = new();
     private readonly DispatcherTimer watch = new() { Interval = Poll };
-    private readonly OcrEngine? recognizer = ScreenText.English();
+    private OcrEngine? recognizer;  // Of the language of the game.
     private Engine? engine;
     private GameWindow? game;  // Of the session.
     private int reading;  // Changes when a reading must no longer show its result.
@@ -34,6 +34,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         watch.Tick += (_, _) => { if (overlay.IsVisible && game?.InFront() != true) Clear(); };
         Loaded += async (_, _) => await Open();
+        // Back from the settings of Windows, where the language may have been added.
+        Activated += (_, _) => { if (recognizer is null && From.SelectedValue is not null) FindRecognizer(); };
         Closed += (_, _) => { overlay.Close(); engine?.Dispose(); };
     }
 
@@ -49,6 +51,7 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception)
         {
+            Journal.Add(error);
             Say("Engine unavailable. Extract the whole ZIP and reopen Ludoglot.");
             return;
         }
@@ -56,9 +59,7 @@ public partial class MainWindow : Window
         // The engine is compiled with the Microsoft tools, and not every computer has their library.
         if (!NativeLibrary.TryLoad("msvcp140.dll", out _))
             Say("Install the Microsoft Visual C++ Redistributable (x64), then reopen Ludoglot.");
-        else if (recognizer is null)
-            Say("Windows cannot read English text yet. Add English (United States) in Settings, "
-                + "Time & language, Language & region, then reopen Ludoglot.");
+        else FindRecognizer();
     }
 
     // Settings
@@ -73,11 +74,12 @@ public partial class MainWindow : Window
     private async Task<bool> Catalog()
     {
         var reply = await engine!.Send("catalog");
-        if (Languages.ItemsSource is null)
+        if (From.ItemsSource is null)
         {
-            Languages.ItemsSource = reply["targets"]!.AsArray().Select(code => code!.GetValue<string>())
-                .ToDictionary(code => code, English);
-            Languages.SelectedValue = "it";
+            From.ItemsSource = Names(reply["sources"]!).Where(name => name.Key != "uk").ToList();  // Windows cannot read it.
+            To.ItemsSource = Names(reply["names"]!);
+            From.SelectedValue = "en";
+            To.SelectedValue = "it";
         }
         var model = reply["models"]!.AsArray().First(item => item!["id"]!.GetValue<string>() == ModelId)!;
         installed = model["installed"]!.GetValue<bool>();
@@ -91,16 +93,50 @@ public partial class MainWindow : Window
         return working;
     }
 
-    private static string English(string code) => code switch
+    private static List<KeyValuePair<string, string>> Names(JsonNode names) =>
+        [.. names.AsObject().Select(name => KeyValuePair.Create(name.Key, $"{name.Value}")).OrderBy(name => name.Value)];
+
+    private void FindRecognizer()
     {
-        "it" => "Italian", "es" => "Spanish", "fr" => "French", "de" => "German", "pt" => "Portuguese",
-        "nl" => "Dutch", "pl" => "Polish", "tr" => "Turkish", "ja" => "Japanese", "ko" => "Korean", _ => code,
-    };
+        var before = recognizer;
+        recognizer = ScreenText.For((string)From.SelectedValue);
+        var name = ((KeyValuePair<string, string>)From.SelectedItem).Value;
+        if (recognizer is null)
+            Say($"Windows cannot read {name} text yet. Add {name} in Settings, Time & language, "
+                + "Language & region, then reopen Ludoglot.");
+        else if (before is null) Say("");
+        Enable();
+    }
+
+    /// <summary>The two languages are never the same: choosing one twice swaps them.</summary>
+    private void LanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (From.SelectedValue is null || To.SelectedValue is null) return;
+        if (Equals(From.SelectedValue, To.SelectedValue)
+            && e.RemovedItems.OfType<KeyValuePair<string, string>>().FirstOrDefault() is { Key: not null } before)
+        {
+            var other = sender == From ? To : From;
+            if (!other.Items.Contains(before))
+            {
+                ((ComboBox)sender).SelectedItem = before;
+                Say($"Windows cannot read {before.Value} in a game.");
+                return;
+            }
+            other.SelectedItem = before;
+        }
+        if (sender == From) FindRecognizer();
+    }
 
     private void Enable() => Start.IsEnabled = game is not null
         || (installed && recognizer is not null && Allowed.IsChecked == true && Games.SelectedItem is GameWindow);
 
-    private void Say(string message) => Status.Text = message;
+    private void Say(string message)
+    {
+        if (Status.Text == message) return;
+        Status.Text = message;
+        Journal.Add(message);
+    }
+
     private void RefreshClicked(object sender, RoutedEventArgs e) => List();
     private void AllowedChanged(object sender, RoutedEventArgs e) => Enable();
 
@@ -132,26 +168,26 @@ public partial class MainWindow : Window
             return;
         }
         var chosen = (GameWindow)Games.SelectedItem;
-        var reply = await engine!.Send("start", new()
+        // The bridge and the recognizer must have the same language.
+        Choices.IsEnabled = Start.IsEnabled = false;
+        JsonObject reply;
+        try
         {
-            ["profile"] = Rules.Profile(chosen.Program),
-            ["offline"] = true,
-            ["target"] = (string)Languages.SelectedValue,
-            ["model"] = ModelId,
-            ["ai"] = new JsonObject
-            {
-                ["translation"] = new JsonObject { ["provider"] = "local", ["model"] = ModelId },
-                ["analysis"] = new JsonObject { ["provider"] = "off", ["model"] = "" },
-                ["consent"] = false,  // Only needed to send text to a service.
-                ["display"] = "replace",  // The whole page at once, in place of the original.
-            },
-        });
+            reply = await engine!.Send("start", Request(chosen));
+        }
+        finally
+        {
+            Choices.IsEnabled = true;
+            Enable();
+        }
         if (reply["ok"]?.GetValue<bool>() != true)
         {
             Say($"{reply["message"]}");
             return;
         }
         game = chosen;
+        Journal.Add($"Start: {chosen.Program}, {chosen.Frame()}, {From.SelectedValue} to {To.SelectedValue}, "
+            + $"read by {recognizer?.RecognizerLanguage.LanguageTag}");
         Choices.IsEnabled = false;
         Start.Content = "Stop";
         var window = new WindowInteropHelper(this).Handle;
@@ -165,6 +201,22 @@ public partial class MainWindow : Window
         if (reply["ok"]?.GetValue<bool>() != true) End();
         Say(game is null ? $"{reply["message"]}" : free ? Ready : "Another program uses Ctrl+Alt+R or Ctrl+Alt+X.");
     });
+
+    private JsonObject Request(GameWindow chosen) => new()
+    {
+        ["profile"] = Rules.Profile(chosen.Program),
+        ["offline"] = true,
+        ["source"] = (string)From.SelectedValue,
+        ["target"] = (string)To.SelectedValue,
+        ["model"] = ModelId,
+        ["ai"] = new JsonObject
+        {
+            ["translation"] = new JsonObject { ["provider"] = "local", ["model"] = ModelId },
+            ["analysis"] = new JsonObject { ["provider"] = "off", ["model"] = "" },
+            ["consent"] = false,  // Only needed to send text to a service.
+            ["display"] = "replace",  // The whole page at once, in place of the original.
+        },
+    };
 
     private void End()
     {
@@ -215,7 +267,11 @@ public partial class MainWindow : Window
             Say("Reading…");
             JsonArray lines;
             using (var picture = await Capture.Window(chosen.Handle))
+            {
+                Journal.Add($"Picture of {picture.PixelWidth} x {picture.PixelHeight}");
                 lines = await ScreenText.Read(recognizer!, picture);
+            }
+            Journal.Add($"Rows: {lines.Count}");
             if (version != reading) return;
             if (lines.Count == 0)
             {
@@ -239,7 +295,10 @@ public partial class MainWindow : Window
             var message = $"{reply["message"]}";
             if (reply["ok"]?.GetValue<bool>() != true) End();
             else if (reply["blocks"] is JsonArray { Count: > 0 } blocks && chosen.InFront())
+            {
                 overlay.Show((JsonArray)blocks.DeepClone(), frame);
+                Journal.Add($"Shown: {blocks.Count}");
+            }
             Say(message.Length > 0 ? message : "Press Ctrl+Alt+R again to hide this, or to translate new text.");
         }
         finally
@@ -272,13 +331,15 @@ public partial class MainWindow : Window
         {
             await action();
         }
-        catch (TimeoutException)
+        catch (TimeoutException error)
         {
+            Journal.Add(error);
             Say("The window gave no picture. Use windowed or borderless mode in the game.");
         }
         catch (Exception error) when (error is IOException or InvalidOperationException
             or COMException or ArgumentException)
         {
+            Journal.Add(error);
             Say("Could not read the window. Check that the game is open, then try again.");
         }
     }

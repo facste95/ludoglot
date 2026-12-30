@@ -4,6 +4,7 @@ import asyncio
 import unittest
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import patch
 
 from support import settled
 from translate_game import live
@@ -120,6 +121,43 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
             [translated(KEYS, LEFT), translated(KEYS, RIGHT), translated(DOOR, BOTTOM)],
         )
         self.assertEqual(blocks.outcome(3, 3)["shown"], 3)
+
+    async def test_an_entry_that_comes_back_asks_for_one_more_reading(self) -> None:
+        blocks = self.session()
+        close, load, new = block("Close", LEFT), block("Load", RIGHT), block("New", RIGHT)
+        self.confirm(blocks, close, load)
+        await settled(blocks)
+        self.assertFalse(blocks.news)
+        self.confirm(blocks, close, new)
+        blocks.feed([close, load])
+        self.assertTrue(blocks.news)
+        blocks.feed([close, load])
+        await self.shown(blocks, translated("Close", LEFT), translated("Load", RIGHT))
+        blocks.feed([close])  # One reading that misses it does not make it new again.
+        blocks.feed([close, load])
+        self.assertFalse(blocks.news)
+        self.assertEqual(len(blocks.items), 2)
+
+    async def test_automatic_page_does_not_wait_for_a_slow_or_a_late_line(self) -> None:
+        blocks = self.session(together=True)
+        door = self.hold(DOOR)
+        page = block("Save", LEFT), block("Load", RIGHT), block(DOOR, BOTTOM)
+        self.confirm(blocks, *page)
+        await self.requested(blocks, DOOR)
+        self.assertEqual(blocks.items, [])
+        with patch("translate_game.live.PAGE_WAIT", 0):
+            self.assertEqual(blocks.items, [translated("Save", LEFT), translated("Load", RIGHT)])
+        door.set()
+        await settled(blocks)
+        self.assertEqual(blocks.outcome(3, 3)["shown"], 3)
+        # One more line on a page that is already on screen.
+        quit_line = self.hold("Quit")
+        self.confirm(blocks, *page, block("Quit", TOP))
+        await self.requested(blocks, "Quit")
+        self.assertEqual(blocks.outcome(4, 4)["shown"], 3)
+        quit_line.set()
+        await settled(blocks)
+        self.assertEqual(blocks.outcome(4, 4)["shown"], 4)
 
     async def test_delayed_batch_uses_only_current_rows_and_positions(self) -> None:
         started, release = asyncio.Event(), asyncio.Event()

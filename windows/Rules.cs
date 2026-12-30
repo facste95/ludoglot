@@ -18,4 +18,9 @@ public static partial class Rules
 
     /// <summary>The file name of the game, which stays the same when its title changes.</summary>
     public static string Profile(string program) => $"exe:{program.ToLowerInvariant()}";
+
+    /// <summary>Whether a language of Windows, such as "zh-Hans-CN", is the one of the core, "zh-Hans".</summary>
+    public static bool Speaks(string tag, string code) =>
+        tag.Equals(code, StringComparison.OrdinalIgnoreCase)
+            || tag.StartsWith(code + "-", StringComparison.OrdinalIgnoreCase);
 }

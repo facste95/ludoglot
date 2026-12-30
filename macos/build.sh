@@ -42,7 +42,8 @@ done
 iconutil -c icns "$icons" -o "$res/Ludoglot.icns"
 cp desktop/bridge.py "$res"
 cp -R macos/licenses "$res/licenses"
-cp LICENSE THIRD_PARTY.md "$res/licenses/"
+cp assets/fonts/AtkinsonHyperlegibleNext-Medium.ttf "$res/"
+cp LICENSE THIRD_PARTY.md assets/fonts/OFL.txt "$res/licenses/"
 cp py_modules/translate_game/*.py "$res/py_modules/translate_game/"
 cp "$prefix/bin/python3.12" "$res/python/bin/"
 "$python" -I - "$prefix" "$res" <<'PY'

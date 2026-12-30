@@ -1,6 +1,14 @@
 import AppKit
 
 @MainActor final class TranslationCanvas: NSView {
+  fileprivate static let legible: String? = {
+    let name = "AtkinsonHyperlegibleNext-Medium"
+    guard let url = Bundle.main.url(forResource: name, withExtension: "ttf"),
+      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    else { return nil }
+    return name
+  }()
+
   override var isFlipped: Bool { true }
   private var started = ProcessInfo.processInfo.systemUptime
   private var pageDuration: TimeInterval = .infinity
@@ -58,6 +66,7 @@ import AppKit
     let panelRooms = panels.map { envelope($0) }
     let labelRooms = blocks.filter { $0["panel"] == nil }.map { envelope($0) }
     var gathered: Set<Int> = []
+    var columnsToDraw: [(Message, [Int], CGRect)] = []
     for (number, panel) in panels.enumerated() {
       let members = blocks.indices.filter {
         blocks[$0]["panel"] as? Int == number && !zones[$0].isEmpty
@@ -67,9 +76,11 @@ import AppKit
       guard members.count > 1, members.count == panel["count"] as? Int else { continue }
       let neighbours = panelRooms.indices.filter { $0 != number }.map { panelRooms[$0] }
       let frame = Self.panelFrame(panelRooms[number], beside: neighbours + labelRooms, in: bounds)
-      drawPanel(panel, members.sorted { zones[$0].minY < zones[$1].minY }, frame: frame)
+      columnsToDraw.append((panel, members.sorted { zones[$0].minY < zones[$1].minY }, frame))
       gathered.formUnion(members)
     }
+    var labels: [(Label, CGRect, Fit, Int?)] = []
+    var columns: [(zone: CGRect, line: CGFloat, size: CGFloat)] = []
     for (i, (block, zone)) in zip(blocks, zones).enumerated()
     where !zone.isEmpty && !gathered.contains(i) {
       guard let text = block["text"] as? String, !text.isEmpty else { continue }
@@ -77,22 +88,121 @@ import AppKit
       if style["align"] == nil {
         style["align"] = Self.columnAlignment(zone, in: zones)
       }
-      let rows = block["rows"] as? Int ?? 1
-      let line = (block["line"] as? Double).map { $0 * bounds.height }
-      let height = line ?? zone.height / CGFloat(rows)
-      var place = zone
-      if rows == 1, let sides = block["sides"] as? [Double], sides.count == 2 {
-        let needed = (text as NSString).size(withAttributes: [
-          .font: Self.font(style, size(block, style, line: height))
-        ]).width * Self.slightlySmaller + 6
-        place = Self.widened(
-          zone, to: needed, from: sides[0] * bounds.width, until: sides[1] * bounds.width,
-          align: style["align"] as? String ?? "center")
+      let rows = rowCount(i)
+      let line = (block["line"] as? Double).map { $0 * bounds.height } ?? zone.height / CGFloat(rows)
+      let original = size(block, style, line: line)
+      let factor = Self.magnification(style)
+      let label = Label(
+        text: text, style: style, zone: zone, rows: rows, room: room(block, zone),
+        original: original, factor: factor, sides: (block["sides"] as? [Double])?.map { $0 * bounds.width })
+      let place = label.place(at: original * factor)
+      let fit = label.fit(in: place)
+      var group: Int?
+      if rows == 1 && factor > 1 {
+        // Two entries share an edge, or the middle, even when they are too few to tell their alignment.
+        let edges: [KeyPath<CGRect, CGFloat>] = [\.minX, \.midX, \.maxX]
+        if let column = columns.firstIndex(where: { column in
+          abs(column.line - line) <= line * 0.12
+            && edges.contains { abs(column.zone[keyPath: $0] - zone[keyPath: $0]) <= 3 }
+        }) {
+          columns[column].size = min(columns[column].size, fit.size)
+          group = column
+        } else {
+          group = columns.count
+          columns.append((zone, line, fit.size))
+        }
       }
-      drawLabel(
-        text, style: style, in: place, wanted: size(block, style, line: height), rows: rows,
-        room: room(block, zone))
+      labels.append((label, place, fit, group))
     }
+    // Only borrow the space needed by the final size shared by this column.
+    let placed = labels.map { label, place, fit, column -> (Label, CGRect, Fit) in
+      // A tight cell can limit enlargement, but must not shrink its neighbours below 100%.
+      let size = column.map { min(fit.size, max(label.original, columns[$0].size)) } ?? fit.size
+      let finalPlace = column == nil ? place : label.place(at: size)
+      return (label, finalPlace, size < fit.size ? label.fit(in: finalPlace, cap: size) : fit)
+    }
+    // All the soft edges go under all the labels and panels, so none of them darkens a neighbour.
+    for (label, place, fit) in placed where Self.shades(label.style) != nil {
+      drawSoftEdge(
+        CGRect(x: place.minX, y: place.minY, width: place.width, height: fit.height),
+        color(label.style["background"], fallback), in: label.sides)
+    }
+    let filled = columnsToDraw.map { panel, members, frame in layOut(panel, members, frame: frame) }
+    for panel in filled { panel.edge?() }
+    for panel in filled { panel.draw() }
+    for (label, place, fit) in placed {
+      drawLabel(label.text, style: label.style, in: place, fit: fit, rows: label.rows)
+    }
+  }
+
+  private static let softEdge: CGFloat = 4
+
+  private static func stretch(_ shades: NSBitmapImageRep, over area: CGRect) {
+    shades.draw(
+      in: area, from: .zero, operation: .copy, fraction: 1, respectFlipped: true,
+      hints: [.interpolation: NSImageInterpolation.medium.rawValue])
+  }
+
+  private func drawSoftEdge(_ area: CGRect, _ color: NSColor, in sides: [CGFloat]?) {
+    var free = area.insetBy(dx: -Self.softEdge, dy: -Self.softEdge)
+    if let sides, sides.count == 2 {
+      let left = max(free.minX, min(area.minX, sides[0]))
+      let right = min(free.maxX, max(area.maxX, sides[1]))
+      free = CGRect(x: left, y: free.minY, width: right - left, height: free.height)
+    }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSBezierPath(rect: free).addClip()
+    let shadow = NSShadow()
+    shadow.shadowColor = color
+    shadow.shadowBlurRadius = Self.softEdge
+    shadow.set()
+    color.setFill()
+    NSBezierPath(rect: area).fill()
+  }
+
+  @MainActor private struct Label {
+    let text: String
+    let style: Message
+    let zone: CGRect
+    let rows: Int
+    let room: CGFloat
+    let original: CGFloat
+    let factor: CGFloat
+    let sides: [CGFloat]?
+
+    func place(at size: CGFloat) -> CGRect {
+      guard rows == 1, let sides, sides.count == 2 else { return zone }
+      let font = TranslationCanvas.font(style, size)
+      let width = (text as NSString).size(withAttributes: [.font: font]).width
+      return TranslationCanvas.widened(
+        zone, to: width * (factor > 1 ? 1 : slightlySmaller) + 6, from: sides[0], until: sides[1],
+        align: style["align"] as? String ?? "center")
+    }
+
+    func fit(in place: CGRect, cap: CGFloat = .infinity) -> Fit {
+      TranslationCanvas.fit(
+        text, wanted: original, width: max(1, place.width - 4), height: zone.height, room: room,
+        rows: rows, factor: factor, cap: cap, font: { TranslationCanvas.font(style, $0) })
+    }
+  }
+
+  /// The colours of the game around a text as a small picture, 6 across and 2 down.
+  private static func shades(_ style: Message) -> NSBitmapImageRep? {
+    guard let shades = style["shades"] as? [String], shades.count == 12, Self.opacity(style) == 1,
+      let image = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 6, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 3,
+        hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?
+        .retagging(with: .sRGB),
+      let data = image.bitmapData
+    else { return nil }
+    for (i, shade) in shades.enumerated() {
+      guard shade.count == 7, shade.first == "#", let rgb = UInt32(shade.dropFirst(), radix: 16)
+      else { return nil }
+      let pixel = data + i / 6 * image.bytesPerRow + i % 6 * (image.bitsPerPixel / 8)
+      for channel in 0..<3 { pixel[channel] = UInt8(truncatingIfNeeded: rgb >> (16 - 8 * channel)) }
+    }
+    return image
   }
 
   /// A label looks better a little smaller than far outside its place.
@@ -158,7 +268,7 @@ import AppKit
   // MARK: Panels
 
   struct Stack {
-    /// How much smaller than in the game the text is, for all the paragraphs together.
+    /// The multiplier of the original sizes for all the paragraphs together.
     var scale: CGFloat
     var tops: [CGFloat]
     /// The paragraphs to show in turn. More than one group only without any room left.
@@ -172,8 +282,15 @@ import AppKit
   /// every paragraph where its original is. The height depends on the size and on the distance.
   static func even(
     _ wanted: [CGRect], top: CGFloat, limit: CGFloat, slack: CGFloat, smallest: CGFloat,
-    height: (Int, CGFloat, CGFloat) -> CGFloat
+    largest: CGFloat = 1, height: (Int, CGFloat, CGFloat) -> CGFloat
   ) -> (stack: Stack, pitch: CGFloat) {
+    // Use all the available height for enlargement before resuming the original search.
+    if largest > 1 {
+      let larger = stack(wanted, top: top, limit: limit, largest: largest, smallest: 1) {
+        height($0, $1, 1)
+      }
+      if larger.scale > 1 { return (larger, 1) }
+    }
     let floor = max(smallest, together)
     var scale: CGFloat = 1
     while true {
@@ -254,7 +371,10 @@ import AppKit
 
   private func rowCount(_ i: Int) -> Int { blocks[i]["rows"] as? Int ?? 1 }
 
-  private func drawPanel(_ panel: Message, _ members: [Int], frame: CGRect) {
+  /// Measure a panel. Its soft edge is drawn apart, before all the panels.
+  private func layOut(
+    _ panel: Message, _ members: [Int], frame: CGRect
+  ) -> (edge: (() -> Void)?, draw: () -> Void) {
     let base = panel["style"] as? Message ?? [:]
     let area = rect(panel).insetBy(dx: -6, dy: -4).intersection(frame)
     let bottom = max(area.maxY, frame.maxY - 2)
@@ -267,7 +387,7 @@ import AppKit
     var lines: [CGFloat] = []
     for i in members {
       let zone = rect(blocks[i])
-      let style = blocks[i]["style"] as? Message ?? [:]
+      let style = base.merging(blocks[i]["style"] as? Message ?? [:]) { _, value in value }
       let rows = blocks[i]["rows"] as? Int ?? 1
       let line = (blocks[i]["line"] as? Double).map { $0 * bounds.height }
       lines.append(line ?? zone.height / CGFloat(rows))
@@ -286,7 +406,11 @@ import AppKit
     // A dense paragraph is easier to read on two pages than in a tiny font.
     // Respect small originals and an explicit choice of type size.
     let floorSize = max(Self.minimumSize, min(14, bounds.height * 0.016))
-    func points(_ i: Int, _ scale: CGFloat) -> CGFloat { min(sizes[i], max(floorSize, sizes[i] * scale)) }
+    let factors = styles.map(Self.magnification)
+    func points(_ i: Int, _ scale: CGFloat) -> CGFloat {
+      if scale > 1 { return sizes[i] * min(scale, factors[i]) }
+      return min(sizes[i], max(floorSize, sizes[i] * scale))
+    }
     func content(_ i: Int, _ scale: CGFloat, line: CGFloat = 0) -> NSAttributedString {
       attributed(
         blocks[members[i]]["text"] as? String ?? "", style: styles[i], on: background,
@@ -318,7 +442,20 @@ import AppKit
     func first(_ i: Int, _ scale: CGFloat, _ pitch: CGFloat) -> CGFloat {
       max(single(i, scale), min(lines[i], line(i, scale, pitch)))
     }
+    // A word too wide at the size of the game has no reason to hold the whole panel back.
+    let words = members.indices.map { i in
+      let font = Self.font(styles[i], points(i, 1))
+      return Self.unbreakable(blocks[members[i]]["text"] as? String ?? "").filter {
+        !Self.breaksWord([$0], font: font, width: zones[i].width)
+      }
+    }
     func measure(_ i: Int, _ scale: CGFloat, _ pitch: CGFloat) -> CGFloat {
+      // Reject a larger scale if AppKit would have to split a word to make it fit.
+      if scale > 1,
+        Self.breaksWord(words[i], font: Self.font(styles[i], points(i, scale)), width: zones[i].width)
+      {
+        return bounds.height + 1
+      }
       let key = [CGFloat(i), scale]
       let count =
         rows[key]
@@ -328,7 +465,7 @@ import AppKit
     }
     let (stack, pitch) = Self.even(
       zones, top: area.minY + 2, limit: bottom, slack: max(lines[longest], distance) * 0.5, smallest: smallest,
-      height: measure)
+      largest: factors.max() ?? 1, height: measure)
     func text(_ i: Int) -> NSAttributedString {
       content(i, stack.scale, line: line(i, stack.scale, pitch))
     }
@@ -352,25 +489,37 @@ import AppKit
     let filled = CGRect(
       x: area.minX, y: area.minY, width: area.width,
       height: min(frame.maxY, max(area.maxY, end + 4)) - area.minY)
-    NSGraphicsContext.saveGraphicsState()
-    defer { NSGraphicsContext.restoreGraphicsState() }
-    let shape = NSBezierPath(roundedRect: filled, xRadius: 4, yRadius: 4)
-    shape.addClip()
-    background.withAlphaComponent(opacity(base)).setFill()
-    shape.fill()
-    var characters = 0
-    for i in page {
-      let full = text(i)
-      let row = line(i, stack.scale, pitch)
-      let visible = part.map { full.attributedSubstring(from: $0) } ?? full
-      characters += visible.string.count
-      visible.draw(
-        with: CGRect(
-          x: zones[i].minX, y: stack.tops[i] + (first(i, stack.scale, pitch) - row) / 2,
-          width: zones[i].width,
-          height: .greatestFiniteMagnitude), options: Self.drawing)
-    }
-    if pages.count > 1 { keepVisible(characters) }
+    let shades = Self.shades(base)
+    let edge = shades.map { _ in { self.drawSoftEdge(filled, background, in: nil) } }
+    return (
+      edge,
+      { [self] in
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let shape = NSBezierPath(roundedRect: filled, xRadius: shades == nil ? 4 : 0, yRadius: shades == nil ? 4 : 0)
+        shape.addClip()
+        if let shades {
+          Self.stretch(shades, over: filled)
+        } else {
+          background.withAlphaComponent(Self.opacity(base)).setFill()
+          shape.fill()
+        }
+        var characters = 0
+        for i in page {
+          let full = text(i)
+          let row = line(i, stack.scale, pitch)
+          let visible = part.map { full.attributedSubstring(from: $0) } ?? full
+          characters += visible.string.count
+          // An effectively infinite drawing rectangle can lose entire rows on a 1x display.
+          visible.draw(
+            with: CGRect(
+              x: zones[i].minX, y: stack.tops[i] + (first(i, stack.scale, pitch) - row) / 2,
+              width: zones[i].width,
+              height: max(4000, bounds.height)), options: Self.drawing)
+        }
+        if pages.count > 1 { keepVisible(characters) }
+      }
+    )
   }
 
   private static let drawing: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
@@ -383,7 +532,7 @@ import AppKit
 
   // MARK: Look
 
-  private func opacity(_ style: Message) -> CGFloat {
+  private static func opacity(_ style: Message) -> CGFloat {
     CGFloat(max(0, min(100, style["opacity"] as? Int ?? 100))) / 100
   }
 
@@ -401,7 +550,16 @@ import AppKit
     return em.map { min(tall, max($0, tall * 0.7)) } ?? tall
   }
 
-  private static func font(_ style: Message, _ size: CGFloat) -> NSFont {
+  private static func magnification(_ style: Message) -> CGFloat {
+    guard style["size"] == nil, let percent = style["scale"] as? Int, (101...200).contains(percent)
+    else { return 1 }
+    return CGFloat(percent) / 100
+  }
+
+  static func font(_ style: Message, _ size: CGFloat) -> NSFont {
+    if style["font"] as? String == "legible", let legible, let face = NSFont(name: legible, size: size) {
+      return face
+    }
     let design: NSFontDescriptor.SystemDesign =
       style["font"] as? String == "serif"
       ? .serif : style["font"] as? String == "mono" ? .monospaced : .default
@@ -470,24 +628,48 @@ import AppKit
     var pages: [NSRange]
   }
 
+  private static func words(_ text: String) -> [String] {
+    text.split(whereSeparator: \.isWhitespace).map(String.init)
+  }
+
+  /// The parts of a text that a line cannot break. Japanese has them without any space.
+  private static func unbreakable(_ text: String) -> [String] {
+    let all = CFRange(location: 0, length: (text as NSString).length)
+    guard let breaks = CFStringTokenizerCreate(
+      nil, text as CFString, all, kCFStringTokenizerUnitLineBreak, nil)
+    else { return words(text) }
+    var parts: [String] = []
+    while CFStringTokenizerAdvanceToNextToken(breaks) != [] {
+      let range = CFStringTokenizerGetCurrentTokenRange(breaks)
+      let part = (text as NSString).substring(with: NSRange(location: range.location, length: range.length))
+      parts.append(part.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    return parts
+  }
+
+  private static func breaksWord(_ words: [String], font: NSFont, width: CGFloat) -> Bool {
+    words.contains { ($0 as NSString).size(withAttributes: [.font: font]).width > width }
+  }
+
   /// Uses the size of the original text, then the free space below it, and only then smaller text.
   static func fit(
     _ text: String, wanted: CGFloat, width: CGFloat, height: CGFloat, room: CGFloat, rows: Int,
-    font: (CGFloat) -> NSFont
+    factor: CGFloat = 1, cap: CGFloat = .infinity, font: (CGFloat) -> NSFont
   ) -> Fit {
     let whole = NSRange(location: 0, length: (text as NSString).length)
-    let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
-    // A menu entry looks better slightly smaller than on two lines.
-    let growing = rows > 1 ? wanted : wanted * 0.75
+    let words = words(text)
+    // An enlarged entry can wrap into spare height before it gets smaller.
+    let growing = rows > 1 || factor > 1 ? wanted * factor : wanted * 0.75
     let floorSize = rows > 1 && room >= 18 ? min(wanted, 13) : minimumSize
-    var size = wanted
+    var size = min(wanted * factor, cap)
     while true {
-      let face: [NSAttributedString.Key: Any] = [.font: font(size)]
+      let typeface = font(size)
+      let face: [NSAttributedString.Key: Any] = [.font: typeface]
       let needed = NSAttributedString(string: text, attributes: face).boundingRect(
         with: CGSize(width: width, height: .greatestFiniteMagnitude),
         options: [.usesLineFragmentOrigin, .usesFontLeading]
       ).height
-      let broken = words.contains { ($0 as NSString).size(withAttributes: face).width > width }
+      let broken = breaksWord(words, font: typeface, width: width)
       if !broken {
         // The box of the original row can be tighter than the height of a font.
         if needed <= room && needed <= height * (rows > 1 ? 1.02 : 1.3) {
@@ -501,7 +683,7 @@ import AppKit
         let pages = needed <= room ? [whole] : split(NSAttributedString(string: text, attributes: face), width: width, height: room)
         return Fit(size: size, height: min(room, max(height, needed)), pages: pages)
       }
-      size = max(floorSize, size * 0.94)
+      size = max(size > wanted ? wanted : floorSize, size * 0.94)
     }
   }
 
@@ -528,13 +710,10 @@ import AppKit
   }
 
   private func drawLabel(
-    _ text: String, style: Message, in zone: CGRect, wanted: CGFloat, rows: Int, room: CGFloat
+    _ text: String, style: Message, in zone: CGRect, fit: Fit, rows: Int
   ) {
     let bg = color(style["background"], fallback)
     let width = max(1, zone.width - 4)
-    let fit = Self.fit(
-      text, wanted: wanted, width: width, height: zone.height, room: room, rows: rows,
-      font: { Self.font(style, $0) })
     let page = (text as NSString).substring(with: fit.pages[lastPage % fit.pages.count])
 
     if fit.pages.count > 1 { keepVisible(page.count) }
@@ -546,8 +725,12 @@ import AppKit
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSBezierPath(rect: area).addClip()
-    bg.withAlphaComponent(opacity(style)).setFill()
-    area.fill()
+    if let shades = Self.shades(style) {
+      Self.stretch(shades, over: area)
+    } else {
+      bg.withAlphaComponent(Self.opacity(style)).setFill()
+      area.fill()
+    }
     // A paragraph starts where the original does. A single row stays centred on it.
     let top = rows > 1 ? area.minY : area.midY - needed / 2
     content.draw(
@@ -562,6 +745,7 @@ import AppKit
     backing: .buffered, defer: false)
   private let canvas = TranslationCanvas()
   init() {
+    _ = TranslationCanvas.legible
     panel.passThrough()
     panel.contentView = canvas
   }

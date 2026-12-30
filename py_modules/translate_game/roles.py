@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 
 from .assets import Paths
 from .cast import Cast, kept, speaker
-from .catalog import MODELS, OCR_ONLY, TARGETS
+from .catalog import MODELS, OCR_ONLY, SOURCES, TARGETS
 from .cli import PROGRAMS, Cli
 from .glossary import (
     _has_letters,
@@ -29,11 +29,12 @@ from .glossary import (
     used,
 )
 from .grouping import is_choice
-from .live import TRANSLATE_TIMEOUT
+from .live import TRANSLATE_TIMEOUT, limited, unhurried
 from .narrative import Narrative, decode_json_object, is_name, looks_like_name
 from .preferences import MODES, base_style, limits, story
-from .providers import REPLY_TIMEOUT, Remote
+from .providers import GOOGLE, GOOGLE_FREE, REPLY_TIMEOUT, Remote
 from .runtime import LocalRuntime, is_degenerate, prompt
+from .writing import count_words
 
 PROSE_WORDS = 5  # Shorter texts are labels, which say nothing about the scene.
 PREVIOUS = 4  # Paragraphs of the page before, for names, gender and register.
@@ -44,12 +45,12 @@ SETTLE = 0.3  # Seconds without new translations, before the ones of a page are 
 SETTLE_LIMIT = 20  # Times. A text that never stops changing cannot delay the others forever.
 REVIEW_TEXT = 4000  # Characters of dialogue checked by one request.
 MAX_DRAFTS = 200
-SENTENCE = re.compile(r"[.!?…][\"'”’»*)]*$")
+SENTENCE = re.compile(r"[.!?…。！？][\"'”’»*)」』）]*$")
 
 
 def _is_prose(text: str) -> bool:
     """Tell dialogue and descriptions from labels, which say nothing about the scene."""
-    return len(text.split()) >= PROSE_WORDS or bool(SENTENCE.search(text))
+    return count_words(text) >= PROSE_WORDS or bool(SENTENCE.search(text))
 
 
 def _is_sound(source: str, value: str, rules: dict[str, str]) -> bool:
@@ -103,7 +104,7 @@ def _role(choice: dict[str, str], consent: bool, kind: str, timeout: int | None)
         if provider != "local" or model not in MODELS or (kind == "analysis" and model == "hy-mt3"):
             raise ValueError("Invalid local model")
         return Role(model)
-    if provider == "google" and kind != "translation":
+    if provider in GOOGLE and kind != "translation":
         raise ValueError("Google Translate cannot analyze text")
     if consent is not True:
         raise ValueError("Sending is not authorized")
@@ -121,8 +122,11 @@ class Roles:
         language: str,
         rules: dict[str, str],
         automatic: Iterable[str] = (),
+        source: str = "en",
     ) -> None:
         """The automatic rules were added by a model, not by the user."""
+        self.source = source  # The code of the language of the game.
+        self.origin = SOURCES[source]
         off = {"provider": "off", "model": ""}
         if config is None:
             config = {
@@ -147,8 +151,9 @@ class Roles:
             )
 
         self.translation = select("translation")
-        self.google = config["translation"]["provider"] == "google"
-        if self.google:
+        self.google = config["translation"]["provider"] in GOOGLE
+        self.free = config["translation"]["provider"] == GOOGLE_FREE
+        if self.google and not self.free:
             limit = config.get("googleLimit", 0)
             if type(limit) is not int or limit not in (0, 1000, 10000, 50000, 100000):
                 raise ValueError("Invalid Google session limit")
@@ -173,7 +178,11 @@ class Roles:
         self.terms: dict[str, str] = {}  # Chosen by a model, only advice for the next requests.
         self.adopt(rules, automatic)
         self.story = Narrative(
-            story(config.get("story", ["context"])), language, self.rules, self.terms
+            story(config.get("story", ["context"])),
+            language,
+            self.rules,
+            self.terms,
+            source=self.origin,
         )
         # Hy-MT3 and Google cannot read any notes. The context model checks their dialogue instead.
         self.reviews = (
@@ -191,14 +200,13 @@ class Roles:
         self._generation = 0
         self._analysis: asyncio.Task[None] | None = None
         self._ready = False
+        self._resting = False  # Even before the models are loaded for the first time.
         self._last_line = ""
         self._next_analysis = 0.0
         self.runtimes: dict[str, LocalRuntime] = {}
         # Receives the text of a translation while the local model is still writing it.
         # Finds a translation already made in this session.
         self.known: Callable[[str], str] | None = None
-        # Restarts the time limit of a request that has waited for another one.
-        self.waited: Callable[[], None] | None = None
         self._prose: list[str] = []
         self._previous: list[str] = []
         self.cast = Cast()
@@ -236,13 +244,42 @@ class Roles:
                 **((paths.extra or {}) if self.extra else {}),
             }.items():
                 runtime = LocalRuntime(paths.server, path, name)
+                runtime.source = self.origin
                 self.runtimes[name] = runtime
-                await runtime.start()
+                await (runtime.rest() if self._resting else runtime.start())
         self._ready = True
+
+    @property
+    def refusal(self) -> str:
+        """Why the translation service gets no requests for some minutes."""
+        remote = self.translation.remote
+        return remote.refusal if isinstance(remote, Remote) else ""
+
+    @property
+    def waking(self) -> bool:
+        return any(runtime.waking for runtime in self.runtimes.values())
+
+    def touch(self) -> None:
+        """Something is being read: the local models must be ready, or on their way."""
+        self._resting = False
+        for runtime in self.runtimes.values():
+            runtime.touch()
+
+    async def rest(self) -> None:
+        """Free the memory of the local models until the next reading, also while they load."""
+        self._resting = True
+        await asyncio.gather(*(runtime.rest() for runtime in self.runtimes.values()))
+
+    async def _wake(self, role: Role) -> None:
+        """Wait for a local model that comes back, without using up the time of the request."""
+        runtime = self.runtimes[role.model]
+        if runtime.asleep:
+            await unhurried(runtime.wake())
 
     async def _generate(self, role: Role, instruction: str) -> str:
         if role.remote:
             return await role.remote.generate(role.model, instruction)
+        await self._wake(role)
         return await self.runtimes[role.model].generate(instruction)
 
     @property
@@ -252,7 +289,8 @@ class Roles:
 
     def meet(self, lines: list[tuple[str, str]]) -> None:
         """Learn who speaks and which names the screen shows, before its texts are translated."""
-        self.cast.meet(lines)
+        if self.source == "en":  # Its clues are English words and English capital letters.
+            self.cast.meet(lines)
         said: dict[str, set[str]] = {}
         for lead, text in lines:
             said.setdefault(text, set()).add(speaker(lead))
@@ -318,9 +356,7 @@ class Roles:
         length = 0
         above = self._above(text)[-TURNS:]
         if above and len(text) <= REPLY and (writing := self._writing.get(above[-1])):
-            await writing.wait()
-            if self.waited:
-                self.waited()
+            await unhurried(writing.wait())
         for line in reversed(above):
             length += len(line)
             if length > TURNS_TEXT or not (translation := self.known(line)):
@@ -335,9 +371,11 @@ class Roles:
         target = next(code for code, name in TARGETS.items() if name == self.language)
         generation = self._generation
         rules = self.rules.copy()
-        cleaned = {text: clean_ocr(text, rules) for text in dict.fromkeys(texts)}
+        cleaned = {text: clean_ocr(text, rules, self.source) for text in dict.fromkeys(texts)}
         translated = await render_batch(
-            list(cleaned.values()), rules, partial(remote.translate_texts, target=target)
+            list(cleaned.values()),
+            rules,
+            partial(remote.translate_texts, target=target, source=self.source),
         )
         result = {text: translated[source] for text, source in cleaned.items()}
         if generation != self._generation:
@@ -353,7 +391,7 @@ class Roles:
         if self.google:
             return await self._google_batch(texts)
         rules = self.rules.copy()
-        cleaned = {text: clean_ocr(text, rules) for text in dict.fromkeys(texts)}
+        cleaned = {text: clean_ocr(text, rules, self.source) for text in dict.fromkeys(texts)}
         done: dict[str, str] = {}
         rest_originals: list[str] = []
         for text, source in cleaned.items():
@@ -379,6 +417,7 @@ class Roles:
             return done or None
         generation = self._generation
         if not self.translation.remote:
+            await self._wake(self.translation)
             runtime = self.runtimes[self.translation.model]
             raw = await runtime.translate_page(unique_sources, self.language)
         else:
@@ -400,7 +439,7 @@ class Roles:
         sources = {str(i): text for i, text in enumerate(texts)}
         terms = {key: value for text in texts for key, value in hints(text, rules).items()}
         known = {key: value for text in texts for key, value in used(text, self.terms).items()}
-        story = self.story if self.joint else Narrative([], self.language, {})
+        story = self.story if self.joint else Narrative([], self.language, {}, source=self.origin)
         generation = self._generation
         notes = "" if self.joint else self.story.summary
         answer = await self._generate(
@@ -440,6 +479,8 @@ class Roles:
             raise RuntimeError("No active session")
         if self.google:
             return (await self._google_batch([text]))[text]
+        if not self.translation.remote:
+            await self._wake(self.translation)
         # A line waits only for one above it that has already started, so none waits forever.
         written = self._writing[text] = asyncio.Event()
         try:
@@ -451,7 +492,7 @@ class Roles:
 
     async def _translate(self, text: str) -> str:
         rules = self.rules.copy()
-        cleaned = clean_ocr(text, rules)
+        cleaned = clean_ocr(text, rules, self.source)
         if not _has_letters(cleaned) or cleaned in self.cast.names(cleaned, rules):
             return cleaned
         if self.analysis == self.translation and self._analysis:
@@ -501,7 +542,7 @@ class Roles:
                 if hints and not numbers_preserved(expected(source, hints), reply):
                     return ""
                 return reply
-            instruction = prompt(source, self.language, known | names | hints)
+            instruction = prompt(source, self.language, known | names | hints, self.origin)
             notes = [summary] if summary else []
             notes += previous
             if voice and (notes or self.translation.remote):
@@ -628,7 +669,7 @@ class Roles:
                 return
             self._next_analysis = time.monotonic() + pause / 1000
             try:
-                async with asyncio.timeout(seconds):
+                async with limited(seconds):
                     better = await self._corrections(page)
             except (RuntimeError, ValueError, OSError):
                 if generation == self._generation:
@@ -649,7 +690,7 @@ class Roles:
 
     async def _corrections(self, page: dict[str, str]) -> dict[str, str]:
         rules = self.rules.copy()
-        texts = [clean_ocr(text, rules) for text in page]
+        texts = [clean_ocr(text, rules, self.source) for text in page]
         sources = {str(i): text for i, text in enumerate(texts)}
         speakers = {str(i): name for i, t in enumerate(page) if (name := self._speakers.get(t))}
         answer = await self._generate(
@@ -681,7 +722,7 @@ class Roles:
             timeout = self.timing.get(
                 "analysis", [0, REPLY_TIMEOUT if self.analysis.remote else TRANSLATE_TIMEOUT]
             )[1]
-            async with asyncio.timeout(timeout):
+            async with limited(timeout):
                 answer = await self._generate(self.analysis, instruction)
             if generation != self._generation:
                 return

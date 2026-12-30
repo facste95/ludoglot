@@ -7,6 +7,7 @@ from typing import Any
 from .cast import QUOTES, WORDS, is_prose
 from .glossary import MAX_LENGTH, MAX_RULES, _find, _has_letters, has_controls
 from .grouping import SENTENCE_END
+from .writing import count_words, is_caseless
 
 SUMMARY_LIMIT = 400
 MAX_TERM_WORDS = 5
@@ -75,7 +76,8 @@ def decode_json_object(answer: str) -> dict[str, Any]:
 def tells_story(text: str) -> bool:
     """Tell whether a text has a line of dialogue or of description, and not only labels."""
     return any(
-        is_prose(line) and (len(line.split()) >= STORY_WORDS or SENTENCE_END.search(line))
+        (is_prose(line) or is_caseless(line))
+        and (count_words(line) >= STORY_WORDS or SENTENCE_END.search(line))
         for line in text.splitlines()
     )
 
@@ -89,7 +91,12 @@ class Narrative:
         language: str,
         rules: dict[str, str],
         terms: dict[str, str] | None = None,
+        *,
+        source: str = "English",
     ) -> None:
+        if source == "German":  # Every noun has a capital letter there, so no name stands out.
+            options = [option for option in options if option != "suggest"]
+        self.source = source
         self.options = options
         self.language = language
         self.rules = rules
@@ -114,7 +121,7 @@ class Narrative:
         """Ask for a translation, for notes on one already made, or for a check of the drafts."""
         fields: dict[str, Any] = {}
         data: dict[str, Any] = {"source": line}
-        rules = []
+        rules = [] if self.source == "English" else [f"The game is in {self.source}."]
         if drafts:
             data["drafts"] = drafts
             fields["translations"] = {"<source ID>": "corrected translation"}

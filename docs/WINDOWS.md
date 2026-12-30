@@ -7,6 +7,7 @@ The Windows app is not released. This page is for those who want to build it and
 ## What it does now
 
 - It lists the open windows, and you choose the one of an offline game. *Path of Exile 2* is blocked, as on the other platforms.
+- You choose the language of the game in **Translate from** and yours in **Translate to**. Windows has no recognizer for Ukrainian, so that one is only a language to translate to.
 - **Ctrl+Alt+R** reads the whole window and translates it with `Hy-MT3 1.8B`. Pressed again, it hides the page or translates new text. **Ctrl+Alt+X** hides the page.
 - The game window is captured alone, so the translations are never read again.
 - Everything runs on the computer. Online services and CLIs are not available yet.
@@ -14,7 +15,7 @@ The Windows app is not released. This page is for those who want to build it and
 ## Requirements
 
 - Windows 10 version 2004 or later, 64 bit (x64).
-- The English recognizer of Windows. If it is missing, add **English (United States)** in **Settings → Time & language → Language & region**.
+- The recognizer of Windows for the language of the game. If it is missing, the app says so. Add that language, for example **English (United States)**, in **Settings → Time & language → Language & region**. You do not have to change the language of Windows.
 - The [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64), which the engine needs.
 - A game in windowed or borderless mode. Exclusive full screen hides every overlay.
 
@@ -31,6 +32,10 @@ The first one leaves the app in `out/windows/Ludoglot/` and its ZIP in `out/`. I
 
 Models, profiles and glossaries are in `%LOCALAPPDATA%\Ludoglot`.
 
+## If something does not work
+
+`%LOCALAPPDATA%\Ludoglot\journal.txt` lists what the app did, with the time of each step and the kind of each error. `journal-before.txt` is the one of the time before. They have the version of Windows, the name of the game's program, the size of its window and how many rows were read. They never have the text of the game, and they stay on the computer unless you share them.
+
 ## How it works
 
 | File | Contents |
@@ -40,6 +45,7 @@ Models, profiles and glossaries are in `%LOCALAPPDATA%\Ludoglot`.
 | `ScreenText.cs`, `Pixels.cs` | Text recognition with Windows, rows and colors |
 | `Overlay.cs` | Translations over the game, which take no clicks and no focus |
 | `MainWindow.xaml` | Settings and session |
+| `Journal.cs` | The steps and errors of the last two runs |
 | `Native.cs`, `GameWindow.cs`, `Rules.cs` | Windows functions, list of windows, blocked games |
 
 Python has no Unix sockets on Windows, so the engine listens on `127.0.0.1`, on a free port and with a random key. Windows ends the core and the engine when the app ends, even after a crash.

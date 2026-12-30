@@ -32,12 +32,20 @@ public sealed record Pixels(byte[] Data, int Width, int Height)
         {
             if (rows.Count > 0 && word.Box.X - rows[^1].Box.Right
                 <= Gap * Math.Max(rows[^1].Box.Height, word.Box.Height))
-                rows[^1] = new($"{rows[^1].Text} {word.Text}", rows[^1].Box.Union(word.Box));
+                rows[^1] = new(Join(rows[^1].Text, word.Text), rows[^1].Box.Union(word.Box));
             else
                 rows.Add(word);
         }
         return rows;
     }
+
+    /// <summary>Windows gives each Chinese or Japanese character as a word, but they have no spaces.</summary>
+    private static string Join(string before, string after) =>
+        IsDense(before[^1]) || IsDense(after[0]) ? before + after : $"{before} {after}";
+
+    private static bool IsDense(char c) =>
+        c is >= '\u3000' and <= '\u30ff' or >= '\u3400' and <= '\u9fff'
+            or >= '\uf900' and <= '\ufaff' or >= '\uff00' and <= '\uffef';
 
     private (int R, int G, int B) At(double x, double y)
     {

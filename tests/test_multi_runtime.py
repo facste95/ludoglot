@@ -66,10 +66,10 @@ class MultiAssetsTest(unittest.IsolatedAsyncioTestCase):
             mock.patch.multiple(
                 catalog,
                 MODELS={"hy-mt3": HY, "gemma4-e2b": GEMMA},
-                COMMON=COMMON,
+                COMMON=(ENGINE, OCR),
                 ENGINE=ENGINE,
                 OCR=OCR,
-                ENGLISH=ENGLISH,
+                READERS={"en": ENGLISH},
             ),
             mock.patch("translate_game.install.urlopen", self.open),
         ):

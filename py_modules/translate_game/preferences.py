@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .catalog import SOURCES, TARGETS
 from .colors import is_color
-from .providers import MODEL_PATH
+from .providers import GOOGLE, MODEL_PATH
 from .storage import save_private
 
-FONTS = ("sans", "serif", "mono")
+FONTS = ("sans", "serif", "mono", "legible")
 MIN_SIZE, MAX_SIZE = 8, 80  # Pixels on a screen 800 pixels high.
 MODES = ("classic", "adaptive", "replace")
 SHORTCUTS = ("r", "g", "y")
@@ -19,7 +20,7 @@ OLD_STORY |= dict.fromkeys(("glossary", "consistency", "tone", "review"), "")
 FUNCTIONS = ("translation", "analysis")
 PROVIDERS = (
     "local",
-    "google",
+    *GOOGLE,
     "gemini",
     "claude",
     "openai",
@@ -76,6 +77,9 @@ def base_style(value: object) -> dict[str, Any]:
             and MIN_SIZE <= size <= MAX_SIZE
         ):
             result["size"] = size
+        scale = value.get("scale")
+        if "size" not in result and type(scale) is int and 100 < scale <= 200:
+            result["scale"] = scale
         opacity = value.get("opacity")
         if type(opacity) is int and 0 <= opacity < 100:
             result["opacity"] = opacity
@@ -102,6 +106,10 @@ def reading(value: object) -> dict[str, Any]:
             and area[1] + area[3] <= 1
         ):
             result["area"] = area
+        # Up to 0.8.0 there was neither, and the game was in English.
+        source, target = value.get("source", "en"), value.get("target")
+        if source != target and source in list(SOURCES) and target in list(TARGETS):
+            result.update(source=source, target=target)
     return result
 
 
@@ -111,7 +119,7 @@ def _public(data: dict[str, Any]) -> dict[str, Any]:
         c = data.get(key, {})
         if not isinstance(c, dict) or c.get("provider") not in PROVIDERS:
             continue
-        if c["provider"] == "google" and key != "translation":
+        if c["provider"] in GOOGLE and key != "translation":
             continue
         model, effort = c.get("model", ""), c.get("effort", "")
         if (

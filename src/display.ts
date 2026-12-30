@@ -70,8 +70,18 @@ type Room = {
   rows?: number;
   room?: number;
   size?: unknown;
+  scale?: unknown;
   em?: number;
 };
+export function magnification({ size, scale }: Pick<Room, "size" | "scale">) {
+  return size === undefined &&
+    typeof scale === "number" &&
+    Number.isInteger(scale) &&
+    scale > 100 &&
+    scale <= 200
+    ? scale / 100
+    : 1;
+}
 function fontSize(screen: number, across: number, label: Room) {
   // A chosen size refers to the 800 pixels of the Deck screen.
   if (typeof label.size === "number") return (label.size * screen) / 800;
@@ -80,32 +90,44 @@ function fontSize(screen: number, across: number, label: Room) {
   const natural = label.em ? Math.min(tall, Math.max(label.em * across, tall * 0.7)) : tall;
   return Math.min((36 * screen) / 800, Math.max((12 * screen) / 800, natural));
 }
+/** The box of a short label is a few pixels taller with a "Q" or a "j" than without. */
+const SAME_SIZE = 0.22;
 // A repeated edge is evidence of a column only when the opposite edge varies.
 export function labelColumns(blocks: (Paragraph & { rows?: number })[]) {
-  const edge = (b: Paragraph, right: boolean) => b.box[0] + (right ? b.box[2] : 0);
+  const edge = (b: Paragraph, fraction: number) => b.box[0] + b.box[2] * fraction;
   return blocks.map((block, index) => {
     const single = (block.rows ?? 1) === 1;
-    const matches = (right: boolean) =>
+    const matches = (fraction: number) =>
       blocks.flatMap((other, i) =>
         single &&
         (other.rows ?? 1) === 1 &&
-        Math.abs(edge(other, right) - edge(block, right)) <= 0.003
+        Math.abs(edge(other, fraction) - edge(block, fraction)) <= 0.003
           ? [i]
           : [],
       );
-    const left = matches(false);
-    const right = matches(true);
+    const left = matches(0);
+    const right = matches(1);
+    const factor = magnification(block.style ?? {});
+    const center = factor > 1 ? matches(0.5) : [];
     const align =
       block.style?.align ??
-      (left.length > right.length ? "left" : right.length > left.length ? "right" : undefined);
-    const peers = align === "right" ? right : align === "left" ? left : [];
+      (center.length > Math.max(left.length, right.length)
+        ? "center"
+        : left.length > right.length
+          ? "left"
+          : right.length > left.length
+            ? "right"
+            : undefined);
+    const peers = align === "right" ? right : align === "left" ? left : center;
     const line = block.line ?? block.box[3];
     const column = peers.find((i) => {
       const other = blocks[i];
       return (
-        (!other.style?.align || other.style.align === align) &&
+        (!other.style?.align || other.style.align === (align ?? "center")) &&
+        factor === magnification(other.style ?? {}) &&
         other.style?.size === block.style?.size &&
-        Math.abs((other.line ?? other.box[3]) - line) <= line * 0.12
+        Math.abs((other.line ?? other.box[3]) - line) <=
+          SAME_SIZE * Math.max(line, other.line ?? other.box[3])
       );
     });
     return { align, column: column ?? index };
@@ -131,14 +153,15 @@ export function widened(
 }
 export function widenLabel(
   node: HTMLElement,
-  view: Window,
+  view: Pick<Window, "innerWidth" | "innerHeight">,
   label: Room & { box: number[]; sides: number[]; align: unknown },
+  size = fontSize(view.innerHeight, view.innerWidth, label) * magnification(label),
 ) {
   const [x, , w] = label.box;
   const across = view.innerWidth;
   node.style.left = `${x * across}px`;
   node.style.width = "max-content";
-  node.style.fontSize = `${fontSize(view.innerHeight, across, label)}px`;
+  node.style.fontSize = `${size}px`;
   node.style.whiteSpace = "nowrap";
   const needed = Math.ceil(node.getBoundingClientRect().width);
   node.style.whiteSpace = "normal";
@@ -157,11 +180,16 @@ export function fitLabel(
 ) {
   const height = label.height * screen;
   const room = Math.max(height, (label.room ?? 0) * screen);
-  const wanted = Math.min(cap, fontSize(screen, across, label));
+  const original = fontSize(screen, across, label);
+  const factor = magnification(label);
+  // A crowded neighbour can limit enlargement, but must not shrink a label below 100%.
+  const wanted = Math.min(factor > 1 ? Math.max(original, cap) : cap, original * factor);
   const floor = minimumFont(screen);
-  // A menu entry looks better slightly smaller than on two lines.
-  const growing = (label.rows ?? 1) > 1 ? wanted : wanted * 0.75;
-  for (let size = wanted; ; size = Math.max(floor, size - screen / 800)) {
+  // Enlarged entries may wrap into spare height. At the original scale, try smaller text first.
+  const growing = factor > 1 || (label.rows ?? 1) > 1 ? wanted : wanted * 0.75;
+  // Land exactly on the original size so the remaining steps match the unscaled search.
+  let size = wanted;
+  for (;;) {
     node.style.fontSize = `${size}px`;
     node.style.height = `${height}px`;
     const wide = node.scrollWidth > node.clientWidth;
@@ -171,6 +199,7 @@ export function fitLabel(
       node.style.height = `${Math.min(room, node.scrollHeight)}px`;
       return size;
     }
+    size = Math.max(size > original ? original : floor, size - screen / 800);
   }
 }
 
@@ -199,6 +228,35 @@ function contrast(a: string, b: string) {
 }
 const ink = (v: unknown, fallback: string) =>
   typeof v === "string" && /^#[a-f0-9]{6}$/iu.test(v) ? v : fallback;
+export const legibleFont = "Atkinson Hyperlegible Next";
+const sans = '"Motiva Sans", Arial, Helvetica, sans-serif';
+// A picture of 6 x 2 pixels in memory. The browser stretches it into a smooth background.
+function shadesImage(value: unknown): string | undefined {
+  if (!Array.isArray(value) || value.length !== 12 || value.some((v) => !ink(v, ""))) return;
+  const file = new DataView(new ArrayBuffer(94));
+  const numbers = [
+    [2, 94],
+    [10, 54],
+    [14, 40],
+    [18, 6],
+    [22, 2],
+    [34, 40],
+  ];
+  for (const [at, n] of numbers) file.setUint32(at, n, true);
+  file.setUint16(0, 0x424d);
+  file.setUint16(26, 1, true);
+  file.setUint16(28, 24, true);
+  value.forEach((shade: string, i) => {
+    const rgb = Number.parseInt(shade.slice(1), 16);
+    // A BMP starts from the row at the bottom, and each row takes 20 bytes.
+    const at = 54 + (i < 6 ? 20 : 0) + (i % 6) * 3;
+    file.setUint8(at, rgb & 255);
+    file.setUint16(at + 1, rgb >> 8, true);
+  });
+  const bytes = new Uint8Array(file.buffer);
+  return `url("data:image/bmp;base64,${btoa(String.fromCharCode(...bytes))}")`;
+}
+
 export function labelLook(style?: Record<string, unknown>, center = true): CSSProperties {
   const bg = ink(style?.background, "#0c111a"),
     fg = ink(style?.color, "#ffffff");
@@ -209,8 +267,12 @@ export function labelLook(style?: Record<string, unknown>, center = true): CSSPr
           .toString(16)
           .padStart(2, "0")
       : "";
+  const image = alpha ? undefined : shadesImage(style?.shades);
   return {
-    background: bg + alpha,
+    background: image ? `${bg} ${image} 0 0 / 100% 100%` : bg + alpha,
+    // The first ring hides the outline of the letters. The space between two labels is often only
+    // a few pixels.
+    ...(image ? { boxShadow: `0 0 0 1px ${bg}, 0 0 3px 1px ${bg}` } : {}),
     color:
       style?.customInk === true || contrast(fg, bg) >= 2.9
         ? fg
@@ -222,7 +284,9 @@ export function labelLook(style?: Record<string, unknown>, center = true): CSSPr
         ? "monospace"
         : style?.font === "serif"
           ? "serif"
-          : '"Motiva Sans", Arial, Helvetica, sans-serif',
+          : style?.font === "legible"
+            ? `"${legibleFont}", ${sans}`
+            : sans,
     textAlign:
       style?.align === "right"
         ? "right"
@@ -331,21 +395,22 @@ export function conflict(config: Bindings, action: ShortcutAction, device: boole
   ]);
   const own = all.find((v) => v.name === action && v.device === device);
   const other = (one?: (typeof all)[number]) =>
-    one && all.find((v) => v !== one && sameButtons(v.value, one.value))?.name;
+    one && all.find((v) => v !== one && sameButtons(v.value, one.value));
   // Hide/show leaves its preset to Translate, and the one it moves to can be taken.
   const pause = all.find((v) => v.name === "pauseShortcut" && !v.device);
-  return other(own) ?? (other(pause) && "pauseShortcut");
+  return other(own) ?? (other(pause) && pause);
 }
 export const SHORTCUTS: { data: Shortcut; label: string; buttons: number[] }[] = [
   { data: "upper", label: "L4 + R4", buttons: [44, 45] },
   { data: "lower", label: "L5 + R5", buttons: [32, 33] },
-  { data: "panel", label: "None", buttons: [] },
+  { data: "panel", label: "Off", buttons: [] },
 ];
 /** What to tell the player over the game, and for how long when it goes away by itself. */
 export function notice(
   stage: Stage | undefined,
   last: Stage | undefined,
   config: Bindings,
+  refusal = "",
 ): { text: string; ms?: number } | undefined {
   const label = (action: ShortcutAction) =>
     steamKeys(binding(config, action))
@@ -368,6 +433,8 @@ export function notice(
       return { text: "No text to translate", ms: 2500 };
     case "failed":
       return { text: "Translation failed. Open the panel for details.", ms: 5000 };
+    case "refused":
+      return { text: refusal, ms: 8000 };
     case "hidden": {
       const keys = label("pauseShortcut");
       return { text: keys ? `${keys} · Show again` : "Translation hidden", ms: 2500 };
@@ -405,27 +472,32 @@ export function placePanel(
   const rooms = blocks.map((b, i) =>
     Math.min((tops[i + 1] ?? limit) - tops[i], (b.room ?? b.box[3]) * screen),
   );
-  const wanted = blocks.map((b) =>
-    fontSize(screen, across, {
-      height: b.box[3],
-      line: b.line,
-      em: b.em,
-      size: b.style?.size ?? panel.style?.size,
-    }),
+  const styles = blocks.map((b) => ({
+    size: b.style?.size ?? panel.style?.size,
+    scale: b.style?.scale ?? panel.style?.scale,
+  }));
+  const wanted = blocks.map((b, i) =>
+    fontSize(screen, across, { height: b.box[3], line: b.line, em: b.em, ...styles[i] }),
   );
+  const extra = wanted.map((size, i) => size * (magnification(styles[i]) - 1));
+  const steps = screen ? Math.ceil((Math.max(0, ...extra) * 800) / screen) : 0;
   const total = (list: number[]) => list.reduce((sum, n) => sum + n, 0);
   const floor = minimumFont(screen);
   const largest = Math.max(...wanted, floor);
   const minimum = screen ? Math.min(1, floor / Math.min(...wanted)) : 1;
-  for (let step = 0; ; step++) {
-    const scale = Math.max(minimum, 1 - (step * screen) / 800 / largest);
-    const sizes = wanted.map((size) => Math.max(floor, size * scale));
+  // Try the spare height of a complete panel first, then resume the usual search at 100%.
+  for (let step = -steps; ; step++) {
+    const scale = Math.max(minimum, 1 - (Math.max(0, step) * screen) / 800 / largest);
+    const sizes = wanted.map((size, i) =>
+      step < 0 ? size + extra[i] * (-step / steps) : Math.max(floor, size * scale),
+    );
     const measured = measure(sizes, scale <= minimum);
     // Keep each paragraph where its original is, if a little less size is enough.
     const placed = measured.every((h, i) => h <= rooms[i]);
     const fits =
-      placed || (complete && scale <= Math.max(IN_PLACE, minimum) && total(measured) <= limit);
-    if (!fits && scale > minimum) continue;
+      placed ||
+      (complete && (step < 0 || scale <= Math.max(IN_PLACE, minimum)) && total(measured) <= limit);
+    if (!fits && (step < 0 || scale > minimum)) continue;
     // At minimum size give short choices their full height before paging longer paragraphs.
     let heights = measured;
     if (!complete) heights = measured.map((h, i) => Math.min(h, Math.max(0, rooms[i])));

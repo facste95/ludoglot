@@ -21,7 +21,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent / "py_modules"))
 
 from translate_game.assets import Assets, Paths
-from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
+from translate_game.catalog import MODELS, OCR_ONLY, SOURCES, TARGETS, validate
 from translate_game.cli import Cli, CliError
 from translate_game.glossary import Entries, Glossary
 from translate_game.live import Live
@@ -32,6 +32,7 @@ from translate_game.translation_cache import attach, configure
 
 Message = dict[str, Any]
 CHUNK = 64 * 1024
+LOADING = "Loading the model…"
 
 
 class Bridge:
@@ -48,7 +49,9 @@ class Bridge:
         state = self.assets.catalog()
         return {
             "models": [{"id": key, **item} for key, item in state["models"].items()],
+            "sources": SOURCES,
             "targets": list(TARGETS),
+            "names": TARGETS,
             "busy": bool(state["busy"]),
             "progress": state["progress"],
             "message": state["message"],
@@ -66,8 +69,8 @@ class Bridge:
 
     def _profile(self, msg: Message, save: bool = False) -> Entries:
         folder = self._folder(msg)
-        target = msg["target"]
-        if target not in TARGETS:
+        target, source = msg["target"], msg.get("source", "en")
+        if target not in TARGETS or source not in SOURCES:
             raise ValueError
         if folder is None:
             if save:
@@ -75,8 +78,8 @@ class Bridge:
             return {"rules": {}}
         glossary = Glossary(folder)
         if save:
-            glossary.replace(1, target, msg["rules"], msg.get("automatic"))
-        return glossary.profile(1, target)
+            glossary.replace(1, target, msg["rules"], msg.get("automatic"), source)
+        return glossary.profile(1, target, source)
 
     async def _prepare(self, roles: Roles) -> None:
         if self.scene:
@@ -87,6 +90,8 @@ class Bridge:
             raise ValueError
         if "ai" in msg and not isinstance(msg["ai"], dict):
             raise ValueError
+        target, source = msg["target"], msg.get("source", "en")
+        validate(source, target, msg["model"])
         entries = self._profile(msg)
         roles = Roles(
             msg.get("ai"),
@@ -94,6 +99,7 @@ class Bridge:
             TARGETS[msg["target"]],
             entries["rules"],
             entries.get("automatic", ()),
+            source,
         )
         if isinstance(roles.translation.remote, Cli):
             roles.translation.remote.check_installed()
@@ -104,16 +110,15 @@ class Bridge:
             if not isinstance(options, dict):
                 raise ValueError
             remember(folder / "options.json", options)
-        target = msg["target"]
 
         self.scene = Scene(
             roles,
-            partial(Glossary(folder).learn, 1, target) if folder else None,
+            partial(Glossary(folder).learn, 1, target, source=source) if folder else None,
             # The capture never includes the overlay, so the page before can stay on screen.
             steady=True,
         )
         if folder:
-            attach(self.scene, folder, target, ai, roles.rules)
+            attach(self.scene, folder, target, ai, roles.rules, source)
         self.cancel.clear()
         self.roles = roles
         self.live = self.scene.live
@@ -238,16 +243,22 @@ class Bridge:
                     "active": True,
                     "loading": True,
                     "text": "",
-                    "message": "Loading the model…",
+                    "message": LOADING,
                 }
             await self.load
             self.load = None
         return {
             "active": bool(self.live),
             "text": self.live.text if self.live else "",
-            "message": self.scene.message(self.roles.warning) if self.roles and self.scene else "",
+            "message": self._message(),
             **(self.scene.info() if self.scene else {}),
         }
+
+    def _message(self) -> str:
+        if not self.roles or not self.scene:
+            return ""
+        # After a long pause the model is loaded again.
+        return LOADING if self.roles.waking else self.scene.message(self.roles.warning)
 
     async def close(self) -> None:
         await self._stop()

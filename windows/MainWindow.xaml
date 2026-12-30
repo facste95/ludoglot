@@ -13,8 +13,18 @@
         <Button x:Name="Refresh" DockPanel.Dock="Right" Margin="8,0,0,0" Click="RefreshClicked">Refresh list</Button>
         <ComboBox x:Name="Games" SelectionChanged="GameChanged" />
       </DockPanel>
-      <Label Target="{Binding ElementName=Languages}">Translate from English _to</Label>
-      <ComboBox x:Name="Languages" DisplayMemberPath="Value" SelectedValuePath="Key" />
+      <UniformGrid Columns="2">
+        <StackPanel Margin="0,0,4,0">
+          <Label Target="{Binding ElementName=From}">Translate _from</Label>
+          <ComboBox x:Name="From" DisplayMemberPath="Value" SelectedValuePath="Key"
+                    SelectionChanged="LanguageChanged" />
+        </StackPanel>
+        <StackPanel Margin="4,0,0,0">
+          <Label Target="{Binding ElementName=To}">Translate _to</Label>
+          <ComboBox x:Name="To" DisplayMemberPath="Value" SelectedValuePath="Key"
+                    SelectionChanged="LanguageChanged" />
+        </StackPanel>
+      </UniformGrid>
       <Label>Model on this computer</Label>
       <DockPanel>
         <Button x:Name="Install" DockPanel.Dock="Right" Margin="8,0,0,0" Click="InstallClicked">Install</Button>

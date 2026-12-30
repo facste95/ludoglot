@@ -56,9 +56,23 @@ The plugin ZIP (`out/Ludoglot.zip`) contains no native binaries or model weights
 
 | Component | Version / revision | License | Size | SHA-256 | Source |
 |---|---|---|---|---|---|
-| `llama-b13604-bin-ubuntu-x64.tar.gz` | `llama.cpp b13604` | `MIT` | `24,796,188` bytes (~24.8 MB; ~88 MB extracted) | `67a0d80fd05b0deaaf26825eeae23508dc96aef8083047dd6e8029b0a859fd49` | [Release b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604) |
+| `llama-b13604-bin-ubuntu-vulkan-x64.tar.gz` | `llama.cpp b13604` (with Vulkan) | `MIT` | `29,464,858` bytes (~29.5 MB; ~102 MB extracted) | `ca16e37f13ef9aa99fc2bfc5cddf6ff9fc69f0168c45d0fbb97624de1733b205` | [Release b13604](https://github.com/ggml-org/llama.cpp/releases/tag/b13604) |
 | `tesseract.x86_64` | `5.5.6` (third-party static build) | `Apache-2.0` (Tesseract; check the embedded static libraries before any distribution) | `13,318,456` bytes (~13.3 MB) | `887f6ead680ac1a875dea0d9a7afbdef4231ae44af06e8bdad3dbb3e44e3dbd8` | [DanielMYT/tesseract-static](https://github.com/DanielMYT/tesseract-static/releases/tag/tesseract-5.5.6) |
 | `eng.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `4,113,088` bytes (~4.1 MB) | `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `jpn.traineddata` | `tessdata_best` rev. `62367fe` | `Apache-2.0` | `14,330,109` bytes (~14.3 MB) | `36bdf9ac823f5911e624c30d0553e890b8abc7c31a65b3ef14da943658c40b79` | [tesseract-ocr/tessdata_best](https://github.com/tesseract-ocr/tessdata_best) |
+| `chi_sim.traineddata` | `tessdata_best` rev. `62367fe` | `Apache-2.0` | `13,077,423` bytes (~13.1 MB) | `4fef2d1306c8e87616d4d3e4c6c67faf5d44be3342290cf8f2f0f6e3aa7e735b` | [tesseract-ocr/tessdata_best](https://github.com/tesseract-ocr/tessdata_best) |
+| `chi_tra.traineddata` | `tessdata_best` rev. `62367fe` | `Apache-2.0` | `12,985,735` bytes (~13.0 MB) | `1aa60488574cafa69486d919284f079ca9b68fcc7f6ad8dc1ff1b318dfd97028` | [tesseract-ocr/tessdata_best](https://github.com/tesseract-ocr/tessdata_best) |
+| `kor.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `1,677,415` bytes (~1.7 MB) | `6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `rus.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `3,861,738` bytes (~3.9 MB) | `e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `ukr.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `3,825,102` bytes (~3.8 MB) | `d59e53e2bded32f4445f124b4b00240fcac7e8044c003ab822ccb94f0b3db59b` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `fra.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `1,130,365` bytes (~1.1 MB) | `ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `deu.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `1,525,436` bytes (~1.5 MB) | `19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `spa.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `2,294,433` bytes (~2.3 MB) | `6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `por.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `1,982,756` bytes (~2.0 MB) | `c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `ita.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `2,701,314` bytes (~2.7 MB) | `b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `nld.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `6,050,296` bytes (~6.1 MB) | `ced0e5e046a84c908a6aa7accbef9a232c4a5d9a8276691b81c6ee64d02963f6` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `pol.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `4,765,518` bytes (~4.8 MB) | `c4476cdbc0e33d898d32345122b7be1cbf85ace15f920f06c7714756e1ef79b2` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
+| `tur.traineddata` | `tessdata_fast` rev. `8741641` | `Apache-2.0` | `4,550,554` bytes (~4.6 MB) | `7393381111e1152420fc4092cb44eef4237580d21b92bf30d7d221aad192c6b7` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) |
 
 ### Local GGUF models (Steam Deck and macOS)
 
@@ -113,6 +127,18 @@ When the user explicitly chooses an external service (Google Translate, Google G
 
 ---
 
-## 6. Logo
+## 6. Reading font
+
+The Decky plugin embeds **Atkinson Hyperlegible Next Medium** (WOFF2) in its frontend. The macOS app includes the TTF. Both come from [revision 7925f50](https://github.com/googlefonts/atkinson-hyperlegible-next/tree/7925f50f649b3813257faf2f4c0b381011f434f1) under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). The license is in `assets/fonts/OFL.txt` in the plugin and `Contents/Resources/licenses/OFL.txt` in the app.
+
+---
+
+## 7. Logo
 
 The **Ludoglot** mark and wordmark in `assets/` were drawn for the project. The line in the social preview (`assets/social-preview.svg` and `.png`) uses the outlines of **Noto Sans Regular** (`OFL-1.1`, [source](https://github.com/notofonts/latin-greek-cyrillic)). The font file is not included.
+
+---
+
+## 8. Pictures in the README
+
+The two background pictures of the game scenes in the README (`assets/readme/dialogue*` and `assets/readme/shop*`) were made for this project with an image generator of OpenAI. They show an invented game and contain no artwork of a real one. The text on them is ours.

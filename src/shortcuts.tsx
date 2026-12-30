@@ -1,4 +1,10 @@
-import { Focusable, type GamepadEvent, PanelSectionRow as Row } from "@decky/ui";
+import {
+  ButtonItem,
+  DialogButton,
+  Focusable,
+  type GamepadEvent,
+  PanelSectionRow as Row,
+} from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import {
   binding,
@@ -75,12 +81,18 @@ function deviceLabel(keys: number[]) {
   return keys.map((k) => keyNames[k] ?? `Key ${k}`).join(" + ");
 }
 
+function shortcutLabel(value: Shortcut) {
+  if (typeof value === "string")
+    return SHORTCUTS.find((preset) => preset.data === value)?.label ?? "";
+  return Array.isArray(value)
+    ? value.map((key) => buttons[key]).join(" + ")
+    : `${deviceLabel(value.keys)} · Device`;
+}
+
 function options(value: Shortcut) {
   const presets = SHORTCUTS.map(({ data, label }) => ({ data, label }));
   if (typeof value === "string") return presets;
-  const label = Array.isArray(value)
-    ? value.map((key) => buttons[key]).join(" + ") || "None"
-    : `${deviceLabel(value.keys)} · Device`;
+  const label = shortcutLabel(value) || "Off";
   // A recording can be the same as a preset.
   return [{ data: value, label }, ...presets.filter(({ data }) => !sameButtons(data, value))];
 }
@@ -90,6 +102,22 @@ const labels: Record<ShortcutAction, string> = {
   pauseShortcut: "Hide/show",
   sessionShortcut: "Open/stop",
 };
+export function ShortcutHints({ config }: { config: Settings }) {
+  function hint(action: ShortcutAction) {
+    const value = binding(config, action);
+    const pad = value === "panel" ? "" : shortcutLabel(value);
+    const extra = deviceLabel(config.deviceKeys?.[action] ?? []);
+    const keys = [pad, extra].filter(Boolean).join(" or ");
+    return keys ? <Row>{`${keys} · ${labels[action]}`}</Row> : null;
+  }
+  return (
+    <>
+      {config.manual && hint("shortcut")}
+      {hint("pauseShortcut")}
+    </>
+  );
+}
+
 const invalid = "Use 1 to 4 buttons. Leave Steam and Quick Access free.";
 const RECORD_MS = 10_000;
 const POLL_MS = 100;
@@ -178,30 +206,16 @@ function Recorder({ label, cancel }: { label: string; cancel: () => void }) {
         margin: "6px 0",
         padding: 12,
         borderRadius: 6,
-        color: "white",
-        background: "#79ddff1f",
-        boxShadow: "inset 0 0 0 2px #79ddff",
+        boxShadow: "inset 0 0 0 2px currentColor",
       }}
     >
       <strong>{label}</strong>
-      <span role="status" style={{ fontSize: 13 }}>
+      <span role="status" style={{ fontSize: 15 }}>
         Press 1 to 4 buttons together, then release them.
       </span>
-      <button
-        type="button"
-        tabIndex={-1}
-        onClick={cancel}
-        style={{
-          background: "#30465b",
-          color: "white",
-          border: 0,
-          borderRadius: 3,
-          fontSize: 13,
-          minHeight: 34,
-        }}
-      >
+      <DialogButton focusable={false} onClick={cancel}>
         Cancel
-      </button>
+      </DialogButton>
     </Focusable>
   );
 }
@@ -214,17 +228,50 @@ export function Shortcuts({
   change: (patch: Partial<Settings>) => void;
 }) {
   const [recording, setRecording] = useState<ShortcutAction>();
-  const [message, setMessage] = useState<{ action: ShortcutAction; text: string }>();
+  const [message, setMessage] = useState<{
+    action: ShortcutAction;
+    text: string;
+    transfer?: Partial<Settings>;
+  }>();
   const rows = useRef<HTMLDivElement>(null);
+  function focus(action: ShortcutAction) {
+    rows.current?.querySelector<HTMLElement>(`[data-action=${action}] [aria-haspopup]`)?.focus();
+  }
+  function answer(accept: boolean) {
+    if (!message) return;
+    focus(message.action);
+    setMessage(undefined);
+    if (accept && message.transfer) change(message.transfer);
+  }
   function choose(action: ShortcutAction, value: Shortcut) {
     // A keyboard or a mouse is added to the buttons of the pad.
     const device = typeof value === "object" && !Array.isArray(value);
-    const patch = device
+    const patch: Partial<Settings> = device
       ? { deviceKeys: { ...config.deviceKeys, [action]: value.keys } }
       : { [action]: value };
     const other = conflict({ ...config, ...patch }, action, device);
     if (other) {
-      setMessage({ action, text: `“${labels[other]}” already uses these buttons.` });
+      if (other.device) {
+        const { [other.name]: _, ...deviceKeys } = patch.deviceKeys ?? config.deviceKeys ?? {};
+        patch.deviceKeys = deviceKeys;
+      } else {
+        patch[other.name] = "panel";
+        // Turning Translate off must not move the default Hide/show onto the new shortcut.
+        if (other.name === "shortcut" && conflict({ ...config, ...patch }, action, device))
+          patch.pauseShortcut = binding(config, "pauseShortcut");
+      }
+      const name = labels[other.name];
+      const keys = config.deviceKeys?.[other.name];
+      const lost = other.device
+        ? deviceLabel(keys ?? [])
+        : keys
+          ? shortcutLabel(binding(config, other.name))
+          : "";
+      setMessage({
+        action,
+        text: `“${name}” already uses these buttons. ${name} will ${lost ? `lose ${lost}` : "be turned off"}.`,
+        transfer: patch,
+      });
       return;
     }
     setMessage(undefined);
@@ -247,11 +294,7 @@ export function Shortcuts({
     return () => {
       stop();
       // The box had the focus: give it back to the row that it replaced.
-      setTimeout(() =>
-        rows.current
-          ?.querySelector<HTMLElement>(`[data-action=${recording}] [aria-haspopup]`)
-          ?.focus(),
-      );
+      setTimeout(() => focus(recording));
     };
   }, [recording]);
   function field(action: ShortcutAction) {
@@ -284,9 +327,21 @@ export function Shortcuts({
             />
           )}
           {message?.action === action && (
-            <div role="status" style={{ fontSize: 13, padding: "4px 0 10px", color: "#ffc651" }}>
-              {message.text}
-            </div>
+            <>
+              <div role="status" style={{ fontSize: 15, padding: "4px 0 10px", fontWeight: 600 }}>
+                {message.text}
+              </div>
+              {message.transfer && (
+                <>
+                  <ButtonItem layout="below" onClick={() => answer(true)}>
+                    Use them here
+                  </ButtonItem>
+                  <ButtonItem layout="below" onClick={() => answer(false)}>
+                    Keep things as they are
+                  </ButtonItem>
+                </>
+              )}
+            </>
           )}
         </div>
       </Row>
@@ -298,7 +353,7 @@ export function Shortcuts({
       {field("pauseShortcut")}
       {field("sessionShortcut")}
       <Row>
-        <div style={{ fontSize: 13 }}>
+        <div style={{ fontSize: 15, paddingTop: 12, lineHeight: 1.4 }}>
           Choose buttons unused by the game. A keyboard or a mouse works too. If a combination
           contains another one, the shorter one answers when you release it. Open/stop opens Decky
           before play and stops a running session.

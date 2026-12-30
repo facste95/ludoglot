@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 
 namespace Ludoglot;
@@ -16,6 +17,9 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        Journal.Open(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ludoglot"));
+        DispatcherUnhandledException += (_, problem) => Journal.Add(problem.Exception);
         base.OnStartup(e);
     }
 }

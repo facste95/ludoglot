@@ -5,13 +5,52 @@ import {
   labelBounds,
   labelColumns,
   labelLook,
+  legibleFont,
+  magnification,
   placePanel,
   readingTime,
   scrollPage,
   subtitlePages,
   widenLabel,
 } from "./display";
-import type { Block, PanelBox } from "./session";
+import { type Block, type PanelBox, report } from "./session";
+
+declare const LUDOGLOT_FONT: string;
+const fonts = new WeakMap<Document, Promise<boolean> | null>();
+async function loadFont(view: Window & typeof globalThis) {
+  try {
+    const face = new view.FontFace(legibleFont, LUDOGLOT_FONT, { weight: "500" });
+    // Register only once loaded, so the system font can display immediately.
+    view.document.fonts.add(await face.load());
+    return true;
+  } catch (error) {
+    report("Easy to read font", error);
+    return false;
+  } finally {
+    fonts.set(view.document, null);
+  }
+}
+
+function onResize(view: Window & typeof globalThis, fit: () => void, legible: boolean) {
+  let active = true;
+  fit();
+  // A settled face (null) has already been measured by the initial fit.
+  let loading = fonts.get(view.document);
+  if (legible && loading === undefined) {
+    loading = loadFont(view);
+    fonts.set(view.document, loading);
+  }
+  if (legible && loading) {
+    void loading.then((loaded) => {
+      if (active && loaded) fit();
+    });
+  }
+  view.addEventListener("resize", fit);
+  return () => {
+    active = false;
+    view.removeEventListener("resize", fit);
+  };
+}
 
 /** One short line at the top of the game, never over a screen that is about to be read. */
 export function Notice({ text }: { text: string }) {
@@ -125,10 +164,9 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
       node.scrollTop = top;
       timer = delay ? setTimeout(advance, Math.ceil(delay)) : undefined;
     };
-    advance();
-    view.addEventListener("resize", advance);
+    const stop = onResize(view, advance, style?.font === "legible");
     return () => {
-      view.removeEventListener("resize", advance);
+      stop();
       clearTimeout(timer);
       if (timer !== undefined) {
         clearTimeout(recentlyHidden.get(key)?.timer);
@@ -138,7 +176,7 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
         });
       }
     };
-  }, [place, text, panel, line, rows, room, style?.size, style?.font]);
+  }, [place, text, panel, line, rows, room, style?.size, style?.scale, style?.font]);
   const align = style?.align;
   const share = (x: number) => (panel ? ((x - panel.box[0]) / panel.box[2]) * 100 : 0);
   const left = align === "center" || align === "right" ? 0 : share(block.box[0]);
@@ -150,6 +188,7 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
         position: "absolute",
         ...labelBounds(block.box),
         ...labelLook(style, !panel && rows < 2),
+        boxShadow: undefined, // Page draws it under all the labels.
         ...(panel
           ? {
               // Translations are often longer, so they can use the whole width of the column.
@@ -178,12 +217,22 @@ function Label({ block, panel }: { block: Block; panel?: PanelBox }) {
   );
 }
 
+/** The outline of the letters is often a little out of their box, so the background goes on. */
+function edge(style?: Record<string, unknown>) {
+  const { boxShadow, background } = labelLook(style);
+  const solid = typeof background === "string" && /^#[a-f0-9]{6}$/iu.test(background);
+  return boxShadow ?? (solid ? `0 0 0 2px ${background}` : undefined);
+}
+
+type Viewport = Pick<Window, "innerWidth" | "innerHeight">;
 function Column({
+  viewport,
   panel,
   blocks,
   complete,
 }: {
   panel: PanelBox;
+  viewport?: Viewport;
   blocks: Block[];
   complete: boolean;
 }) {
@@ -193,12 +242,13 @@ function Column({
     const node = ref.current;
     const view = node?.ownerDocument.defaultView;
     if (!node || !view) return;
+    const screen = viewport ?? view;
     const labels = Array.from(node.children) as HTMLElement[];
     const fit = () => {
       const plan = placePanel(
         panel,
         blocks,
-        view.innerHeight,
+        screen.innerHeight,
         complete,
         (sizes, minimum) => {
           labels.forEach((label, i) => {
@@ -210,24 +260,30 @@ function Column({
             !minimum && label.scrollWidth > label.clientWidth ? Infinity : label.scrollHeight,
           );
         },
-        view.innerWidth,
+        screen.innerWidth,
       );
-      const color = labelLook(panel.style).background;
+      const look = labelLook(panel.style);
+      const color = labelLook({ ...panel.style, shades: undefined }).background;
       const strips = plan.background.map(
         ([top, bottom]) =>
           `transparent ${top}px, ${color} ${top}px ${bottom}px, transparent ${bottom}px`,
       );
-      node.style.background = complete ? String(color) : `linear-gradient(${strips.join(",")})`;
+      node.style.background = complete
+        ? String(look.background)
+        : `linear-gradient(${strips.join(",")})`;
+      node.style.boxShadow = (complete && edge(panel.style)) || "";
       node.style.height = `${plan.height}px`;
       plan.items.forEach(({ top, height }, i) => {
         labels[i].style.top = `${top}px`;
         labels[i].style.height = `${height}px`;
       });
     };
-    fit();
-    view.addEventListener("resize", fit);
-    return () => view.removeEventListener("resize", fit);
-  }, [content]);
+    return onResize(
+      view,
+      fit,
+      blocks.some((b) => b.style?.font === "legible"),
+    );
+  }, [content, viewport]);
   return (
     <div ref={ref} style={{ position: "absolute", ...labelBounds(panel.box) }}>
       {blocks.map((block, i) => (
@@ -237,21 +293,41 @@ function Column({
   );
 }
 
-export function Page({ blocks, panels = [] }: { blocks: Block[]; panels?: PanelBox[] }) {
+export function Page({
+  blocks,
+  panels = [],
+  viewport,
+}: {
+  blocks: Block[];
+  panels?: PanelBox[];
+  viewport?: Viewport;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const loose = blocks.filter((b) => b.panel === undefined || !panels[b.panel]);
   const columns = labelColumns(loose);
+  const edges = loose.map(({ style }) => edge(style));
+  const edged = loose.map((_, i) => i).filter((i) => edges[i]);
   const content = JSON.stringify(loose);
   useLayoutEffect(() => {
     const node = ref.current;
     const view = node?.ownerDocument.defaultView;
     if (!node || !view || !loose.length) return;
-    const labels = (Array.from(node.children) as HTMLElement[]).slice(-loose.length);
+    const screen = viewport ?? view;
+    const elements = Array.from(node.children) as HTMLElement[];
+    const labels = elements.slice(-loose.length);
     const fit = () => {
       const sizes = new Map<number, number>();
       const rooms = loose.map((block, i) => {
         const { box, sides, rows = 1, line, room, em, style } = block;
-        const label = { height: box[3], line, rows, room, em, size: style?.size };
+        const label = {
+          height: box[3],
+          line,
+          rows,
+          room,
+          em,
+          size: style?.size,
+          scale: style?.scale,
+        };
         const { align, column } = columns[i];
         const element = labels[i];
         element.style.overflowWrap = "normal";
@@ -259,26 +335,31 @@ export function Page({ blocks, panels = [] }: { blocks: Block[]; panels?: PanelB
         element.style.whiteSpace = "normal";
         element.style.width = `${box[2] * 100}%`;
         element.style.left = `${box[0] * 100}%`;
-        if (rows < 2 && sides) widenLabel(element, view, { ...label, box, sides, align });
-        const size = fitLabel(element, view.innerHeight, label, view.innerWidth);
+        const horizontal = rows < 2 && sides ? { ...label, box, sides, align } : undefined;
+        if (horizontal) widenLabel(element, screen, horizontal);
+        const size = fitLabel(element, screen.innerHeight, label, screen.innerWidth);
         sizes.set(column, Math.min(size, sizes.get(column) ?? Infinity));
-        return { label, size, column };
+        return { label, size, column, horizontal };
       });
-      rooms.forEach(({ label, size, column }, i) => {
+      rooms.forEach(({ label, size, column, horizontal }, i) => {
         const cap = sizes.get(column) ?? size;
         const element = labels[i];
-        if (cap < size) fitLabel(element, view.innerHeight, label, view.innerWidth, cap);
+        const finalSize =
+          cap < size ? fitLabel(element, screen.innerHeight, label, screen.innerWidth, cap) : size;
+        if (horizontal && magnification(label) > 1)
+          widenLabel(element, screen, horizontal, finalSize);
         if (label.rows > 1) return;
         // Leave a pixel for the bottom of the original glyphs when there is room.
-        const height = element.getBoundingClientRect().height;
-        const room = (label.room ?? label.height) * view.innerHeight;
+        const height = Number.parseFloat(element.style.height);
+        const room = (label.room ?? label.height) * screen.innerHeight;
         if (room > height) element.style.height = `${Math.min(room, height + 1)}px`;
         if (element.scrollHeight <= element.clientHeight) return;
         // A tight hint can still fit one line without crossing its neighbours.
-        const width = element.getBoundingClientRect().width;
+        const width = viewport ? element.offsetWidth : element.getBoundingClientRect().width;
         element.style.whiteSpace = "nowrap";
         element.style.width = "max-content";
-        const scale = width / element.getBoundingClientRect().width;
+        const scale =
+          width / (viewport ? element.offsetWidth : element.getBoundingClientRect().width);
         if (scale >= 0.75 && scale < 1 && element.scrollHeight <= element.clientHeight) {
           element.style.transformOrigin = "left";
           element.style.transform = `scaleX(${scale})`;
@@ -287,28 +368,55 @@ export function Page({ blocks, panels = [] }: { blocks: Block[]; panels?: PanelB
           element.style.width = `${width}px`;
         }
       });
+      edged.forEach((label, i) => {
+        const { left, top, width, height, transform, transformOrigin } = labels[label].style;
+        Object.assign(elements[i].style, {
+          ...{ left, top, transform, transformOrigin },
+          // The label can be as wide as its text, but its edge has none.
+          width: width === "max-content" ? `${labels[label].offsetWidth}px` : width,
+          height,
+        });
+      });
     };
-    fit();
-    view.addEventListener("resize", fit);
-    return () => view.removeEventListener("resize", fit);
-  }, [content]);
+    return onResize(
+      view,
+      fit,
+      loose.some((b) => b.style?.font === "legible"),
+    );
+  }, [content, viewport]);
   return (
     <div
       ref={ref}
       style={{
-        position: "fixed",
+        position: viewport ? "absolute" : "fixed",
         inset: 0,
-        zIndex: 9000,
+        zIndex: viewport ? undefined : 9000,
         pointerEvents: "none",
         overflow: "hidden",
       }}
     >
+      {edged.map((i) => (
+        <div
+          key={`edge ${i}`}
+          style={{
+            position: "absolute",
+            ...labelBounds(loose[i].box),
+            boxShadow: edges[i],
+          }}
+        />
+      ))}
       {panels.map((panel, i) => {
         const members = blocks.filter((b) => b.panel === i).sort((a, b) => a.box[1] - b.box[1]);
         const complete = panel.count === members.length;
         return (
           members.length > 0 && (
-            <Column key={i} panel={panel} blocks={members} complete={complete} />
+            <Column
+              key={i}
+              viewport={viewport}
+              panel={panel}
+              blocks={members}
+              complete={complete}
+            />
           )
         );
       })}

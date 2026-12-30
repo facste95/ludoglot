@@ -1,17 +1,19 @@
-import { ButtonItem, PanelSection, PanelSectionRow as Row, TextField } from "@decky/ui";
+import { ButtonItem, PanelSectionRow as Row, TextField, ToggleField } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { type Choice, choice, connectionOk, providers } from "./ai";
-import { type Catalog, names } from "./models";
+import { type Choice, connectionOk, isGoogle, providers } from "./ai";
 import { rpc } from "./rpc";
 import { Select } from "./select";
+import { Card } from "./theme";
+
+export const hasEffort = (value: Choice) =>
+  ["codex", "claude-code", "claude", "openai"].includes(value.provider);
 
 type Props = {
+  advanced: boolean;
+  setAdvanced?: (on: boolean) => void;
   analysis?: boolean;
-  allowJoint?: boolean;
   value: Choice;
   change: (value: Choice) => void;
-  catalog: Catalog;
-  local: string;
   /** The last change of the key could not be saved. */
   unsaved: boolean;
 };
@@ -23,53 +25,14 @@ const keyNote = (unsaved: boolean) =>
     ? "Could not save the key. It lasts until the plugin restarts."
     : "Saved on this Deck, unencrypted, in a file only your user can open. Clear the field to remove it.";
 
-export function Provider({ analysis, allowJoint, value, change, catalog, local, unsaved }: Props) {
-  const options = Object.entries(providers).filter(
-    ([id]) =>
-      (id !== "google" || !analysis) &&
-      (id !== "off" || analysis) &&
-      (id !== "joint" || (analysis && allowJoint)),
-  );
-  const select = (provider: string) => {
-    if (provider === "google") return change(choice(provider, "nmt"));
-    const model = analysis && local === "hy-mt3" ? "qwen3" : local;
-    change(
-      choice(
-        provider,
-        provider === "codex"
-          ? "gpt-6.3-astra"
-          : provider === "claude-code"
-            ? "sonnet"
-            : provider === "local"
-              ? model
-              : "",
-      ),
-    );
-  };
-  const localOptions = Object.keys(catalog.models).filter((id) => !analysis || id !== "hy-mt3");
+export function Provider({ advanced, setAdvanced, analysis, value, change, unsaved }: Props) {
+  if (
+    ["local", "off", "joint"].includes(value.provider) ||
+    !Object.keys(providers).includes(value.provider)
+  )
+    return null;
   return (
-    <PanelSection title={analysis ? "Context analysis" : "Translation"}>
-      <Row>
-        <Select
-          label="Provider"
-          selectedOption={value.provider}
-          rgOptions={options.map(([data, label]) => ({ data, label }))}
-          onChange={(o) => select(o.data)}
-        />
-      </Row>
-      {value.provider === "local" && (
-        <Row>
-          <Select
-            label={analysis ? "Context model" : "Local model"}
-            selectedOption={value.model}
-            rgOptions={localOptions.map((data) => ({
-              data,
-              label: names[data],
-            }))}
-            onChange={(o) => change({ ...value, model: o.data })}
-          />
-        </Row>
-      )}
+    <Card title={analysis ? "Context settings" : "Translation settings"}>
       {value.provider === "google" && (
         <Row>
           <TextField
@@ -81,14 +44,38 @@ export function Provider({ analysis, allowJoint, value, change, catalog, local, 
           />
         </Row>
       )}
-      {!["off", "local", "joint", "google"].includes(value.provider) && (
-        <Connection key={value.provider} value={value} change={change} unsaved={unsaved} />
+      {value.provider === "google-free" && (
+        <Row>
+          <div>
+            No key and no account. The text of the game goes to Google. This service is unofficial:
+            it may be slow, refuse requests or stop at any time.
+          </div>
+        </Row>
       )}
-    </PanelSection>
+      {setAdvanced && hasEffort(value) && (
+        <Row>
+          <ToggleField label="Advanced" checked={advanced} onChange={setAdvanced} />
+        </Row>
+      )}
+      {!isGoogle(value.provider) && (
+        <Connection
+          advanced={advanced}
+          key={value.provider}
+          value={value}
+          change={change}
+          unsaved={unsaved}
+        />
+      )}
+    </Card>
   );
 }
 
-function Connection({ value, change, unsaved }: Pick<Props, "value" | "change" | "unsaved">) {
+function Connection({
+  advanced,
+  value,
+  change,
+  unsaved,
+}: Pick<Props, "advanced" | "value" | "change" | "unsaved">) {
   const [models, setModels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -158,7 +145,7 @@ function Connection({ value, change, unsaved }: Pick<Props, "value" | "change" |
           />
         </Row>
       )}
-      {(cli || provider === "claude" || provider === "openai") && (
+      {advanced && hasEffort(value) && (
         <Row>
           <Select
             label="Reasoning effort"

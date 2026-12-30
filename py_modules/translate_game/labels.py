@@ -80,6 +80,10 @@ _YOU = {
     "Turkish": "SEN",
     "Japanese": "あなた",
     "Korean": "당신",
+    "Russian": "ТЫ",
+    "Ukrainian": "ТИ",
+    "Simplified Chinese": "你",
+    "Traditional Chinese": "你",
 }
 _BALANCE = re.compile(r"([0-9][0-9., ]*) DIAMONDS")
 _UNIT = re.compile(r"DEMO / UNIT-([0-9]+) /")

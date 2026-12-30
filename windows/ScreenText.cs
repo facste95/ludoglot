@@ -9,10 +9,10 @@ namespace Ludoglot;
 /// <summary>The recognizer that comes with Windows. It works on the computer, without a network.</summary>
 internal static class ScreenText
 {
-    /// <summary>Nothing without the English recognizer, an optional part of Windows.</summary>
-    internal static OcrEngine? English() =>
+    /// <summary>Nothing without the recognizer of that language, an optional part of Windows.</summary>
+    internal static OcrEngine? For(string code) =>
         OcrEngine.AvailableRecognizerLanguages
-            .Where(language => language.LanguageTag.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            .Where(language => Rules.Speaks(language.LanguageTag, code))
             .Select(OcrEngine.TryCreateFromLanguage)
             .FirstOrDefault(engine => engine is not null);
 

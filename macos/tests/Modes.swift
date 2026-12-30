@@ -1,7 +1,20 @@
 import SwiftUI
 
 extension Check {
+  /// Even the largest choice must fit without silently shrinking the preview.
+  @MainActor static func checkStylePreview() {
+    let base = TranslationCanvas.natural(line: StyleSample.line, em: nil)
+    for font in ["sans", "serif", "mono", "legible"] {
+      let fit = TranslationCanvas.fit(
+        "Sample text", wanted: base, width: 440, height: StyleSample.height,
+        room: StyleSample.height, rows: 1, factor: 2,
+        font: { TranslationCanvas.font(["font": font], $0) })
+      precondition(fit.size == base * 2, "200% preview shrank for \(font) to \(fit.size)")
+    }
+  }
+
   @MainActor static func checkModes() async throws {
+    checkStylePreview()
     let engine = ScriptedEngine()
     let state = MacState(engine: engine)
     state.models = ["hy-mt3", "qwen3", "gemma4-e2b"].map {

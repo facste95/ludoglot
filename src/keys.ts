@@ -47,7 +47,7 @@ export function listenOpening(controller: Controller, focus: () => number | null
       if (!keys.length && !native && !steamKeys(buttons).length) return;
       asking = true;
       try {
-        // Every session needs its own confirmation, so a shortcut can only lead to it.
+        // Even with offline play confirmed, only Start begins a session.
         if ((await rpc("opening", buttons, keys)) && inGame(id) && !controller.snapshot().active)
           Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
       } catch (error) {

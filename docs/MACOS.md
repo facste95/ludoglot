@@ -1,6 +1,6 @@
 # Ludoglot on Mac: offline game translator for macOS (Apple Silicon)
 
-Ludoglot for **Apple Silicon Macs (`arm64`) with macOS 14 or later** is a native screen translator for games, with an ad hoc signature. It captures only the window you choose with CoreGraphics, reads the English text and its coordinates in memory with Apple Vision, and writes the translation in place of the original. It uses the same Python core as the Steam Deck plugin, connected to the app through private pipes.
+Ludoglot for **Apple Silicon Macs (`arm64`) with macOS 14 or later** is a native screen translator for games, with an ad hoc signature. It captures only the window you choose with CoreGraphics, reads the text and its coordinates in memory with Apple Vision, and writes the translation in place of the original. It uses the same Python core as the Steam Deck plugin, connected to the app through private pipes.
 
 The interface is in English. This guide gives the names of the controls as they appear in the app. The default target language is Italian.
 
@@ -23,7 +23,7 @@ The interface is in English. This guide gives the names of the controls as they 
 
 Published files are on the [Releases](../../../releases) page: the ZIP with `Mac-Apple-Silicon` in its name contains the app, the one with `Decky-Loader` is for Steam Deck. To check a file, run `shasum -a 256` on it and compare the result with its line in `SHA256SUMS`.
 
-For the first test, use a still screen with a simple English sentence and stay offline.
+For the first test, use a still screen with a simple sentence and stay offline.
 
 1. Open `Ludoglot.app`. The window title shows the installed version.
 2. If **Screen Recording permission required** appears, follow section 2 and reopen the app.
@@ -89,6 +89,7 @@ Isolation guarantees.
 - The overlay does not intercept the mouse or keyboard. It appears in your screenshots and recordings, while reading captures only the chosen window and never sees it.
 - *Path of Exile 2* (`2694490`, `PoE2` and the untitled windows `PathOfExile` and `Wine`) does not appear in the list.
 - Closing the chosen window, putting the Mac to sleep or quitting the app stops the session and the model process.
+- After ten minutes without a reading, the local model leaves memory and the session stays open. The next reading, or the next `⌃⌥R` in **Manual**, loads it again and shows `Loading the model…`. That press is not lost.
 
 ---
 
@@ -111,7 +112,7 @@ The sidebar has five tabs: **Window**, **Modes**, **Accounts**, **Shortcuts** an
   - **Automatic · Fast**, **Balanced** (default) and **Power saver.** Ludoglot looks at the window every 0.15, 0.35 or 1 second. **Power saver** also sends fewer requests, so text appears a little later.
 - **Show status over the game.** It is on at first. See [Status over the game](#status-over-the-game).
 - **Wait 5 seconds.** It is on at first and gives you time to go back to the window after **Start**. **Manual** does not need it, because it waits for your press.
-- **Languages.** **Source language** is `English`. In **Translate to**, choose one of the ten target languages.
+- **Languages.** In **Translate from**, choose the language of the game. The menu lists only the ones that your version of macOS can read. In **Translate to**, choose yours. Choosing the same language twice swaps them, if macOS can read the other one. Languages other than English use the accurate mode of Apple Vision, which takes longer.
 - **Profile.** Choose which profile the glossary and options belong to.
   - `No profile` suits generic windows or pages. The glossary stays temporary and is not written to disk.
   - `Automatic · <App>` appears for games that can be recognized.
@@ -120,9 +121,10 @@ The sidebar has five tabs: **Window**, **Modes**, **Accounts**, **Shortcuts** an
 ### Translation in place
 
 - The app translates several blocks of text at the position read by OCR.
+- The cells of a table, the columns of a menu, each choice of a list and the name of who speaks are translated apart, each in its place. If it is not clear where a row should be split, it stays whole. Amounts and icons are left in view.
 - The lines of a single piece of dialogue or choice become one block, up to 96 blocks per reading. The page appears all at once, when every translation is ready, with each block at the position of the original, including with **Custom**. In the automatic modes the page before stays while a small part of it changes. Isolated numbers and indicators such as `FPS`, `CPU`, `GPU`, `°C` and `ms` are discarded. A changing counter does not stop the other text from being translated.
 - Paragraphs in the same column share a single background. Each one stays where its original is, with the same indentation, row spacing and text width as in the game. If a translation is longer, all the text of the column first gets up to 15% smaller, then only the long paragraph gets up to 25% smaller. Only after that do paragraphs move to use the free space. Menu items stay separate, and a longer translation uses the free space next to it.
-- The Mac measures the background and letter colors of each line and reuses them, except for colors chosen in **Base style**. An unreadable color is corrected. To cover the edges of the letters, it reserves up to two pixels inside the chosen area, only if nearby lines leave room. In columns it recognizes shared margins. If a separate text does not fit, it uses the free space below the block, then reduces the font size, and finally shows several pages. Each page stays visible for 3.5 to 18 seconds, depending on the amount of text.
+- The Mac measures the background and letter colors of each line and reuses them, except for colors chosen in **Base style**. Over a drawn background, a translation takes the shades of the game around the text, with soft edges. On an even background, with a color you chose or with less opacity, it keeps one color. An unreadable color is corrected. To cover the edges of the letters, it reserves up to two pixels inside the chosen area, only if nearby lines leave room. In columns it recognizes shared margins. If a separate text does not fit, it uses the free space below the block, then reduces the font size, and finally shows several pages. Each page stays visible for 3.5 to 18 seconds, depending on the amount of text.
 
 ### Shortcuts
 
@@ -179,10 +181,10 @@ Turn it off with **Show status over the game** in **Window**.
 
 **Modes** brings together translation, context, timing and installed models. When you go back to a service, its last model is chosen again.
 
-- **Base style.** Choose the font (**Sans serif**, **Serif**, **Monospace**), size, text color, background and opacity. **Same as the game** follows the size of the original text. A size you choose applies to a screen 800 pixels high and adapts to others. If a long translation does not fit, the font size is reduced anyway. **Automatic** follows the game's background color. With reduced opacity the original text may show through. Start translation to save the style in the profile. Without a profile the change is temporary.
+- **Base style.** Choose the font, text size, text color, background and opacity. The fonts are **Sans serif**, **Serif**, **Monospace** and **Easy to read**, which is Atkinson Hyperlegible. It is in the app and works offline. Japanese and Korean keep the system font. **Text size** is **Same as the game**, `125%`, `150%`, `175%` or `200%` of the original, so a title stays larger than the text below it. A fixed size chosen with an earlier version stays as `Fixed` with its number, until you choose another one. If a long translation does not fit, the font size is reduced anyway. **Automatic** follows the game's background color. With reduced opacity the original text may show through. Start translation to save the style in the profile. Without a profile the change is temporary.
 - **Paragraphs and menus with Hy-MT3.** Normally each paragraph and each choice is sent whole. To preserve keys and placeholders, the parts of text around these symbols are translated separately. Up to four requests run in parallel. The text appears as the model writes it. Short menu labels are sent in numbered groups of at most 16.
 - **Reasoning effort in the APIs.** With OpenAI `gpt-6-luna` and Claude `claude-haiku-5-5`, choose **None · no reasoning** to turn reasoning off. For Haiku, the minimum effort `low` is also set. **Default** leaves the choice to the service. Use it if the model does not support this parameter.
-- **Translation.** In **Service**, choose **On this Mac**, **Google Translate · Cloud API**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (including Ollama), **Codex CLI** or **Claude Code CLI**. The local models are `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` and `Gemma 4 E2B`.
+- **Translation.** In **Service**, choose **On this Mac**, **Google Translate · Cloud API**, **Google Translate (free, unofficial)**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (including Ollama), **Codex CLI** or **Claude Code CLI**. The local models are `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` and `Gemma 4 E2B`.
 - **Use this model for the context too.** It appears when the translator is an external generative service, a CLI or the local `Gemma 4 E2B`. The same model translates and follows the context in one request.
 - **Context.** Optional, off at first. It helps dialogue most, less so menus and buttons. **Remember the dialogue** keeps short notes on who is present and what is happening, for the session only, so the next lines have the right meaning and tone. `Hy-MT3 1.8B` and Google Translate cannot read notes, so with them it works in two steps: the translation appears at once, then the context model checks the dialogue of the page in one request and corrects it on screen. Menus and labels are not sent for this check. **Suggest names** proposes characters and places in **Glossary**, and nothing changes until you accept one. **Accept names automatically** puts them in **Added by the model** without asking. Context accepts a local model other than `Hy-MT3 1.8B`, an external service, a CLI or **Combine with translation**. This last choice is not available with Google Translate or `Hy-MT3 1.8B`. Two different local models use more memory.
 - **Small text and OCR vocabulary.** The capture keeps the Retina pixels, and images up to 2.3 megapixels are enlarged before reading. Apple Vision receives the English entries of the current glossary as hints. For a name that is read badly, try saving the original spelling in the glossary and turn on **Accurate OCR for small text**.
@@ -194,6 +196,18 @@ Turn it off with **Show status over the game** in **Window**.
 - **Translation cache on Mac.** When you reopen a menu during the session, Ludoglot reuses the lines already translated and reads the positions again. With a profile, in **Window → Translation cache** you can choose whether to keep 500, 5,000 or 20,000 lines between sessions. The local SQLite database contains the translated text and fingerprints of the lines, without images or API keys. The least recently used entries are removed first. Translations are kept separate by language, model and glossary. With the session stopped, **Clear cache** empties all the profile's languages and keeps the limit. **Session only** (default) deletes the saved translations and turns saving off. The glossary is not changed.
 - With **Combine with translation**, or with **Use this model for the context too**, translation and context travel in the same request. With CLIs and external generative services, two or more new blocks travel together, in reading order, up to 96 blocks and 3,200 characters per request. The request carries the glossary rules it needs and, for a model other than `Hy-MT3 1.8B`, the last paragraphs that have already left the screen. If an answer is not valid, Ludoglot retries only the missing blocks. In this combined mode, the analysis uses the translation timing.
 - You can choose the same service or the same CLI in **Translation** and in **Context** as separate choices. In that case, context requests stay separate from translation. They are sent only when the analysis is on and due according to the chosen timing. There is no fixed number of requests per line.
+
+#### Google Translate (free, unofficial)
+
+It needs no key and no account, and it is never the default. Choose it only if you accept its limits.
+
+- **What it sends.** The text read in the window and the target language go to Google over HTTPS. Images, notes on the dialogue and the glossary list are not sent. Your fixed terms are inserted on the Mac.
+- **It is unofficial.** Ludoglot uses an address of Google Translate that Google does not document. It may be slow, refuse requests or stop at any time.
+- **If Google refuses**, Ludoglot pauses the requests and says so, for example `Google is refusing requests for now. Trying again in 1 min.` The first pause is one minute. Each new refusal doubles it, up to one hour. The session stays open, and lines already translated still appear. Ludoglot does not try to get around the refusal and does not switch to another service.
+- **An answer that does not match the request** is an error and is never shown as a translation.
+- **Consent.** Unlike the other services, it is asked again in every session.
+
+The lines of a page travel together, up to 4,000 characters or 100 texts per request, one request at a time.
 
 #### Google Translate · Cloud API
 
@@ -248,9 +262,9 @@ Each profile and language has up to 100 rules of 160 characters per field. If th
 ### Session bar
 
 - **Allow reading** shows the active area, `Entire window` or `Selected area`, and the words `Offline game`.
-- If translation or context uses an external service or a CLI, `Send text, glossary and context to <services> · Until you quit or change these settings. Charges may apply.` appears.
+- If translation or context uses an external service or a CLI, `Send text, glossary and context to <services> · Until you quit or change these settings. Charges may apply.` appears. With **Google Translate (free, unofficial)** the text says `For this session only` and that the service is unofficial.
 - Images of the game are never sent. With a local model no sending consent is needed.
-- Consents last until you quit Ludoglot. This way `⌃⌥T` can stop and start again from the game. They are reset at launch and at every change of window, area, profile, glossary, model, connection or options, without losing the choices you made.
+- Consents last until you quit Ludoglot. This way `⌃⌥T` can stop and start again from the game. The consent for **Google Translate (free, unofficial)** ends with each session instead. They are reset at launch and at every change of window, area, profile, glossary, model, connection or options, without losing the choices you made.
 - **Activity** shows or hides the list of what Ludoglot did: sessions, presses received and why they waited, lines read, blocks translated with their times, and errors. It keeps the last 200 entries until you quit, never contains game text and is not written to disk. **Copy** puts it on the clipboard.
 - **Start** and **Stop** also respond to `⌘↩`. While a session is active there is also **Turn reading off**.
 - While a session is active, the bar shows the result of the last reading. It stays visible even when you go back to Ludoglot and reading pauses.
@@ -290,7 +304,7 @@ The translation appears on the Mac, over the preview window, and not on the TV. 
 
 | Message | Meaning and action |
 |---|---|
-| `Starting…` / `Loading the model…` | The engine is starting. Wait. |
+| `Starting…` / `Loading the model…` | The engine is starting, or the model is coming back after a pause. Wait. |
 | `Waiting before reading the window…` | The **Wait 5 seconds** delay is running. |
 | `Paused. Bring the selected window to the front.` | The chosen window is not in front of the others. |
 | `Press ⌃⌥R to translate the window.` | Manual reading is waiting for the command. |
@@ -305,6 +319,7 @@ The translation appears on the Mac, over the preview window, and not on the TV. 
 | `Translated blocks · 2 of 3` | Blocks shown out of the total translatable blocks. |
 | `Waiting to retry.` | A temporary error. Ludoglot is retrying. |
 | `Translation failed. Check the service and model.` | The model or service returned an error. |
+| `Google is refusing requests for now. Trying again in 1 min.` | The free Google Translate refuses requests. The number of minutes changes. Wait, or stop and choose a local model. |
 | `Window closed or hidden.` | The window is no longer available and the session has stopped. |
 
 ### Other messages
@@ -340,7 +355,7 @@ Ludoglot keeps the paths and bundle ID of the previous version.
 
 - **App.** `out/Ludoglot.app` if you built it, or wherever you moved it.
 - **Local models.** `~/Library/Application Support/TranslateGame/models/`
-- **Profiles.** `~/Library/Application Support/TranslateGame/profiles/<profile-sha256>/` with `1-<language>.json` for the glossary and `options.json` for preferences. The `origins` subfolder records which terms were added by the model.
+- **Profiles.** `~/Library/Application Support/TranslateGame/profiles/<profile-sha256>/` with `1-<language>.json` for the glossary of games in English, `1-<from>-<to>.json` for the others, and `options.json` for preferences. The `origins` subfolder records which terms were added by the model.
 - **Profile names.** `UserDefaults` of the bundle `it.translategame.desktop`, key `namedProfiles`.
 
 Profiles do not save API keys, tokens, addresses or consents. A `layout.json` file left by 0.7.0 or earlier is not used and can be deleted. To remove the app and its data, press **Remove all keys…** in **Accounts**, quit Ludoglot and move `Ludoglot.app` and the folder `~/Library/Application Support/TranslateGame/` to the Trash.
@@ -350,6 +365,14 @@ Profiles do not save API keys, tokens, addresses or consents. A `layout.json` fi
 ## 7. What has been verified
 
 For very small text, try **Accurate OCR for small text**. On a synthetic 1280 × 800 image with Helvetica at 14 points, fast mode confused “rn” with “m” in “Return” several times. Accurate mode read all 20 repetitions of the sentence correctly. Results depend on the font and background.
+
+The larger text, **Easy to read**, the release of memory and free Google Translate are covered by automated tests with synthetic images and simulated answers. This guide has no result with a real game for them yet.
+
+With 0.9.0 I ran `macos/test.sh` through to `STOP OK`, and used the app's code on *Blue Prince*, in Italian with Hy-MT3 and **Accurate OCR for small text**. Each time is one measurement.
+
+- **Main menu.** All 5 entries in place, in 1.4 s with **Manual**, 2.7 s with **Automatic** and 2.9 s with **On input**.
+- **Settings, controls and help.** All 9, 16 and 5 blocks were shown in place, the controls in 3.3 s and the help in 1.2 s.
+- **What went wrong.** The drawn title of the game was read as text and replaced. The model chose the wrong meaning for two short entries, `SLIDER` and `SMOOTH LOOK`. The names of keys such as `Tab` were translated too: they are now left as they are, which is covered by an automated test.
 
 With 0.8.0 I ran `macos/test.sh` through to `STOP OK`, and used the app's code on the **Controls** page of *Disco Elysium*, in Italian with **Accurate OCR for small text**.
 
@@ -376,7 +399,7 @@ These tests do not cover the following.
 
 - A physical controller. Button recording is covered only by simulated tests.
 - A session with translation handled by an external API, from start to stop.
-- Other games and other *Disco Elysium* screens.
+- Other games, and other screens of these games.
 - A physical HDMI card and OBS.
 - Google Translate, Google Gemini and remote compatible servers, covered only by automated tests with simulated data.
 - `Qwen3 1.7B` and `Qwen3 4B`, for which only metadata, license, size and SHA-256 were verified.
@@ -403,5 +426,7 @@ These tests do not cover the following.
 - [ ] **When to translate**. **Fast**, **Balanced** and **Power saver** do not change models, glossary or area.
 - [ ] Consents. **Start** stays blocked without consent for text, using only dummy keys. Consents are reset when the area or service changes, and are kept after **Stop**.
 - [ ] **Glossary**. Rule in **My rules**, entry in **Added by the model** made your own with **Pin** and **Save**, values still there after closing and reopening.
-- [ ] **Base style**. Font, size, colors and opacity still there on reopening.
+- [ ] **Base style**. Font, text size, colors and opacity still there on reopening. **Easy to read** and `200%` on a dialogue and on a menu.
+- [ ] **Memory**. In **Manual**, more than ten minutes without a reading. The `llama-server` process ends, and the next `⌃⌥R` loads the model and translates that page.
+- [ ] **Google Translate (free, unofficial)**. The consent is asked again after **Stop**.
 - [ ] Video preview in a window with **Custom** on the video only, if you have a capture card.

@@ -4,6 +4,7 @@ let providerNames = [
   "joint": "Combine with translation", "codex": "Codex CLI", "claude-code": "Claude Code CLI",
   "local": "On this Mac",
   "google": "Google Translate · Cloud API",
+  "google-free": "Google Translate (free, unofficial)",
   "gemini": "Google Gemini",
   "claude": "Anthropic Claude",
   "openai": "OpenAI",
@@ -19,6 +20,8 @@ struct MacChoice {
   var base = ""
   var models: [String] = []
   var remote: Bool { !["off", "local", "joint"].contains(provider) }
+  /// Google only translates: it reads no notes and has no model to choose.
+  var google: Bool { ["google", "google-free"].contains(provider) }
   /// What the service still needs from the Accounts tab.
   var missing: String? {
     guard Accounts.services.contains(provider) else { return nil }
@@ -48,7 +51,7 @@ struct MacChoice {
         return
       }
       self = MacChoice(provider: provider, model: provider == "local" ? local : "")
-      if provider == "google" { model = "nmt" }
+      if google { model = "nmt" }
       if provider == "codex" { models = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] }
       if provider == "claude-code" { models = ["sonnet", "opus", "haiku", "claude-fable-5-2"] }
       if !models.isEmpty { model = models[0] }

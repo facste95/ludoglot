@@ -48,6 +48,23 @@ class LinesTest(unittest.TestCase):
         self.assertEqual(read(("©)", 95, 10), ("a", 52, 80), ("castle", 96, 150)), ["a castle"])
         self.assertEqual(read(("HELP", 96, 10), ("QUICKSAVE", 90, 200)), ["HELP", "QUICKSAVE"])
 
+    def test_a_stroke_in_a_sentence_is_the_pronoun_and_a_border_is_not(self) -> None:
+        def read(*words: tuple[str, int, int, int]) -> str:
+            rows = (
+                f"5\t1\t1\t1\t1\t{i}\t{left}\t80\t{wide}\t{high}\t93\t{text}"
+                for i, (text, left, wide, high) in enumerate(words)
+            )
+            return str(lines("\n".join(rows), 1280, 800)[0]["text"])
+
+        numbered = read(("1.", 10, 14, 16), ("|", 32, 3, 17), ("will", 43, 32, 17))
+        self.assertEqual(numbered, "1. I will")
+        self.assertEqual(
+            read(("when", 10, 40, 14), ("|", 58, 3, 17), ("wake", 69, 40, 17)), "when I wake"
+        )
+        self.assertEqual(read(("|", 10, 3, 17), ("Continue", 21, 80, 17)), "Continue")
+        self.assertEqual(read(("|", 10, 3, 40), ("continue", 21, 80, 17)), "continue")
+        self.assertEqual(read(("save", 10, 40, 14), ("|", 58, 3, 17)), "save")
+
     def test_colours_follow_the_row_and_ignore_the_speaker_ink(self) -> None:
         row = "5\t1\t1\t1\t1\t1\t10\t5\t100\t20\t96\tReply"
         base = bytes.fromhex("142136")

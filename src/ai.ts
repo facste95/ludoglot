@@ -19,6 +19,7 @@ export type AI = {
     opacity?: number;
     font?: string;
     size?: number;
+    scale?: number;
   };
   display?: string;
   timing?: Record<string, number[]>;
@@ -30,12 +31,16 @@ export const providers: Record<string, string> = {
   codex: "Codex CLI · OpenAI",
   "claude-code": "Claude Code CLI · Anthropic",
   google: "Google Translate · Cloud API",
+  "google-free": "Google Translate (free, unofficial)",
   gemini: "Google Gemini",
   claude: "Anthropic Claude",
   openai: "OpenAI",
   compatible: "OpenAI-compatible",
   off: "Off",
 };
+export const UNOFFICIAL = "This service is unofficial and may stop at any time.";
+/** Services that only translate: they read no notes and have no model to choose. */
+export const isGoogle = (provider: string) => provider === "google" || provider === "google-free";
 export function choice(provider: string, model = ""): Choice {
   return { provider, model, token: "", base: "" };
 }
@@ -53,6 +58,7 @@ export function needsConsent(ai: AI) {
 }
 export function connectionOk(c: Choice) {
   if (["codex", "claude-code"].includes(c.provider)) return !c.token && !c.base;
+  if (c.provider === "google-free") return c.model === "nmt" && !c.token && !c.base && !c.effort;
   if (c.provider === "google") return c.model === "nmt" && !!c.token.trim() && !c.base && !c.effort;
   if (c.provider !== "compatible")
     return ["gemini", "claude", "openai"].includes(c.provider) && !!c.token.trim() && !c.base;
@@ -99,8 +105,8 @@ export function canSend(ai: AI) {
   }
   return (
     valid(ai.translation) &&
-    ai.analysis.provider !== "google" &&
-    (ai.translation.provider !== "google" || (!ai.linked && ai.analysis.provider !== "joint")) &&
+    !isGoogle(ai.analysis.provider) &&
+    (!isGoogle(ai.translation.provider) || (!ai.linked && ai.analysis.provider !== "joint")) &&
     (ai.analysis.provider === "joint"
       ? ai.translation.provider !== "local" || ai.translation.model !== "hy-mt3"
       : ai.analysis.provider === "off" || valid(ai.analysis)) &&

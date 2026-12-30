@@ -9,6 +9,6 @@
     <BaseOutputPath>../../out/windows/checks/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Engine.cs;../Pixels.cs;../Rules.cs;../Native.cs" />
+    <Compile Include="../Engine.cs;../Journal.cs;../Pixels.cs;../Rules.cs;../Native.cs" />
   </ItemGroup>
 </Project>

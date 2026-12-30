@@ -9,6 +9,7 @@ class Accounts {
   private known: Record<string, Account> = {};
   private waiting = new Map<string, ReturnType<typeof setTimeout>>();
   private loading?: Promise<void>;
+  loaded = false;
   /** The services whose last change is not on the disk. */
   readonly unsaved = new Set<string>();
 
@@ -17,6 +18,7 @@ class Accounts {
       (saved) => {
         // Something typed while the file was being read is newer.
         this.known = { ...saved, ...this.known };
+        this.loaded = true;
       },
       () => {
         this.loading = undefined;

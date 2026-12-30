@@ -7,14 +7,15 @@ from functools import partial
 from hashlib import sha256
 from http.client import IncompleteRead
 from io import BytesIO
+from itertools import permutations
 from pathlib import Path
 from threading import Event
 from unittest import mock
 
-from translate_game.catalog import MODELS, SOURCES, TARGETS, Artifact, validate
+from translate_game.catalog import MODELS, READERS, SOURCES, TARGETS, Artifact, validate
 from translate_game.install import Installer, unpack_runtime
 
-LANGUAGES = "it Italian, es Spanish, fr French, de German, pt Portuguese, nl Dutch, pl Polish, tr Turkish, ja Japanese, ko Korean"
+LANGUAGES = "it Italian, es Spanish, fr French, de German, pt Portuguese, nl Dutch, pl Polish, tr Turkish, ja Japanese, ko Korean, en English, ru Russian, uk Ukrainian, zh-Hans Simplified Chinese, zh-Hant Traditional Chinese"
 # Source, size and SHA-256 approved in the specification.
 APPROVED = {
     "qwen3-1.7b": "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf"
@@ -52,16 +53,23 @@ class SlowStream(BytesIO):
 
 
 class CatalogTest(unittest.TestCase):
-    def test_offers_english_to_ten_languages_with_every_model(self) -> None:
+    def test_offers_every_language_from_every_other_with_every_model(self) -> None:
         self.assertEqual(SOURCES["en"], "English")
         offered = {f"{code} {name}" for code, name in TARGETS.items()}
         self.assertEqual(offered, set(LANGUAGES.split(", ")))
-        for target in TARGETS:
+        self.assertEqual(set(SOURCES), set(TARGETS))
+        self.assertEqual(set(SOURCES), set(READERS))
+        for source, target in permutations(SOURCES, 2):
             for model in APPROVED:
-                validate("en", target, model)
+                validate(source, target, model)
 
     def test_rejects_unknown_languages_and_models(self) -> None:
-        for choice in (("xx", "it", "qwen3"), ("en", "xx", "qwen3"), ("en", "it", "other")):
+        for choice in (
+            ("xx", "it", "qwen3"),
+            ("en", "xx", "qwen3"),
+            ("en", "it", "other"),
+            ("it", "it", "qwen3"),
+        ):
             with self.subTest(choice=choice), self.assertRaises(ValueError):
                 validate(*choice)
 
