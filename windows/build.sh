@@ -1,9 +1,10 @@
 #!/bin/bash
 # Build the Windows app, x64, with a standalone Python 3.12 from uv and the official llama.cpp
 # engine. It works on a Mac, on Linux and in Git Bash on Windows.
-# It needs the .NET 10 SDK, uv, curl and unzip. The app is not signed.
+# It needs the .NET 10 SDK, uv and curl. The app is not signed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_NOLOGO=1
 version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)
 tag=b13604
 archive=llama-$tag-bin-win-vulkan-x64.zip
@@ -31,8 +32,20 @@ mkdir -p "$app/engine" "$app/py_modules/translate_game" "$app/python" "$app/lice
 cp desktop/bridge.py "$app/"
 cp py_modules/translate_game/*.py "$app/py_modules/translate_game/"
 # Only the server and what it loads: no other tools and no remote backend.
-unzip -qo "$cache/$archive" -d "$app/engine" llama-server.exe llama-server-impl.dll llama.dll \
-    llama-common.dll mtmd.dll ggml.dll ggml-base.dll 'ggml-cpu-*.dll' ggml-vulkan.dll libomp.dll LICENSE-LLVM-OpenMP
+uv run --isolated --no-project --python 3.12 python - "$cache/$archive" "$app/engine" << 'END'
+import fnmatch
+import sys
+import zipfile
+
+WANTED = """llama-server.exe llama-server-impl.dll llama.dll llama-common.dll mtmd.dll ggml.dll
+ggml-base.dll ggml-cpu-*.dll ggml-vulkan.dll libomp.dll LICENSE-LLVM-OpenMP""".split()
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    for pattern in WANTED:
+        names = fnmatch.filter(archive.namelist(), pattern)
+        if not names:
+            sys.exit(f"{pattern} is not in {sys.argv[1]}")
+        archive.extractall(sys.argv[2], names)
+END
 cp "$prefix"/{python.exe,python3.dll,python312.dll,vcruntime140.dll,vcruntime140_1.dll,LICENSE.txt} "$app/python/"
 cp -R "$prefix/DLLs" "$app/python/DLLs"
 rm -f "$app/python/DLLs"/{_tkinter.pyd,tcl*.dll,tk*.dll,_test*.pyd,*.lib}

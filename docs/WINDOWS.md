@@ -20,7 +20,7 @@ The Windows app is not released. This page is for those who want to build it and
 
 ## Build
 
-You need the .NET 10 SDK, [uv](https://docs.astral.sh/uv/), `curl` and `unzip`. The scripts work in Git Bash on Windows, on a Mac and on Linux.
+You need the .NET 10 SDK, [uv](https://docs.astral.sh/uv/) and `curl`. The scripts work in Git Bash on Windows, on a Mac and on Linux.
 
 ```bash
 bash windows/build.sh
