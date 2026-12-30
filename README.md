@@ -5,18 +5,17 @@
   </picture>
 </p>
 
-<p align="center">
-  Translates game text right on the screen, exactly where it appears.<br>
-  For <b>Steam Deck</b> and <b>Macs with Apple Silicon</b>.
-</p>
+# Ludoglot: offline game translator for Steam Deck and Mac
 
-Ludoglot reads the English text of an offline game, translates it and writes it back in place of the original, in the game's own colors. By default, both text recognition and translation run on your device. Once the model is downloaded, you can play without a connection.
+Ludoglot is an open-source screen translator for games. It runs on **Steam Deck**, as a **Decky Loader** plugin, and on **Macs with Apple Silicon**. It reads the English text of an offline game, translates it and writes it back in place of the original, in the game's own colors.
+
+By default, text recognition (OCR) and translation both run on your device, with a local model. Once the model is downloaded, you can play without a connection, an API key or a subscription.
 
 ## What it does
 
 - **Translates in place.** Dialogue, choices and menus stay where the game put them. The lines of one speech are translated together, and the local model also sees the previous dialogue.
-- **Works locally.** The default model, Hy-MT3 1.8B, is about 1.35 GB and needs no key or subscription.
-- **Reads when you want.** On command, after every button press, or at regular intervals.
+- **Works offline.** It reads the screen with Apple Vision on Mac and Tesseract on Steam Deck. The default model, Hy-MT3 1.8B, is about 1.35 GB and runs with `llama.cpp`. Qwen3 and Gemma 4 E2B are also available.
+- **Reads when you want.** With a shortcut of the keyboard or the controller, back buttons of the Deck included, after every button press, or at regular intervals.
 - **Respects your terms.** Each game has a glossary for names, places and words to leave untranslated.
 - **Accepts other services.** Google Translate, Gemini, Claude, OpenAI, compatible servers such as Ollama, and the `codex` and `claude` CLIs. They are optional and always ask for consent first.
 
@@ -35,7 +34,7 @@ Published packages are on the [Releases](../../releases) page. If it is empty, y
 
 `SHA256SUMS` contains the checksums of both archives. To check one, run `shasum -a 256 <file>` and compare the result.
 
-### Mac
+### macOS (Apple Silicon)
 
 1. Extract the ZIP and move **Ludoglot.app** to Applications.
 2. Open the app. It is ad hoc signed and not notarized by Apple, so macOS may block it. If that happens, go to **System Settings → Privacy & Security** and choose **Open Anyway**.
@@ -46,7 +45,9 @@ Published packages are on the [Releases](../../releases) page. If it is empty, y
 
 If something goes wrong, the [Mac guide](docs/MACOS.md) covers permissions, shortcuts and error messages.
 
-### Steam Deck
+### Steam Deck (Decky Loader plugin)
+
+Ludoglot is not in the Decky store. You install it from the ZIP.
 
 1. Copy the Decky Loader ZIP to the Deck.
 2. In Gaming Mode, open Decky, turn on developer mode and choose **Install Plugin from ZIP**.
@@ -61,32 +62,43 @@ Make sure you have no unsaved progress the first time you try it. On some SteamO
 - **Offline games only.** Continuous reading of online games is not supported, and *Path of Exile 2* is blocked.
 - **The game is left alone.** Ludoglot does not read the game's memory or files and sends it no input.
 - **Translations can be wrong.** Text recognition and models can get words, gender or tone wrong.
-- **Desktop Windows and Linux** are not available. See the [roadmap](#roadmap-windows-version) for Windows.
+- **Desktop Windows and Linux** are not available. The Windows app is [in development](#roadmap-windows-version).
 
 ## Privacy
 
 Images of the game never leave your device, and with the local model neither does the text. Dialogue is not saved, unless you turn on the translation cache, which keeps translated text only. If you choose an external service, Ludoglot shows who will receive the text and asks for consent first. On Mac, API keys are saved in the Keychain. On Steam Deck they are in a file that only your user can open, without encryption. They are never written to profiles. See the [details](docs/FEATURES.md#privacy-consent-and-external-services).
 
+## Frequently asked questions
+
+**Does it change the game?**
+No. It reads the picture on the screen and draws the translation on top. It does not touch the game's files or memory and sends it no input.
+
+**Can it translate a game from Japanese or another language?**
+Not yet. It only reads English.
+
+**Does it work with a console?**
+It can read the preview of a capture card shown in another window, such as OBS. The translation appears on the Mac or the Deck, not on the TV. This has not been tested with a physical card.
+
 ## Roadmap: Windows version
 
-A Windows app is planned for a future version. There is no release date yet.
+A Windows app is in development and cannot be downloaded yet. There is no release date. The [Windows guide](docs/WINDOWS.md) explains how to build it and what is missing.
 
 | Step | Status |
 |---|:---:|
 | Translation core shared between platforms | ✅ |
 | Glossary and game profiles | ✅ |
-| Google Translate, Gemini, Claude, OpenAI and compatible services | ✅ |
 | Catalog of downloadable local models | ✅ |
-| Core and local engine running on Windows | ❌ |
-| Game window selection and capture | ❌ |
-| Text recognition on Windows | ❌ |
-| Translations drawn over the game | ❌ |
-| Keyboard and controller shortcuts | ❌ |
-| App interface | ❌ |
+| Core and local engine running on Windows | 🚧 |
+| Game window selection and capture | 🚧 |
+| Text recognition on Windows | 🚧 |
+| Translations drawn over the game | 🚧 |
+| Keyboard shortcuts | 🚧 |
+| App interface | 🚧 |
+| Online services, glossary editor and controller shortcuts | ❌ |
 | Installer | ❌ |
 | Tests with real games | ❌ |
 
-✅ Already working on Mac and in the Steam Deck plugin, to be reused on Windows. ❌ Still to do.
+✅ Already working on Mac and Steam Deck, and reused on Windows. 🚧 A first version is written and still has to be tried on a Windows PC. ❌ Still to do.
 
 ## Development
 
@@ -96,8 +108,10 @@ A shared Python core handles text recognition, translation and text layout.
 |---|---|
 | `py_modules/translate_game/` | Shared core |
 | `main.py`, `src/` | Decky plugin, backend and panel |
-| `macos/` | SwiftUI and AppKit app |
-| `tests/`, `macos/tests/` | Automated tests |
+| `desktop/` | Channel between a desktop app and the core |
+| `macos/` | SwiftUI and AppKit app for Mac |
+| `windows/` | WPF app for Windows, in development |
+| `tests/`, `macos/tests/`, `windows/tests/` | Automated tests |
 
 You need **Node.js 26** and [**uv**](https://docs.astral.sh/uv/), which sets up Python 3.12 with `ruff` and `mypy`.
 

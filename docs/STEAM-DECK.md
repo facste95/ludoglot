@@ -1,8 +1,8 @@
-# Ludoglot on Steam Deck (Decky Loader)
+# Ludoglot on Steam Deck: offline game translator for Decky Loader
 
 > **Test status.** On a Steam Deck in Gaming Mode, downloads, screen capture, text recognition and translation with `Hy-MT3 1.8B` were checked with pictures of a game, and the overlay was seen over a real game. The screen reader was checked on a separate, private Gamescope of the Deck, with hundreds of pauses. The panel was tested with a simulated Steam on the compiled bundle, and on the Deck over a real game with simulated button presses: tabs, menus, saved changes and the area picker. The automated suite covers RPC calls, OCR, captures and simulated CLIs. On the Deck, shortcuts of one button were recorded with the physical buttons, and a whole page of a game was translated in **Manual**. Combinations that share a button are covered only by simulated tests. For `Qwen3 1.7B` and `Qwen3 4B`, only the official metadata, license (`Apache-2.0`), sizes and SHA-256 were checked.
 
-Use this guide to install the test ZIP `Ludoglot.zip` and check it in Gaming Mode, without modifying SteamOS and without root privileges.
+Use this guide to install the plugin from its ZIP and translate the English text of offline games in Gaming Mode, without modifying SteamOS and without root privileges. Ludoglot is not in the Decky store.
 
 The panel is in English. This guide gives command names as they appear on screen. The default target language is Italian.
 

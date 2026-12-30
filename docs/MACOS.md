@@ -1,6 +1,6 @@
-# Ludoglot on macOS (Apple Silicon)
+# Ludoglot on Mac: offline game translator for macOS (Apple Silicon)
 
-Ludoglot for **Apple Silicon Macs (`arm64`) with macOS 14 or later** is a local native app with an ad hoc signature. It uses the same Python core as the Steam Deck plugin, connected through private pipes. It captures only the window you choose with CoreGraphics, and reads the English text and its coordinates in memory with Apple Vision.
+Ludoglot for **Apple Silicon Macs (`arm64`) with macOS 14 or later** is a native screen translator for games, with an ad hoc signature. It captures only the window you choose with CoreGraphics, reads the English text and its coordinates in memory with Apple Vision, and writes the translation in place of the original. It uses the same Python core as the Steam Deck plugin, connected to the app through private pipes.
 
 The interface is in English. This guide gives the names of the controls as they appear in the app. The default target language is Italian.
 
