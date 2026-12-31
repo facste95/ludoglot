@@ -302,6 +302,10 @@ class Running:
         texts = [row["text"] for row in detected if "amount" not in row]
         if self.on_input:
             if self.scene.texts and self.scene.unchanged(detected, self.area, exact=True):
+                if self.scene.doubtful and self.rechecks < MAX_RECHECKS:
+                    self.rechecks += 1
+                    self.next_read = time.monotonic() + RECHECK
+                    return
                 self.scanned = True
                 self.enabled.clear()
                 await self.capture.pause()

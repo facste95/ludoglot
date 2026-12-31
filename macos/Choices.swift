@@ -57,6 +57,8 @@ struct MacChoice {
       if !models.isEmpty { model = models[0] }
     }
     if !extraEfforts && ["none", "max"].contains(effort) { effort = "" }
+    // These models reason unless they are told not to, and a page then takes much longer.
+    if extraEfforts && model != old.model && effort.isEmpty { effort = "none" }
   }
 }
 

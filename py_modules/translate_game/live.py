@@ -392,7 +392,7 @@ class Blocks:
                 {
                     key: self._cache[key]
                     for key in new
-                    if key in self._cache and not self.passing(key)
+                    if key in self._cache and self._lasting(key, self._cache[key])
                 }
             )
             # A slow uncached label can keep the queue busy across many cached pages.
@@ -530,9 +530,13 @@ class Blocks:
         ):
             self._numeric[key] = text
 
+    def _lasting(self, text: str, result: str) -> bool:
+        """Tell whether a translation can stay on the disk, which never keeps the game's words."""
+        return result != text and not self.passing(text)
+
     def _publish(self, cache: dict[str, str], text: str, result: str) -> None:
         self._remember(cache, text, result)
-        if self.memory and cache is self._cache and not self.passing(text):
+        if self.memory and cache is self._cache and self._lasting(text, result):
             self._touched[text] = result
             if len(self._touched) >= MAX_BLOCKS:
                 self._flush()
@@ -698,6 +702,7 @@ class Blocks:
     def pause(self) -> None:
         self._flush()
         self._previous.clear()
+        self._before.clear()
         self._earlier.clear()
         self._singles.clear()
         self._page_texts = set()

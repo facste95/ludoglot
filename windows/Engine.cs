@@ -43,8 +43,16 @@ public sealed class Engine : IDisposable
 
         process = Process.Start(start) ?? throw new InvalidOperationException("No engine");
         // The core starts no process before its first command, so none can escape.
-        job = bind?.Invoke(process);
-        _ = Task.Run(Receive);
+        try
+        {
+            job = bind?.Invoke(process);
+            _ = Task.Run(Receive);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     public async Task<JsonObject> Send(string command, JsonObject? data = null)
@@ -72,6 +80,21 @@ public sealed class Engine : IDisposable
             writing.Release();
         }
         return await answer.Task;
+    }
+
+    internal static async Task<JsonObject> PollUntil(JsonObject reply, Func<JsonObject, bool> done,
+        Func<bool> current, Func<Task<JsonObject>> status, TimeSpan delay, TimeSpan limit)
+    {
+        var clock = Stopwatch.StartNew();
+        while (current() && reply["ok"]?.GetValue<bool>() == true && !done(reply))
+        {
+            await Task.Delay(delay);
+            if (!current()) break;
+            var left = limit - clock.Elapsed;
+            if (left <= TimeSpan.Zero) throw new TimeoutException();
+            reply = await status().WaitAsync(left);
+        }
+        return reply;
     }
 
     private async Task Receive()
@@ -104,11 +127,19 @@ public sealed class Engine : IDisposable
         closed = true;
         try
         {
-            process.StandardInput.Close();
-            if (!process.WaitForExit(3000)) process.Kill(entireProcessTree: true);
+            try { process.StandardInput.Close(); }
+            catch (IOException) { }  // A broken pipe does not mean the child has exited.
+            if (!process.WaitForExit(3000))
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(3000);
+            }
         }
-        catch (Exception error) when (error is IOException or InvalidOperationException) { }
-        job?.Dispose();
-        process.Dispose();
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        finally
+        {
+            job?.Dispose();
+            process.Dispose();
+        }
     }
 }

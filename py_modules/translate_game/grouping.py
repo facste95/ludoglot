@@ -48,6 +48,7 @@ SPEAKER = re.compile(
     rf"(?=[^a-z\[(]*[{CAPITALS}]{{2}})[{CAPITALS}][{CAPITALS}0-9 .,'’&/-]*(?:[\[(][^\])]{{1,40}}[\])]\s*)?\s?[–—-]\s+(?=\S)"
 )
 SPEAKER_WORDS = 3  # In a text all in capitals, a longer beginning is a sentence and not a name.
+CAPITAL = 0.9  # Of the letters of a name in capitals.
 LIST_LINES = 3  # A sentence rarely wraps after each word so many times.
 COLUMN_LINES = 3  # Fewer lines do not show where a column ends.
 COLUMN_GAP = 3.0  # Line heights. A title can stand between two paragraphs of a column.
@@ -213,9 +214,12 @@ def marker(text: str) -> str:
 
 def _is_name(above: str, below: str) -> bool:
     """Tell whether a row in capitals is the name or the title of the text below it."""
-    words = above.split()
+    # "STRENGTH DC 15: SUCCESS" has three words, and small capitals can be read as "Dc".
+    words = WORD.findall(above)
+    capitals = sum(map(str.isupper, above))
     return (
-        above.isupper()
+        capitals > 0
+        and capitals >= CAPITAL * sum(c.isupper() or c.islower() for c in above)
         and not below.isupper()
         and len(words) <= SPEAKER_WORDS
         and sum(map(str.isalpha, above)) > 1

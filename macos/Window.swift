@@ -154,11 +154,33 @@ enum WindowOCR {
   /// Corrects the signs that the recognizer confuses in rows that are otherwise right:
   /// `mysterious.ii"` for `mysterious."` and `[Easy: Success|` for `[Easy: Success]`.
   static func tidy(_ text: String) -> String {
-    text
+    asking(text)
       .replacingOccurrences(
         of: "[\"”]?([.?!])[\"”]?[il]{1,2}[\"”]?$", with: "$1\"", options: .regularExpression)
       .replacingOccurrences(
         of: "(\\[[^\\[\\]|]{2,40})\\|", with: "$1]", options: .regularExpression)
+  }
+
+  private static let asks = "(who|what|when|where|why|how|which)(['’](s|re|d|ll))?"
+  private static let inverts =
+    "(is|are|am|was|were|do|does|did|have|has|had|can|could|will|would|should|may)(n['’]t)?"
+
+  /// The recognizer reads a small question mark as a 7, alone or beside the right sign:
+  /// `How can you be dead7`, `aren't you?7`. Only the end of an English question changes, because
+  /// `Go to Area7` and `the code X7` are right.
+  static func asking(_ text: String) -> String {
+    // The question starts the row, or follows a sign or another 7, and does not end with a name.
+    let question =
+      "((?:^|[.,?!…:;\"“”‘(—–7-])\\s*(?i:(?:(?:and|but|so|then|well|or) )?(?:\(asks)|\(inverts)) )"
+      + "[^.?!7]*?(?<![\\p{L}\\p{N}])\\p{Ll}{2,30})7"
+    let rules = [
+      ("(?<=\\?)7(?=[\"”’')]?(\\s|$))", ""),
+      (question + "(?=\\?)", "$1"),
+      (question + "(?=[\"”’')]?($|\\s+[\"“‘'(]?\\p{Lu}))", "$1?"),
+    ]
+    return rules.reduce(text) { row, rule in
+      row.replacingOccurrences(of: rule.0, with: rule.1, options: .regularExpression)
+    }
   }
 
   /// Reads these rows again, each one alone. A sentence would lose its last word, or gain a wrong one.
@@ -244,7 +266,8 @@ enum WindowOCR {
       }
       guard sure else { continue }
       result.lines.append([
-        "text": checked ? tidy(hit.text) : hit.text, "box": [b.minX, 1 - b.maxY, b.width, b.height] as [Double],
+        "text": checked ? tidy(hit.text) : plain.contains(language) ? asking(hit.text) : hit.text,
+        "box": [b.minX, 1 - b.maxY, b.width, b.height] as [Double],
       ])
       frame = frame.union(b)
       result.text += (result.text.isEmpty ? "" : " ") + hit.text

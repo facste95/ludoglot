@@ -34,14 +34,15 @@ def _hides(box: list[float], other: list[float]) -> bool:
 
 
 def _obstacles(line: Line) -> list[Line]:
-    """What stands beside a line on the same row, such as an icon or a digit that was not read."""
+    """What was not read beside a line, such as an icon or a digit, or below it."""
+    unread = [{"text": "1", "box": line["unread"]}] if "unread" in line else []
     if "things" not in line:
-        return []
+        return unread
     _, y, _, height = line["box"]
     before, after = line["things"]
     places = [before - height] if before is not None else []
     places += [after] if after is not None else []
-    return [{"text": "1", "box": [left, y, height, height]} for left in places]
+    return [*unread, *({"text": "1", "box": [left, y, height, height]} for left in places)]
 
 
 def _belongs(line: Line, unit: Line) -> bool:
@@ -314,7 +315,8 @@ def spread(units: list[Line], panels: list[Panel], lines: list[Line], area: list
     Text that is not translated, such as a price, keeps its place too.
     """
     kept = [line for line in lines if not any(_belongs(line, unit) for unit in units)]
-    others = [*units, *panels, *kept]
+    unread = [{"box": line["unread"]} for line in lines if "unread" in line]
+    others = [*units, *panels, *kept, *unread]
     for unit in units:
         if unit["rows"] == 1 and "panel" not in unit:
             left, right = _sides(unit, others, area)

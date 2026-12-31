@@ -217,7 +217,8 @@ class Bridge:
                 if msg.get("again") is True and self.scene.unchanged(
                     msg["blocks"], msg["area"], exact=exact
                 ):
-                    return {"unchanged": True, "active": True}
+                    same = {"unchanged": True, "active": True}
+                    return same | {"doubtful": True} if exact and self.scene.doubtful else same
                 self.scene.page(
                     msg["blocks"],
                     msg["area"],
@@ -250,6 +251,7 @@ class Bridge:
         return {
             "active": bool(self.live),
             "text": self.live.text if self.live else "",
+            **({"waking": True} if self.roles and self.roles.waking else {}),
             "message": self._message(),
             **(self.scene.info() if self.scene else {}),
         }

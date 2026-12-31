@@ -4,7 +4,7 @@ Ludoglot for **Apple Silicon Macs (`arm64`) with macOS 14 or later** is a native
 
 The interface is in English. This guide gives the names of the controls as they appear in the app. The default target language is Italian.
 
-> **Test status.** This is a test build. Continuous reading of online games and *Path of Exile 2* is excluded. Section 7 has the details of what has been tested.
+> **Test status.** The app was tried on real games on a Mac with Apple Silicon. Continuous reading of online games and *Path of Exile 2* is excluded. Section 7 has the details of what has been tested.
 
 ---
 
@@ -128,7 +128,7 @@ The sidebar has five tabs: **Window**, **Modes**, **Accounts**, **Shortcuts** an
 
 ### Shortcuts
 
-The **Shortcuts** tab contains three actions. Each one accepts a keyboard combination, a controller combination or both.
+The **Shortcuts** tab contains four actions. Each one accepts a keyboard combination, a controller combination or both.
 
 | Action | Default | Effect |
 |---|---|---|
@@ -183,11 +183,11 @@ Turn it off with **Show status over the game** in **Window**.
 
 - **Base style.** Choose the font, text size, text color, background and opacity. The fonts are **Sans serif**, **Serif**, **Monospace** and **Easy to read**, which is Atkinson Hyperlegible. It is in the app and works offline. Japanese and Korean keep the system font. **Text size** is **Same as the game**, `125%`, `150%`, `175%` or `200%` of the original, so a title stays larger than the text below it. A fixed size chosen with an earlier version stays as `Fixed` with its number, until you choose another one. If a long translation does not fit, the font size is reduced anyway. **Automatic** follows the game's background color. With reduced opacity the original text may show through. Start translation to save the style in the profile. Without a profile the change is temporary.
 - **Paragraphs and menus with Hy-MT3.** Normally each paragraph and each choice is sent whole. To preserve keys and placeholders, the parts of text around these symbols are translated separately. Up to four requests run in parallel. The text appears as the model writes it. Short menu labels are sent in numbered groups of at most 16.
-- **Reasoning effort in the APIs.** With OpenAI `gpt-6-luna` and Claude `claude-haiku-5-5`, choose **None · no reasoning** to turn reasoning off. For Haiku, the minimum effort `low` is also set. **Default** leaves the choice to the service. Use it if the model does not support this parameter.
+- **Reasoning effort in the APIs.** With OpenAI `gpt-6-luna` and Claude `claude-haiku-5-5`, **None · no reasoning** turns reasoning off. It is the first choice when you pick these models, because a page is ready much sooner. For Haiku, the minimum effort `low` is also set. **Default** leaves the choice to the service. Use it if the model does not support this parameter.
 - **Translation.** In **Service**, choose **On this Mac**, **Google Translate · Cloud API**, **Google Translate (free, unofficial)**, **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenAI-compatible** (including Ollama), **Codex CLI** or **Claude Code CLI**. The local models are `Hy-MT3 1.8B`, `Qwen3 0.6B`, `Qwen3 1.7B`, `Qwen3 4B` and `Gemma 4 E2B`.
 - **Use this model for the context too.** It appears when the translator is an external generative service, a CLI or the local `Gemma 4 E2B`. The same model translates and follows the context in one request.
-- **Context.** Optional, off at first. It helps dialogue most, less so menus and buttons. **Remember the dialogue** keeps short notes on who is present and what is happening, for the session only, so the next lines have the right meaning and tone. `Hy-MT3 1.8B` and Google Translate cannot read notes, so with them it works in two steps: the translation appears at once, then the context model checks the dialogue of the page in one request and corrects it on screen. Menus and labels are not sent for this check. **Suggest names** proposes characters and places in **Glossary**, and nothing changes until you accept one. **Accept names automatically** puts them in **Added by the model** without asking. Context accepts a local model other than `Hy-MT3 1.8B`, an external service, a CLI or **Combine with translation**. This last choice is not available with Google Translate or `Hy-MT3 1.8B`. Two different local models use more memory.
-- **Small text and OCR vocabulary.** The capture keeps the Retina pixels, and images up to 2.3 megapixels are enlarged before reading. Apple Vision receives the English entries of the current glossary as hints. For a name that is read badly, try saving the original spelling in the glossary and turn on **Accurate OCR for small text**.
+- **Context.** Optional, off at first. It helps dialogue most, less so menus and buttons. **Remember the dialogue** keeps short notes on who is present and what is happening, for the session only, so the next lines have the right meaning and tone. `Hy-MT3 1.8B` and Google Translate cannot read notes, so with them it works in two steps: after the translation, the context model checks the dialogue of the page in one request. In **Manual** the page shows already corrected, after at most 15 more seconds. The other modes show the translation first and correct it on screen. What looks like a menu or a label is left out of this check, but the guess can be wrong. **Suggest names** proposes characters and places in **Glossary**, and nothing changes until you accept one. **Accept names automatically** puts them in **Added by the model** without asking. Context accepts a local model other than `Hy-MT3 1.8B`, an external service, a CLI or **Combine with translation**. This last choice is not available with Google Translate or `Hy-MT3 1.8B`. Two different local models use more memory.
+- **Small text and OCR vocabulary.** The capture keeps the Retina pixels, and images up to 2.3 megapixels are enlarged before reading. Apple Vision receives the entries of the current glossary, in the language of the game, as hints. For a name that is read badly, try saving the original spelling in the glossary and turn on **Accurate OCR for small text**.
 - **Frequency and timeouts.** It contains **Accurate OCR for small text** and **Adjust timing**. With **Manual** and **On input** it is called **Request limits**. The limits between requests do not start new readings.
 - **Models on this Mac.** The `llama-server` engine is already in the app. For each model you see its status, size, source and the roles that use it, with **Install** or **Verify** and **Remove**. During a download the section is called **Installation on this Mac** and offers **Cancel download**. **Remove** asks for confirmation with `Remove this model?`. Removal is blocked while a session is active or during a download.
 
@@ -253,7 +253,7 @@ It is available once you have chosen a window and a profile. The header shows th
 - **Added by the model** contains the names found by the context model. It adds them only if **Suggest names** and **Accept names automatically** are on in **Modes**. They only advise the model, and common words among them are ignored. `Hy-MT3 1.8B` uses one only where the sentence clearly writes it as a name. **Remove all** clears the list, then press **Save**.
 - **Suggestions** is a menu at the top with the proposals not yet accepted. Choose one to add it to your rules, then save.
 
-For each row, type the English text and choose **Keep original** or a **Fixed translation**. **Add** (`⇧⌘N`) creates a row. The trash icon deletes it. Changes apply after **Save** (`⌘S`), with the session stopped. Save before starting or before changing game or language.
+For each row, type the text as it is in the game and choose **Keep original** or a **Fixed translation**. **Add** (`⇧⌘N`) creates a row. The trash icon deletes it. Changes apply after **Save** (`⌘S`), with the session stopped. Save before starting or before changing game or language.
 
 To make a model entry your own, edit it or press **Pin**, then **Save**. The model cannot replace one of your rules. Terms saved by earlier versions appear in **My rules**.
 
@@ -373,6 +373,21 @@ With 0.9.0 I ran `macos/test.sh` through to `STOP OK`, and used the app's code o
 - **Main menu.** All 5 entries in place, in 1.4 s with **Manual**, 2.7 s with **Automatic** and 2.9 s with **On input**.
 - **Settings, controls and help.** All 9, 16 and 5 blocks were shown in place, the controls in 3.3 s and the help in 1.2 s.
 - **What went wrong.** The drawn title of the game was read as text and replaced. The model chose the wrong meaning for two short entries, `SLIDER` and `SMOOTH LOOK`. The names of keys such as `Tab` were translated too: they are now left as they are, which is covered by an automated test.
+
+The next results come from the app's code on pictures of real game pages, and on the main menu of *Disco Elysium* while the game was running. **Accurate OCR for small text** was on.
+
+| Translation | Context | Time for a page |
+|---|---|---|
+| Hy-MT3 | Off | about 1 s |
+| Codex CLI, `gpt-6.3-astra` | Off | about 6 s |
+| Codex CLI, `gpt-6-luna` | Off | about 4 s |
+| Codex CLI for both, in one request | Codex CLI | 3–6 s |
+| Hy-MT3 | Codex CLI | 3.4–8.7 s, with one to three lines corrected |
+
+- ***Disco Elysium*, main menu.** All 7 texts in 5.4 s with Codex CLI, with the entries still aligned to the right. The drawn title was drawn again in a plain font.
+- **A rule of the glossary** was followed in every translation. **Suggest names** proposed the right name for a character.
+- **Translation cache.** After closing and opening the app again, the same page took 0.2 s with one model for everything, and 3.4 s with Hy-MT3 and the check of the dialogue.
+- **Without consent** for the online service, the session did not start.
 
 With 0.8.0 I ran `macos/test.sh` through to `STOP OK`, and used the app's code on the **Controls** page of *Disco Elysium*, in Italian with **Accurate OCR for small text**.
 

@@ -1124,6 +1124,23 @@ test("the first letter of a key does not save the profile again", async (t) => {
   assert.equal(view.profiles, undefined);
 });
 
+test("a model that can skip its reasoning starts without it", async (t) => {
+  const { field, plugin, render, view } = await ship(t);
+  t.after(() => plugin.onDismount());
+  const role = { provider: "openai", model: "", effort: "" };
+  view.options = { translation: role, analysis: { provider: "off", model: "" } };
+  await render();
+  await field.open("Model");
+  for (const [id, effort] of [
+    ["gpt-6-luna", "none"],
+    ["gpt-6.2-sol", ""],
+  ]) {
+    field("Model ID").onChange({ target: { value: id } });
+    await render();
+    assert.equal(view.profiles.at(-1)[1].options.translation.effort, effort, id);
+  }
+});
+
 test("the translations of a game are kept or cleared from the panel", async (t) => {
   const { field, plugin, render, view } = await ship(t);
   t.after(() => plugin.onDismount());

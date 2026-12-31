@@ -112,8 +112,16 @@ PARAGRAPH = 4  # Heights between the first rows of a paragraph and the ones that
 LOGO = 96  # Pixels. The title of a game is a drawing, and a label over it would be as large.
 BUTTON = re.compile(r"[(\[{©®@&]?\w?[)\]}©®@]?|\w\w\)|\(\wD|\[\d\d|[(\[{]\w[;:]")
 DRAWN = 1.4  # Heights of the smallest word of its row.
+SAME_ROW = 1.25  # Between the heights of two words of a row, if both had tall and deep letters.
+GAP = 3  # Rows of pixels between the letters and something else.
+SWOLLEN = 1.5  # Heights of its row, for a word whose box also has a part of the drawing.
 DIM = 35  # Confidence of a word beside a sure one, in the same row.
+DIM_WORD = re.compile(rf"[{QUOTES}]*[^\W\d_]+(?:['’][^\W\d_]+)*[{QUOTES}]*[.!?:;]?")
 RULE = re.compile(r"[-–—_]{2,}")  # A line drawn before a title. A dialogue opens with one dash.
+SENTENCE_WORDS, WHOLE_WORD = 3, 4  # Words before a dim one that ends a row, and its letters.
+FAINT = 24  # Levels between the darkest text that can be noticed and what is behind it.
+UNREAD = 5  # Heights between two texts that can still be one column.
+FAINTEST = 10  # Confidence of a word close between two sure ones.
 CUT = 20  # Confidence of a last word that a narrow box cuts: "Scr…".
 AGAIN = 60  # Enough confidence for a word that another row has alone and sure, such as "Off".
 ENTRY = 4  # Letters of an entry of a menu that only its place makes sure.
@@ -370,6 +378,26 @@ def _clearance(
     return [start, end], [before, after]
 
 
+def _unread(rgb: bytes, width: int, above: Box, below: Box) -> Box | None:
+    """Something drawn between two texts of a column, such as a choice too dark to be read.
+
+    An underline or the tail of a letter takes few rows of pixels.
+    """
+    left, right = max(above[0], below[0]), min(above[2], below[2])
+    top, bottom = above[3], below[1]
+    letters = min(above[3] - above[1], below[3] - below[1])
+    if right - left < letters or not letters <= bottom - top <= UNREAD * letters:
+        return None
+    inked = []
+    for y in range(top, bottom):
+        row = rgb[(y * width + left) * RGB_CHANNELS : (y * width + right) * RGB_CHANNELS]
+        if any(max(row[c::3]) - min(row[c::3]) >= FAINT for c in range(RGB_CHANNELS)):
+            inked.append(y)
+    if len(inked) < letters / 2:
+        return None
+    return left, inked[0], right, inked[-1] + 1
+
+
 def _with_pronouns(rows: list[list[Word]], source: str) -> list[list[Word]]:
     """Read a lone stroke as "I" if it stands in a sentence like a letter, or leave it out."""
     if source != "en":
@@ -472,6 +500,48 @@ def _spaced(boxes: list[Box], bodies: list[Box]) -> list[Box]:
 def _height(row: list[Word]) -> int:
     heights = sorted(word[4] - word[2] for word in row)
     return heights[len(heights) // 2]
+
+
+def _has_gap(rgb: bytes, width: int, left: int, top: int, right: int, bottom: int) -> bool:
+    """Tell if there are some rows of pixels with nothing drawn, one below the other."""
+    empty = 0
+    for y in range(top, bottom):
+        row = rgb[(y * width + left) * RGB_CHANNELS : (y * width + right) * RGB_CHANNELS]
+        drawn = any(max(row[c::3]) - min(row[c::3]) >= FAINT for c in range(RGB_CHANNELS) if row)
+        empty = 0 if drawn or not row else empty + 1
+        if empty >= GAP:
+            return True
+    return False
+
+
+def _level(row: list[Word], rgb: bytes, width: int) -> list[Word]:
+    """Give the height of its row to a word whose box also has a part of the drawing behind it.
+
+    Unless most words agree, there must be nothing between the letters and the drawing.
+    """
+    spans = [_whole(word[0], word[2], word[4]) for word in row]
+    # A comma or a dash alone is always lower.
+    heights = [
+        last - first
+        for word, (first, last) in zip(row, spans, strict=True)
+        if any(map(str.isalpha, word[0]))
+    ]
+    lowest = min(heights, default=0)
+    usual = [span for span in spans if lowest <= span[1] - span[0] <= SAME_ROW * lowest]
+    if len(row) < SENTENCE_WORDS or len(usual) < 2:
+        return row
+    top, bottom = (sorted(side)[len(usual) // 2] for side in zip(*usual, strict=True))
+    result = []
+    for word, (first, last) in zip(row, spans, strict=True):
+        text, left, above, right, below, confidence = word
+        if last - first > SWOLLEN * (bottom - top) and above < bottom and below > top:
+            apart = (above >= top or _has_gap(rgb, width, left, above, right, top)) and (
+                below <= bottom or _has_gap(rgb, width, left, bottom, right, below)
+            )
+            if apart or 2 * len(usual) > len(row):
+                word = text, left, max(above, top), right, min(below, bottom), confidence
+        result.append(word)
+    return result
 
 
 def _sentence(words: list[Word]) -> str:
@@ -585,17 +655,31 @@ def _with_dim(row: list[Word], dim: list[Word], short: Short) -> list[Word]:
     height = _height(row)
     row = list(row)
     for word in sorted(dim, key=lambda word: -word[1]):
-        after = next((i for i, other in enumerate(row) if other[1] >= word[3]), None)
-        if after is None or not _is_sure(row[after][0], row[after][5], short):
+        after = next((i for i, other in enumerate(row) if other[1] >= word[3]), len(row))
+        # Scenery often starts where a sentence ends, so there a whole word is needed.
+        last = after == len(row)
+        if last and (len(row) < SENTENCE_WORDS or sum(map(str.isalpha, word[0])) < WHOLE_WORD):
             continue
-        other = row[after]
+        other = row[after - last]
+        if not _is_sure(other[0], other[5], short):
+            continue
+        gap = word[1] - other[3] if last else other[1] - word[3]
+        before = row[after - 1] if after and not last else None
+        # Close between two sure words, even letters that nobody can read are a word.
+        inside = (
+            before is not None
+            and _is_sure(before[0], before[5], short)
+            and 0 <= word[1] - before[3] <= height
+        )
+        if word[5] < DIM and not inside:
+            continue
         level = abs((word[2] + word[4]) - (other[2] + other[4])) <= height
-        if level and other[1] - word[3] <= height and word[4] - word[2] <= 2 * height:
+        if level and 0 <= gap <= height and word[4] - word[2] <= 2 * height:
             # Part of the drawing beside it may be in its box.
             deep = round(BELOW * height) if set(word[0]) & set("gjpqy") else 0
             top, bottom = max(word[2], other[2]), min(word[4], other[4] + deep)
             if top < bottom:
-                text = word[0].lstrip(QUOTES)
+                text = word[0] if last or inside else word[0].lstrip(QUOTES)
                 row.insert(after, (text, word[1], top, word[3], bottom, SURE_WORD))
     return row
 
@@ -724,7 +808,7 @@ def lines(
             and re.fullmatch(r"[^\W\d_]{3,}(?:…|\.{1,3})", text)
             and len(found.get(tuple(cells[1:5]), [])) > 1
         ):
-            if enhanced and float(cells[10]) >= DIM and text.strip(QUOTES).isalpha():
+            if enhanced and float(cells[10]) >= FAINTEST and DIM_WORD.fullmatch(text):
                 left, top, across, down = map(int, cells[6:10])
                 word = (text, left, top, left + across, top + down, float(cells[10]))
                 dim.setdefault(tuple(cells[1:5]), []).append(word)
@@ -758,6 +842,8 @@ def lines(
     sure.update([key for key in found.keys() - sure if _is_entry(found[key], rows)])
     for key in sure & dim.keys():
         found[key] = _with_dim(found[key], dim[key], short)
+    for key in sure:
+        found[key] = _level(found[key], rgb, width)
     # Nothing to translate there, but the layout must leave them in view.
     alone = {
         word
@@ -766,6 +852,7 @@ def lines(
         if word[5] >= PRICE_SURE and PRICE.fullmatch(word[0])
     }
     result: list[dict[str, Any]] = []
+    placed: list[tuple[dict[str, Any], Box]] = []
     kept = [
         row if key in sure else [word for word in row if word in alone]
         for key, row in found.items()
@@ -808,10 +895,25 @@ def lines(
             bounds = max(0, left), max(0, body[1]), min(width, right), min(height, body[3])
             colors = _colors(rgb, width, *bounds)
             result[-1].update(colors)
+            if "background" in colors:
+                placed.append((result[-1], bounds))
             if "background" in colors and len(result) <= 96:
                 edges, things = _clearance(rgb, width, bounds, colors["background"])
                 if edges != [0, 1]:
                     result[-1]["clearance"] = edges
                 if things != [None, None]:
                     result[-1]["things"] = things
+    for line, bounds in placed:
+        under = [
+            other
+            for _, other in placed
+            if other[1] >= bounds[3] and min(bounds[2], other[2]) > max(bounds[0], other[0])
+        ]
+        if not under:
+            continue
+        found_box = _unread(rgb, width, bounds, min(under, key=lambda other: other[1]))
+        if found_box:
+            left, first, right, last = found_box
+            size = [(right - left) / width, (last - first) / height]
+            line["unread"] = [left / width, first / height, *size]
     return result

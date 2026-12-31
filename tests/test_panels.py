@@ -213,6 +213,18 @@ class SpaceTest(unittest.TestCase):
         self.assertGreater(units[0]["sides"][1], 0.65)
         self.assertLess(units[0]["sides"][1], 0.72)
 
+    def test_a_panel_does_not_hide_a_choice_that_was_not_read(self) -> None:
+        rows = [
+            line("What is an occupation in this town, then?", 0.3),
+            line("I would rather not say anything to you today.", 0.37),
+        ]
+        self.assertEqual([panel["count"] for panel in gather(paragraphs(rows))], [2])
+        rows[0]["unread"] = [0.65, 0.335, 0.2, 0.022]
+        units = paragraphs(rows)
+        self.assertEqual(gather(units, rows), [])
+        spread(units, [], rows, [0, 0, 1, 1])
+        self.assertLessEqual(units[0]["box"][1] + units[0]["room"], 0.335)
+
     def test_a_panel_does_not_hide_a_text_beside_its_title(self) -> None:
         rows = [
             line("WORK COMPLETE", 0.55, x=0.33, width=0.13),

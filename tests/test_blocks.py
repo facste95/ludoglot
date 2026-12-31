@@ -309,6 +309,15 @@ class BlocksTest(unittest.IsolatedAsyncioTestCase):
         await self.shown(blocks, translated(KEYS, TOP))
         self.assertEqual(self.calls, [KEYS, DOOR])
 
+    async def test_a_reading_from_before_a_pause_confirms_nothing(self) -> None:
+        blocks = self.session()
+        blocks.feed([block(KEYS, TOP)])
+        blocks.feed([block(DOOR, TOP)])
+        blocks.pause()
+        blocks.feed([block(KEYS, TOP)])
+        await self.settled(blocks)
+        self.assertEqual(self.calls, [])
+
     async def test_clear_cache_keeps_visible_text_and_translates_it_again_later(self) -> None:
         blocks = self.session()
         self.confirm(blocks, block(KEYS, BOTTOM))

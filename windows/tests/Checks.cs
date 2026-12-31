@@ -11,6 +11,10 @@ void Check(string name, bool good)
     if (!good) failed++;
 }
 
+var version = JsonNode.Parse(File.ReadAllText("package.json"))!["version"]!.GetValue<string>();
+var built = FileVersionInfo.GetVersionInfo(Path.Combine(args[1], "Ludoglot.dll")).ProductVersion;
+Check($"Windows app {built}, package.json {version}", built?.Split('+')[0] == version);
+
 // Rules
 foreach (var (program, title) in new[]
     { ("PathOfExile2", ""), ("Game", "Path of Exile 2"), ("PoE2", "x"), ("game", "poe 2"), ("PathOfExile_x64", "") })
@@ -58,8 +62,51 @@ Check("background", Pixels.Hex(background) == "#0a1428");
 Check("ink", pixels.Ink(text, background) is { } ink && Pixels.Hex(ink) == "#f0dcb4");
 Check("a place too small has no ink", pixels.Ink(new Box(5, 5, 1, 1), background) is null);
 
+// A first page after idle can have a message while the model wakes.
+var waking = new JsonObject
+{
+    ["ok"] = true, ["waking"] = true, ["message"] = "Loading the model…",
+    ["diag"] = new JsonObject { ["kept"] = 1, ["shown"] = 0 },
+};
+var pending = new JsonObject { ["ok"] = true, ["diag"] = new JsonObject { ["kept"] = 1, ["shown"] = 0 } };
+var ready = new JsonObject { ["ok"] = true, ["diag"] = new JsonObject { ["kept"] = 1, ["shown"] = 1 } };
+var answers = new Queue<JsonObject>([pending, ready]);
+var page = await Engine.PollUntil(waking, Rules.Whole, () => true,
+    () => Task.FromResult(answers.Dequeue()), TimeSpan.Zero, TimeSpan.FromSeconds(1));
+Check("one reading waits for wake and translation", page == ready);
+Check("a warning ends a partial page", Rules.Whole(new JsonObject { ["message"] = "Partial translation." }));
+var timedOut = false;
+try
+{
+    await Engine.PollUntil(waking, Rules.Whole, () => true,
+        () => Task.FromResult(waking), TimeSpan.Zero, TimeSpan.Zero);
+}
+catch (TimeoutException) { timedOut = true; }
+Check("a model that never wakes times out", timedOut);
+var refusedLoad = new JsonObject { ["ok"] = false };
+var startReply = new JsonObject { ["ok"] = true, ["loading"] = true };
+var verified = await Engine.PollUntil(startReply, Rules.Loaded, () => true,
+    () => Task.FromResult(refusedLoad), TimeSpan.Zero, TimeSpan.FromSeconds(1));
+Check("verification failure reaches the window", verified == refusedLoad);
+var canceled = await Engine.PollUntil(startReply, Rules.Loaded, () => false,
+    () => throw new Exception("Stale session polled"), TimeSpan.Zero, TimeSpan.FromSeconds(1));
+Check("stopping cancels a loading poll", canceled == startReply);
+
 // Engine
 var bridge = Path.Combine(args[1], "bridge.py");
+Process? orphan = null;
+try
+{
+    using var failedStart = new Engine(args[0], bridge, child =>
+    {
+        orphan = Process.GetProcessById(child.Id);
+        throw new System.ComponentModel.Win32Exception(5);
+    });
+}
+catch (System.ComponentModel.Win32Exception) when (orphan is not null) { }
+Check("failed job assignment leaves no child", orphan?.WaitForExit(5000) == true);
+orphan?.Dispose();
+
 var ended = new TaskCompletionSource();
 using (var engine = new Engine(args[0], bridge))
 {

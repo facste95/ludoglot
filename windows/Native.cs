@@ -73,11 +73,19 @@ internal static partial class Native
         internal Job(Process process)
         {
             handle = CreateJobObject(0, 0);
-            var limits = new ExtendedLimits { Flags = KillOnClose };
-            if (handle == 0
-                || !SetInformationJobObject(handle, ExtendedLimitInformation, ref limits, Marshal.SizeOf(limits))
-                || !AssignProcessToJobObject(handle, process.Handle))
-                throw new Win32Exception();
+            if (handle == 0) throw new Win32Exception();
+            try
+            {
+                var limits = new ExtendedLimits { Flags = KillOnClose };
+                if (!SetInformationJobObject(handle, ExtendedLimitInformation, ref limits, Marshal.SizeOf(limits))
+                    || !AssignProcessToJobObject(handle, process.Handle))
+                    throw new Win32Exception();
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         public void Dispose()

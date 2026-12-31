@@ -37,7 +37,10 @@ internal static class Capture
             if (sender.TryGetNextFrame() is { } frame && !arrived.TrySetResult(frame)) frame.Dispose();
         };
         session.StartCapture();
-        using var picture = await arrived.Task.WaitAsync(Wait);
+        // Complete the source itself so a late frame is disposed by the callback.
+        using var timeout = new CancellationTokenSource(Wait);
+        using var registration = timeout.Token.Register(() => arrived.TrySetException(new TimeoutException()));
+        using var picture = await arrived.Task;
         return await SoftwareBitmap.CreateCopyFromSurfaceAsync(picture.Surface, BitmapAlphaMode.Premultiplied);
     }
 

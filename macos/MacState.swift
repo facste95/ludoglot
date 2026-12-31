@@ -1060,7 +1060,11 @@ import SwiftUI
     if reply["unchanged"] as? Bool == true {
       if onInput {
         // The page was only checked. Its translation stays in view.
-        if fed && changedSinceInput { looks = 0 }
+        if fed && reply["doubtful"] as? Bool == true && looked < Self.mostLooks {
+          looks = max(looks, 1)  // One word is different: another reading tells if it is noise.
+        } else if fed && changedSinceInput {
+          looks = 0
+        }
         return
       }
       if working {

@@ -451,13 +451,19 @@ class IdleTest(unittest.IsolatedAsyncioTestCase):
             response = await bridge.handle({**feed, "again": again})
             if again:
                 self.assertTrue(response.get("unchanged"))
+            else:
+                self.assertTrue(response["waking"])
+                self.assertFalse(response.get("loading"))
             self.assertTrue(roles.waking)
-            self.assertEqual((await bridge.handle(status))["message"], "Loading the model…")
+            pending = await bridge.handle(status)
+            self.assertTrue(pending["waking"])
+            self.assertEqual(pending["message"], "Loading the model…")
             self.loading.unlink()
             await until(lambda: not roles.waking)
             await asyncio.wait_for(settled(bridge.scene.blocks), TIMEOUT)
             ready = await bridge.handle(status)
             self.assertEqual(ready["blocks"][0]["text"], "Buonasera!")
+            self.assertFalse(ready.get("waking"))
             self.assertNotEqual(ready["message"], "Loading the model…")
         self.assertEqual(len(self.requests), 1)
 

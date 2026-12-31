@@ -65,6 +65,40 @@ class LinesTest(unittest.TestCase):
         self.assertEqual(read(("|", 10, 3, 40), ("continue", 21, 80, 17)), "continue")
         self.assertEqual(read(("save", 10, 40, 14), ("|", 58, 3, 17)), "save")
 
+    def test_a_word_over_a_drawing_keeps_the_height_of_its_row(self) -> None:
+        def box(*words: tuple[str, int, int, int, int], drawn: int = 0) -> tuple[float, float]:
+            """The words, with something drawn just above them from this row of pixels."""
+            pixels = bytearray(1280 * 800 * 3)
+            for y in range(drawn, 112 if drawn else 0):
+                pixels[(y * 1280 + 380) * 3 : (y * 1280 + 400) * 3] = b"\xff" * 60
+            rows = (
+                f"5\t1\t1\t1\t1\t{n}\t{x}\t{y}\t{w}\t{h}\t95\t{text}"
+                for n, (text, x, y, w, h) in enumerate(words, 1)
+            )
+            [line] = lines("\n".join(rows), 1280, 800, bytes(pixels), enhanced=True)
+            self.assertEqual(" ".join(word[0] for word in words), line["text"])
+            return line["box"][1] * 800, line["box"][3] * 800
+
+        low = (("You", 249, 113, 31, 14), ("excel", 292, 112, 52, 15))
+        for words, drawn, swollen in (
+            ((*low, ("in", 356, 112, 20, 15), ("physical", 390, 96, 86, 35)), 0, False),
+            # Most words reach the line above the text, but between them there is nothing.
+            (
+                (*low, ("in", 356, 96, 20, 31), ("it", 390, 96, 20, 31), ("all", 420, 96, 30, 31)),
+                0,
+                False,
+            ),
+            # These are larger letters.
+            (
+                (*low, ("IN", 356, 96, 20, 31), ("IT", 390, 96, 20, 31), ("ALL", 420, 96, 30, 31)),
+                96,
+                True,
+            ),
+        ):
+            top, height = box(*words, drawn=drawn)
+            self.assertEqual(swollen, top < 100, (words, top))
+            self.assertEqual(swollen, height > 22, (words, height))
+
     def test_colours_follow_the_row_and_ignore_the_speaker_ink(self) -> None:
         row = "5\t1\t1\t1\t1\t1\t10\t5\t100\t20\t96\tReply"
         base = bytes.fromhex("142136")

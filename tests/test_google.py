@@ -419,6 +419,24 @@ class FreeGoogleTest(unittest.IsolatedAsyncioTestCase):
         )
         self.send.assert_awaited_once()
 
+    async def test_a_sentence_without_an_answer_is_asked_again_once(self) -> None:
+        self.send.side_effect = [["Apri", " "], ["Apri", "Quando torno?"], [""], None]
+        client = self.client()
+        found = await client.translate_texts(["Open", "When can I return?"], "it")
+        self.assertEqual(found, ["Apri", "Quando torno?"])
+        self.assertEqual(await client.translate_texts(["Who is there?"], "it"), ["Who is there?"])
+        self.assertEqual(self.send.await_count, 4)
+
+    async def test_a_second_answer_keeps_what_the_first_one_had(self) -> None:
+        self.send.side_effect = [["Apri", ""], ["", "Quando torno?"], [""], ["Non aprire."]]
+        client = self.client()
+        found = await client.translate_texts(["Open", "When can I return?"], "it")
+        self.assertEqual(found, ["Apri", "Quando torno?"])
+        # A sentence without spaces is a sentence too.
+        self.assertEqual(
+            await client.translate_texts(["请不要打开门。"], "it", "zh-Hans"), ["Non aprire."]
+        )
+
     async def test_an_answer_that_is_not_json_is_not_a_lost_connection(self) -> None:
         self.send.side_effect = partial(_request, timeout=5)
         for raw in (b"<html>", b"", b"[1", b"\xff\xfe", b"[" * 200_000, b"[" + b"1" * 5000 + b"]"):

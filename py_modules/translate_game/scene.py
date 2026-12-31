@@ -31,6 +31,7 @@ SAME_WORD = 0.6  # Two short words can differ in one letter out of three.
 MISREAD = 0.93  # Of the characters. Stricter, because it compares one place with itself.
 MIN_MISREAD = 12
 MAX_MISSED = 3  # Readings in a row.
+MAX_DOUBTS = 3  # Readings in a row. Then the same difference is a new text, not a misreading.
 INSIDE = 0.8  # Part of a piece that must be in the place of the whole line.
 HOLD = 15  # Seconds. After them a translated page shows, even if its check is not over.
 SAME_PAGE = 0.6  # Share of the lines that must be where they were.
@@ -77,7 +78,8 @@ def _key(text: str) -> str:
 # A one-character change can reverse a choice or change a price or a key binding.
 SIGNIFICANT = re.compile(
     r"[+−-]?\d+(?:[.,]\d+)*%?|\b(?:no|not|never|off|on)\b|n['’]t\b"
-    r"|\b(?:non|mai|ne|pas|jamais|nicht|kein|nie|nunca|não|niet|geen|не|нет|ні)\b"
+    r"|\b(?:non|mai|ne|pas|jamais|nicht|kein(?:e[mnrs]?)?|nie|nunca|não|niet|geen|не|нет|ні)\b"
+    r"|\b(?:cannot|none|without|nessun[oa]?|aucune?|ning[uú]n[oa]?|nenhuma?)\b"
     r"|\w+m[ae](?:z|y|d[iı])\w*"  # A Turkish verb is denied by its ending: "giremezsin".
 )
 
@@ -114,7 +116,8 @@ def _misread(old: str, new: str) -> bool:
 def _same_words(old: str, new: str, *, debris: bool = False) -> bool:
     """Tell whether the words that differ are the same ones, read a little differently.
 
-    "Left" and "right" are not, nor "now here" and "nowhere", nor a sentence that goes on.
+    "Left" and "right" are not, nor "now here" and "nowhere", nor "unlock" and "lock", nor a
+    sentence that goes on.
     With debris, one more letter at the end is only the noise of the OCR.
     """
     a, b = (re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text.lower()) for text in (old, new))
@@ -127,7 +130,10 @@ def _same_words(old: str, new: str, *, debris: bool = False) -> bool:
         if kind == "replace":
             left, right = "".join(a[start:end]), "".join(b[first:last])
             growing = last == len(b) and right != left and right.startswith(left)
-            if growing or left == right:
+            begun = abs(len(left) - len(right)) > 1 and (
+                left.endswith(right) or right.endswith(left)
+            )
+            if growing or begun or left == right:
                 return False
             if SequenceMatcher(None, left, right, autojunk=False).ratio() < SAME_WORD:
                 return False
@@ -169,6 +175,11 @@ def _lines(values: list[dict[str, Any]], area: list[float]) -> list[Line]:
                 and all(n is None or (type(n) in (float, int) and 0 <= n <= 1) for n in things)
             ):
                 lines[-1]["things"] = [None if n is None else area[0] + n * across for n in things]
+            unread = value.get("unread")
+            if isinstance(unread, list) and _is_box(unread):
+                x, y, wide, high = unread
+                lines[-1]["unread"] = [area[0] + x * across, area[1] + y * down]
+                lines[-1]["unread"] += [wide * across, high * down]
             if value.get("amount") is True:
                 lines[-1]["amount"] = True
             colors = {key: value.get(key) for key in ("background", "ink")}
@@ -231,10 +242,13 @@ def _shorter(old: str, new: str) -> bool:
     return all(word in left for word in b) and 2 * len("".join(b)) >= len("".join(a))
 
 
-def _steadied(old: list[Line], new: list[Line]) -> list[Line]:
+def _steadied(
+    old: list[Line], new: list[Line], doubtful: Callable[[str, str], bool] = lambda *_: False
+) -> list[Line]:
     """The new lines, with the old one in the place where the OCR found the same words in pieces.
 
     Over a moving background the same line is read whole, in two parts or without a word.
+    A difference that is doubtful is no longer a misreading.
     """
     changed: list[tuple[Line, list[Line], bool]] = []
     same = 0
@@ -243,7 +257,11 @@ def _steadied(old: list[Line], new: list[Line]) -> list[Line]:
         text = together(part["text"] for part in parts)
         if text == line["text"] and len(parts) == 1:
             same += 1
-        elif parts and (_solid(text) == _solid(line["text"]) or _misread(line["text"], text)):
+        elif (
+            parts
+            and (_solid(text) == _solid(line["text"]) or _misread(line["text"], text))
+            and (_key(text) == _key(line["text"]) or not doubtful(line["text"], text))
+        ):
             same += 1
             changed.append((line, parts, True))
         elif parts and line.get("missed", 0) < MAX_MISSED and _shorter(line["text"], text):
@@ -276,6 +294,9 @@ class Scene:
         """
         self.steady = steady
         self.roles = roles
+        # How many readings in a row found a text, read in another way, in the place of an old one.
+        self._doubts: dict[tuple[str, str], int] = {}
+        self._unsure: dict[tuple[str, str], int] = {}
         self.save = save
         pause = roles.timing.get("translation", [0])[0] / 1000
         self.live = Live(
@@ -384,10 +405,24 @@ class Scene:
     def _steady(self, unit: Line) -> str:
         """The text already on screen in this place, if the new reading is the same one.
 
-        Otherwise a still page would lose and regain its translations at every reading.
+        Otherwise a still page would lose and regain its translations at every reading. A reading
+        that was asked for is taken as it is, because no other one corrects it.
         """
-        text = self._nearest(unit, self._shown)
-        return text if text and _misread(text, unit["text"]) else str(unit["text"])
+        text, new = self._nearest(unit, self._shown), str(unit["text"])
+        if self.snapshot or not text or text == new or not _misread(text, new):
+            return new
+        return new if _key(text) != _key(new) and self._doubtful(text, new) else text
+
+    def _doubtful(self, old: str, new: str, most: int = MAX_DOUBTS) -> bool:
+        """Tell whether a text was read in the same other way too many times in a row."""
+        times = self._doubts.get((old, new), 0) + 1
+        self._unsure[old, new] = times
+        return times > most
+
+    @property
+    def doubtful(self) -> bool:
+        """Tell whether the last reading was not quite the page, so that another one can tell."""
+        return bool(self._unsure)
 
     @property
     def visible(self) -> bool:
@@ -447,13 +482,16 @@ class Scene:
     ) -> bool:
         """Tell whether a new reading shows only text already translated in the same place.
 
-        With exact, text that left the screen is a change too.
+        With exact, text that left the screen is a change too, and so is a text read twice in a
+        row in the same other way: "north" and "south" differ as little as a misread word.
         """
 
         self.roles.touch()
         if self.unfinished:
             return False
         found = self._located(lines, area)
+        if exact:
+            self._doubts, self._unsure = self._unsure, {}
         units = self._units(found)
         if exact and len(units) != len(self.texts):
             return False
@@ -474,7 +512,9 @@ class Scene:
         if exact and _is_short(_key(old), _key(text)):
             return _key(old) == _key(text)
         match = SequenceMatcher(None, old, text, autojunk=False)
-        return match.quick_ratio() >= SAME_TEXT and match.ratio() >= SAME_TEXT
+        if match.quick_ratio() < SAME_TEXT or match.ratio() < SAME_TEXT:
+            return False
+        return not exact or _key(old) == _key(text) or not self._doubtful(old, text, 1)
 
     def page(
         self,
@@ -490,13 +530,14 @@ class Scene:
         self.roles.touch()
         self.sync()
         found = self._located(lines, area)
+        self._doubts, self._unsure = self._unsure, {}
         if self.hidden:
             if all(self._known(unit, self.hidden, snapshot) for unit in self._units(found)):
                 return False
             self.hidden = []
         # Only continuous capture has a next frame to retire a missing line.
         if not snapshot and found and self.area == area:
-            found = _steadied(self.lines, found)
+            found = _steadied(self.lines, found, self._doubtful)
             found += _missed(self.lines, found)
         self.lines = found
         self.area = area

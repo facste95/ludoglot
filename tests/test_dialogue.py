@@ -148,6 +148,16 @@ class DialogueTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved.keys(), {story, "Load game"})
         memory.read.assert_called_once_with({story, "Load game"})
 
+    async def test_words_left_as_they_were_never_reach_the_disk(self) -> None:
+        saved: dict[str, str] = {}
+        scene = await self.scene()
+        scene.blocks.memory = Mock(read=Mock(return_value={}), save=saved.update)
+        line = "The sheriff says that you stole the ring from the old house."
+        with patch.object(scene.blocks, "_translate", side_effect=lambda text, *_: text):
+            await self.read(scene, line)
+        scene.pause()
+        self.assertEqual(saved, {})
+
     async def test_a_sentence_still_being_written_is_not_a_line_of_its_own(self) -> None:
         scene = await self.scene()
         await self.read(scene, "I think that you should", snapshot=False)

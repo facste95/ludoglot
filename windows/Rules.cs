@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Ludoglot;
@@ -5,6 +6,15 @@ namespace Ludoglot;
 /// <summary>What a window is called decides whether it can be read, and which profile it has.</summary>
 public static partial class Rules
 {
+    internal static bool Loaded(JsonObject reply) =>
+        reply["waking"]?.GetValue<bool>() != true && reply["loading"]?.GetValue<bool>() != true;
+
+    /// <summary>A wake-up notice is temporary, even if an old page is still visible.</summary>
+    internal static bool Whole(JsonObject reply) => Loaded(reply)
+        && ($"{reply["message"]}".Length > 0
+            || (reply["diag"] is JsonObject diag
+                && (diag["shown"]?.GetValue<int>() ?? 0) >= (diag["kept"]?.GetValue<int>() ?? 0)));
+
     [GeneratedRegex(@"\bpoe[\s_-]*2(?!\d)", RegexOptions.IgnoreCase)]
     private static partial Regex ShortName();
 

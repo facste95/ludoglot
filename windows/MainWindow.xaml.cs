@@ -19,7 +19,6 @@ public partial class MainWindow : Window
     private const int ReadKey = 1, HideKey = 2, HotKeyMessage = 0x0312;
     private const uint ControlAlt = 0x4003;  // With the flag that ignores a key held down.
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(100);
-    private static readonly TimeSpan Longest = TimeSpan.FromSeconds(90);
 
     private readonly Overlay overlay = new();
     private readonly DispatcherTimer watch = new() { Interval = Poll };
@@ -27,39 +26,68 @@ public partial class MainWindow : Window
     private Engine? engine;
     private GameWindow? game;  // Of the session.
     private int reading;  // Changes when a reading must no longer show its result.
-    private bool busy, installed;
+    private bool busy, installed, downloading, available, closed;
+    private Native.Rect shown;
 
     public MainWindow()
     {
         InitializeComponent();
-        watch.Tick += (_, _) => { if (overlay.IsVisible && game?.InFront() != true) Clear(); };
+        watch.Tick += (_, _) =>
+        {
+            if (overlay.IsVisible && (game?.InFront() != true || !shown.Equals(game.Frame()))) Clear();
+        };
         Loaded += async (_, _) => await Open();
         // Back from the settings of Windows, where the language may have been added.
-        Activated += (_, _) => { if (recognizer is null && From.SelectedValue is not null) FindRecognizer(); };
-        Closed += (_, _) => { overlay.Close(); engine?.Dispose(); };
+        Activated += (_, _) => { if (available && recognizer is null && From.SelectedValue is not null) FindRecognizer(); };
+        Closed += (_, _) =>
+        {
+            closed = true;
+            reading++;
+            watch.Stop();
+            overlay.Close();
+            engine?.Dispose();
+        };
     }
 
     private async Task Open()
     {
+        // Both Python and the server need the Visual C++ runtime.
+        foreach (var library in new[] { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" })
+        {
+            if (!NativeLibrary.TryLoad(library, out var handle))
+            {
+                Say("Install the Microsoft Visual C++ Redistributable (x64), then reopen Ludoglot.");
+                return;
+            }
+            NativeLibrary.Free(handle);
+        }
         var folder = AppContext.BaseDirectory;
         try
         {
             engine = new Engine(Path.Combine(folder, "python", "python.exe"),
                 Path.Combine(folder, "bridge.py"), process => new Native.Job(process));
-            engine.Failed += () => Dispatcher.Invoke(() => { End(); Say("Engine unavailable. Reopen Ludoglot."); });
+            engine.Failed += () => Dispatcher.InvokeAsync(Unavailable);
             await Catalog();
+            if (closed) return;
+            available = Choices.IsEnabled = true;
         }
-        catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception)
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             Journal.Add(error);
-            Say("Engine unavailable. Extract the whole ZIP and reopen Ludoglot.");
+            Unavailable();
             return;
         }
         List();
-        // The engine is compiled with the Microsoft tools, and not every computer has their library.
-        if (!NativeLibrary.TryLoad("msvcp140.dll", out _))
-            Say("Install the Microsoft Visual C++ Redistributable (x64), then reopen Ludoglot.");
-        else FindRecognizer();
+        FindRecognizer();
+    }
+
+    private void Unavailable()
+    {
+        if (closed) return;
+        available = false;
+        End();
+        Start.IsEnabled = Choices.IsEnabled = false;
+        Say("Engine unavailable. Extract the whole ZIP and reopen Ludoglot.");
     }
 
     // Settings
@@ -74,6 +102,8 @@ public partial class MainWindow : Window
     private async Task<bool> Catalog()
     {
         var reply = await engine!.Send("catalog");
+        if (closed) return false;
+        if (reply["ok"]?.GetValue<bool>() != true) throw new IOException("Catalog unavailable");
         if (From.ItemsSource is null)
         {
             From.ItemsSource = Names(reply["sources"]!).Where(name => name.Key != "uk").ToList();  // Windows cannot read it.
@@ -83,14 +113,14 @@ public partial class MainWindow : Window
         }
         var model = reply["models"]!.AsArray().First(item => item!["id"]!.GetValue<string>() == ModelId)!;
         installed = model["installed"]!.GetValue<bool>();
-        var working = reply["busy"]!.GetValue<bool>();
+        downloading = reply["busy"]!.GetValue<bool>();
         var size = model["size"]!.GetValue<long>() / 1e9;
-        Model.Text = working ? $"{reply["message"]} {reply["progress"]!.GetValue<double>():P0}"
+        Model.Text = downloading ? $"{reply["message"]} {reply["progress"]!.GetValue<double>():P0}"
             : installed ? "Hy-MT3 1.8B is installed." : $"Hy-MT3 1.8B, {size:0.00} GB to download. {reply["message"]}";
-        Install.Content = working ? "Cancel" : "Install";
-        Install.Visibility = installed && !working ? Visibility.Collapsed : Visibility.Visible;
+        Install.Content = downloading ? "Cancel" : "Install";
+        Install.Visibility = installed && !downloading ? Visibility.Collapsed : Visibility.Visible;
         Enable();
-        return working;
+        return downloading;
     }
 
     private static List<KeyValuePair<string, string>> Names(JsonNode names) =>
@@ -127,8 +157,9 @@ public partial class MainWindow : Window
         if (sender == From) FindRecognizer();
     }
 
-    private void Enable() => Start.IsEnabled = game is not null
-        || (installed && recognizer is not null && Allowed.IsChecked == true && Games.SelectedItem is GameWindow);
+    private void Enable() => Start.IsEnabled = available && (game is not null
+        || (Choices.IsEnabled && installed && !downloading && recognizer is not null
+            && Allowed.IsChecked == true && Games.SelectedItem is GameWindow));
 
     private void Say(string message)
     {
@@ -149,57 +180,71 @@ public partial class MainWindow : Window
 
     private async void InstallClicked(object sender, RoutedEventArgs e) => await Safely(async () =>
     {
-        var cancel = (string)Install.Content == "Cancel";
-        if (cancel) await engine!.Send("cancel");
-        else await engine!.Send("install", new() { ["model"] = ModelId });
-        if (cancel) return;  // The loop of the installation is still running.
-        while (await Catalog()) await Task.Delay(300);
+        if (!available || engine is null) return;
+        if (downloading)
+        {
+            await engine.Send("cancel");
+            return;
+        }
+        Install.IsEnabled = false;
+        try
+        {
+            await engine.Send("install", new() { ["model"] = ModelId });
+            while (available && !closed && await Catalog())
+            {
+                Install.IsEnabled = true;
+                await Task.Delay(300);
+            }
+        }
+        finally { Install.IsEnabled = true; }
     });
 
     // Session
 
     private async void StartClicked(object sender, RoutedEventArgs e) => await Safely(async () =>
     {
+        if (!available || engine is null) return;
         if (game is not null)
         {
             End();
-            await engine!.Send("stop");
-            Say("Stopped.");
+            await engine.Send("stop");
+            if (available && game is null) Say("Stopped.");
             return;
         }
         var chosen = (GameWindow)Games.SelectedItem;
-        // The bridge and the recognizer must have the same language.
-        Choices.IsEnabled = Start.IsEnabled = false;
-        JsonObject reply;
-        try
+        if (!chosen.Exists())
         {
-            reply = await engine!.Send("start", Request(chosen));
-        }
-        finally
-        {
-            Choices.IsEnabled = true;
-            Enable();
-        }
-        if (reply["ok"]?.GetValue<bool>() != true)
-        {
-            Say($"{reply["message"]}");
+            List();
+            Say("The game closed. Choose an open window.");
             return;
         }
+        Choices.IsEnabled = false;
         game = chosen;
+        Start.Content = "Stop";
+        Say("Loading the model…");
+        var version = ++reading;
+        var reply = await engine.Send("start", Request(chosen));
+        reply = await Settled(reply, version, Rules.Loaded);
+        if (version != reading) return;
+        if (reply["ok"]?.GetValue<bool>() != true)
+        {
+            // Verification can mark an apparently installed model as damaged.
+            Start.IsEnabled = false;
+            await Catalog();
+            if (version != reading) return;
+            End();
+            Say(installed ? $"{reply["message"]}" : "Click Install to download the model again.");
+            return;
+        }
+        // Until loading ends, neither shortcut may cancel the startup poll.
         Journal.Add($"Start: {chosen.Program}, {chosen.Frame()}, {From.SelectedValue} to {To.SelectedValue}, "
             + $"read by {recognizer?.RecognizerLanguage.LanguageTag}");
-        Choices.IsEnabled = false;
-        Start.Content = "Stop";
         var window = new WindowInteropHelper(this).Handle;
         HwndSource.FromHwnd(window).AddHook(Pressed);
         var free = Native.RegisterHotKey(window, ReadKey, ControlAlt, 'R')
             & Native.RegisterHotKey(window, HideKey, ControlAlt, 'X');
         watch.Start();
-        Say("Loading the model…");
-        reply = await Settled(reply, ++reading, answer => answer["loading"]?.GetValue<bool>() != true);
-        if (game is null) return;
-        if (reply["ok"]?.GetValue<bool>() != true) End();
-        Say(game is null ? $"{reply["message"]}" : free ? Ready : "Another program uses Ctrl+Alt+R or Ctrl+Alt+X.");
+        Say(free ? Ready : "Another program uses Ctrl+Alt+R or Ctrl+Alt+X.");
     });
 
     private JsonObject Request(GameWindow chosen) => new()
@@ -245,7 +290,7 @@ public partial class MainWindow : Window
 
     private nint Pressed(nint window, int message, nint key, nint data, ref bool handled)
     {
-        if (message != HotKeyMessage) return 0;
+        if (message != HotKeyMessage || game is null || closed) return 0;
         handled = true;
         if (key == HideKey) Clear();
         else if (key == ReadKey && !busy) _ = Safely(Read);
@@ -255,6 +300,15 @@ public partial class MainWindow : Window
     private async Task Read()
     {
         if (game is not { } chosen) return;
+        if (!chosen.Exists())
+        {
+            End();
+            await engine!.Send("stop");
+            if (game is not null || closed) return;
+            List();
+            Say("The game closed. Choose an open window.");
+            return;
+        }
         if (!chosen.InFront() || chosen.Frame() is not { } frame)
         {
             Say("Paused. Bring the chosen window to the front.");
@@ -285,17 +339,25 @@ public partial class MainWindow : Window
             {
                 ["blocks"] = lines, ["area"] = new JsonArray(0, 0, 1, 1), ["snapshot"] = true, ["again"] = again,
             });
+            if (version != reading) return;
             if (reply["unchanged"]?.GetValue<bool>() == true)
             {
                 Clear();
                 return;
             }
-            reply = await Settled(reply, version, Whole);
+            reply = await Settled(reply, version, Rules.Whole);
             if (version != reading) return;
             var message = $"{reply["message"]}";
             if (reply["ok"]?.GetValue<bool>() != true) End();
-            else if (reply["blocks"] is JsonArray { Count: > 0 } blocks && chosen.InFront())
+            else if (!chosen.InFront() || !frame.Equals(chosen.Frame()))
             {
+                Clear();
+                Say("The window changed. Bring it to the front and press Ctrl+Alt+R again.");
+                return;
+            }
+            else if (reply["blocks"] is JsonArray { Count: > 0 } blocks)
+            {
+                shown = frame;
                 overlay.Show((JsonArray)blocks.DeepClone(), frame);
                 Journal.Add($"Shown: {blocks.Count}");
             }
@@ -307,21 +369,24 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>A page shows all at once, or as far as it got when a problem stops it.</summary>
-    private static bool Whole(JsonObject reply) =>
-        $"{reply["message"]}".Length > 0
-        || (reply["diag"] is JsonObject diag
-            && (diag["shown"]?.GetValue<int>() ?? 0) >= (diag["kept"]?.GetValue<int>() ?? 0));
-
     private async Task<JsonObject> Settled(JsonObject reply, int version, Func<JsonObject, bool> done)
     {
-        var end = DateTime.UtcNow + Longest;
-        while (version == reading && reply["ok"]?.GetValue<bool>() == true && !done(reply) && DateTime.UtcNow < end)
+        try
         {
-            await Task.Delay(Poll);
-            reply = await engine!.Send("status");
+            return await Engine.PollUntil(reply, done, () => version == reading,
+                () => engine!.Send("status"), Poll, TimeSpan.FromSeconds(90));
         }
-        return reply;
+        catch (TimeoutException)
+        {
+            if (version == reading)
+            {
+                End();
+                Say("The model took too long. Start again.");
+                try { await engine!.Send("stop").WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { Unavailable(); }
+            }
+            return reply;
+        }
     }
 
     /// <summary>Text of the game never ends up in a message or in a log.</summary>
@@ -331,13 +396,18 @@ public partial class MainWindow : Window
         {
             await action();
         }
+        catch (IOException error)
+        {
+            Journal.Add(error);
+            Unavailable();
+        }
         catch (TimeoutException error)
         {
             Journal.Add(error);
             Say("The window gave no picture. Use windowed or borderless mode in the game.");
         }
-        catch (Exception error) when (error is IOException or InvalidOperationException
-            or COMException or ArgumentException)
+        catch (Exception error) when (error is InvalidOperationException
+            or COMException or ArgumentException or UnauthorizedAccessException)
         {
             Journal.Add(error);
             Say("Could not read the window. Check that the game is open, then try again.");

@@ -19,6 +19,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 
 from .tls import context
+from .writing import count_words
 
 
 class TranslationError(RuntimeError):
@@ -400,9 +401,18 @@ class Remote:
         for batch in _free_batches(texts):
             async with self._turn:
                 reply = await self._ask_free(query, batch)
-                if reply is None:  # One odd answer among many good ones must not end a session.
+                # One odd answer among many good ones must not end a session.
+                if reply is None or any(
+                    not _is_text(value) and count_words(text) > 1
+                    for value, text in zip(reply, batch, strict=True)
+                ):
                     await asyncio.sleep(FREE_RETRY)
-                    reply = await self._ask_free(query, batch)
+                    second = await self._ask_free(query, batch) or reply
+                    # The other answer can miss a text that this one has.
+                    reply = second and [
+                        new if _is_text(new) else old
+                        for old, new in zip(reply or second, second, strict=True)
+                    ]
                 if reply is None:
                     raise TranslationError(
                         "Google Translate (free) gave an unexpected answer. It may have changed."

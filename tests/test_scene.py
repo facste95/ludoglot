@@ -7,7 +7,7 @@ from test_panels import DIALOGUE
 from translate_game.colors import contrast, distance
 from translate_game.preferences import base_style
 from translate_game.roles import Roles
-from translate_game.scene import Scene, _key
+from translate_game.scene import MAX_DOUBTS, MAX_MISSED, Scene, _key
 
 
 class SceneTest(unittest.IsolatedAsyncioTestCase):
@@ -65,6 +65,34 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             scene.page(updated, area, snapshot=True)
             self.assertEqual(scene.texts, [second])
 
+    async def test_a_text_that_means_the_opposite_replaces_the_old_one(self) -> None:
+        for first, second, most in [
+            ("Ihr habt keine Erlaubnis.", "Ihr habt eine Erlaubnis.", 1),
+            ("UNLOCK THE MAIN GATE", "LOCK THE MAIN GATE", MAX_MISSED + 1),
+            ("They are now here", "They are nowhere", MAX_DOUBTS + 1),
+            ("Talk to Maria in the harbour", "Talk to Marie in the harbour", MAX_DOUBTS + 1),
+        ]:
+            scene = await self.scene()
+            row = {"text": first, "box": [0.1, 0.1, 0.4, 0.04]}
+            for _ in range(2):
+                scene.page([row], [0, 0, 1, 1])
+            times = 0
+            while scene.texts == [first] and times < 10:
+                scene.page([{**row, "text": second}], [0, 0, 1, 1])
+                times += 1
+            with self.subTest(second):
+                self.assertEqual(scene.texts, [second])
+                self.assertLessEqual(times, most)
+
+    async def test_a_misreading_that_comes_and_goes_changes_nothing(self) -> None:
+        scene = await self.scene()
+        first = "Talk to Maria in the harbour"
+        box = [0.1, 0.1, 0.4, 0.04]
+        for i in range(12):
+            text = first.replace("Maria", "Marla") if i % 3 else first
+            scene.page([{"text": text, "box": box}], [0, 0, 1, 1])
+            self.assertEqual(scene.texts, [first])
+
     async def test_context_labels_stay_on_the_matching_menu(self) -> None:
         scene = await self.scene()
 
@@ -119,6 +147,29 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(scene.unchanged(lines, area, exact=True))
         self.assertTrue(scene.unchanged(lines[:1], area))
         self.assertFalse(scene.unchanged(lines[:1], area, exact=True))
+
+    async def test_one_word_that_changes_is_a_new_page_when_it_stays(self) -> None:
+        area = [0.0, 0.0, 1.0, 1.0]
+        north, south, noisy = (
+            [{"text": text, "box": [0.1, 0.1, 0.8, 0.04]}]
+            for text in (
+                "You must attack the north gate now.",
+                "You must attack the south gate now.",
+                "You must attack the nortb gate now.",
+            )
+        )
+        scene = await self.scene()
+        scene.page(north, area, snapshot=True)
+        for reading in (noisy, north, noisy, north):  # The noise of the OCR comes and goes.
+            self.assertTrue(scene.unchanged(reading, area, exact=True))
+            self.assertEqual(scene.doubtful, reading is noisy)
+        self.assertTrue(scene.unchanged(south, area, exact=True))
+        self.assertFalse(scene.unchanged(south, area, exact=True))
+        scene.page(south, area, snapshot=True)
+        await settled(scene.blocks)
+        self.assertEqual(
+            scene.info()["blocks"][0]["text"], "it:You must attack the south gate now."
+        )
 
     async def test_an_amount_that_appears_under_a_panel_is_a_change(self) -> None:
         area = [0.0, 0.0, 1.0, 1.0]

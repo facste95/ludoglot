@@ -4,6 +4,7 @@
 # It needs the .NET 10 SDK, uv and curl. The app is not signed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+command -v dotnet > /dev/null || { echo "Install the .NET 10 SDK and put dotnet on PATH" >&2; exit 1; }
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_NOLOGO=1
 version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)
 tag=b13604
@@ -46,7 +47,8 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
             sys.exit(f"{pattern} is not in {sys.argv[1]}")
         archive.extractall(sys.argv[2], names)
 END
-cp "$prefix"/{python.exe,python3.dll,python312.dll,vcruntime140.dll,vcruntime140_1.dll,LICENSE.txt} "$app/python/"
+# Python and llama-server use the Visual C++ Redistributable installed on the PC.
+cp "$prefix"/{python.exe,python3.dll,python312.dll,LICENSE.txt} "$app/python/"
 cp -R "$prefix/DLLs" "$app/python/DLLs"
 rm -f "$app/python/DLLs"/{_tkinter.pyd,tcl*.dll,tk*.dll,_test*.pyd,*.lib}
 mkdir "$app/python/Lib"
@@ -54,6 +56,26 @@ mkdir "$app/python/Lib"
     --exclude ensurepip --exclude idlelib --exclude test --exclude turtledemo .) | tar -xf - -C "$app/python/Lib"
 cp LICENSE THIRD_PARTY.md "$app/licenses/"
 cp -R macos/licenses/. "$app/licenses/"
+cp -R windows/licenses/. "$app/licenses/"
+# Take the notices from the same NuGet packs as the published binaries.
+uv run --isolated --no-project --python 3.12 python - "$app" << 'END'
+import json
+import shutil
+import sys
+from pathlib import Path
+
+app = Path(sys.argv[1])
+assets = json.loads(Path("out/windows/obj/Ludoglot/project.assets.json").read_bytes())
+packs = Path(assets["project"]["restore"]["packagesPath"])
+libraries = json.loads((app / "Ludoglot.deps.json").read_bytes())["libraries"]
+for name, files in [
+    ("Microsoft.NETCore.App.Runtime.win-x64", ["LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"]),
+    ("Microsoft.WindowsDesktop.App.Runtime.win-x64", ["LICENSE"]),
+]:
+    version = next(key.split("/")[1] for key in libraries if key.startswith(f"runtimepack.{name}/"))
+    for file in files:
+        shutil.copyfile(packs / name.lower() / version / file, app / "licenses" / f"{name}-{file}")
+END
 
 name=Ludoglot-$version-Windows-x64.zip
 (cd "$temp" && uv run --isolated --no-project --python 3.12 python -m zipfile -c "$name" Ludoglot)

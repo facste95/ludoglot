@@ -1,6 +1,6 @@
-# Ludoglot on Windows (in development)
+# Ludoglot on Windows (in testing)
 
-The Windows app is not released. This page is for those who want to build it and try it.
+The Windows app can be downloaded, but it is **in testing**: it is for people who want to try it and say what happens. For an app tried on real games, use the [Steam Deck](STEAM-DECK.md) or the [Mac](MACOS.md) version.
 
 > **Test status.** The app compiles, and its parts without a window pass their tests on a Mac. The core and the `llama-server` engine for Windows were tried with Wine, where they loaded `Hy-MT3 1.8B` and translated a line. Nothing was tried on a real Windows PC yet: not the capture, the text recognition, the overlay, the shortcuts or the speed.
 
@@ -19,6 +19,17 @@ The Windows app is not released. This page is for those who want to build it and
 - The [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64), which the engine needs.
 - A game in windowed or borderless mode. Exclusive full screen hides every overlay.
 
+## Install
+
+1. Install the Visual C++ Redistributable above, if you do not have it.
+2. Download `Ludoglot-<version>-Windows-x64-Testing.zip` from the [latest release](../../../releases/latest). In PowerShell, run `Get-FileHash <file> -Algorithm SHA256` and compare the result with its line in `SHA256SUMS`.
+3. Extract the whole ZIP and open `Ludoglot.exe`. The app is not signed, so SmartScreen can block it.
+4. Under **Model on this computer**, press **Install** and wait for `Hy-MT3 1.8B` (1.35 GB).
+5. Start an offline game in a window or borderless. Choose it in **Game window**, choose the two languages and tick **Allow Ludoglot to read this window. The game is offline.**
+6. Press **Start**, go back to the game and press **Ctrl+Alt+R**.
+
+Then [open an issue](../../../issues) with your version of Windows, the graphics card, the game and what you saw, even if everything works.
+
 ## Build
 
 You need the .NET 10 SDK, [uv](https://docs.astral.sh/uv/) and `curl`. The scripts work in Git Bash on Windows, on a Mac and on Linux.
@@ -28,7 +39,7 @@ bash windows/build.sh
 bash windows/test.sh
 ```
 
-The first one leaves the app in `out/windows/Ludoglot/` and its ZIP in `out/`. It downloads the official `llama.cpp` **b13604** build with Vulkan, checks its SHA-256 and keeps only the server. The app is not signed, so SmartScreen can block it.
+The first one leaves the app in `out/windows/Ludoglot/` and its ZIP in `out/`. It downloads the official `llama.cpp` **b13604** build with Vulkan, checks its SHA-256 and keeps only the server.
 
 Models, profiles and glossaries are in `%LOCALAPPDATA%\Ludoglot`.
 
@@ -50,7 +61,7 @@ Models, profiles and glossaries are in `%LOCALAPPDATA%\Ludoglot`.
 
 Python has no Unix sockets on Windows, so the engine listens on `127.0.0.1`, on a free port and with a random key. Windows ends the core and the engine when the app ends, even after a crash.
 
-## Before a first release
+## Before it leaves testing
 
 - [ ] Try it on real PCs with Windows 10 and 11, with NVIDIA, AMD, Intel and no graphics card.
 - [ ] Two monitors with different scales, and HDR.
@@ -58,5 +69,4 @@ Python has no Unix sockets on Windows, so the engine listens on `127.0.0.1`, on 
 - [ ] Quality of the Windows recognizer on game fonts, compared with an open one.
 - [ ] Panels of text, which on Mac share one size, and long texts on more pages.
 - [ ] Choosing an area, the automatic modes and other shortcuts.
-- [ ] Licenses of the components in the Windows engine, in `THIRD_PARTY.md`.
 - [ ] Installer and code signature.

@@ -1,6 +1,7 @@
 """Rows that Tesseract gives in pieces, and words that only their place makes sure."""
 
 import unittest
+from typing import Any
 
 from translate_game.grouping import paragraphs, readable
 from translate_game.region import lines
@@ -49,6 +50,51 @@ class RowsTest(unittest.TestCase):
         row = (("“My", 10, 80, 45), ("greatest", 48, 80, 40), ("failure", 136, 80, 96))
         self.assertEqual(read(row), ["My greatest failure"])
         self.assertEqual(read((("shape", 10, 80, 45), ("failure", 300, 80, 96))), ["failure"])
+
+    def test_a_dim_word_with_an_apostrophe_does_not_break_its_sentence(self) -> None:
+        row = (("thinking,", 10, 80, 97), ("aren't", 100, 80, 46), ("you?", 160, 80, 97))
+        self.assertEqual(read(row), ["thinking, aren't you?"])
+
+    def test_a_word_hard_to_read_inside_a_sentence_does_not_split_it(self) -> None:
+        row = (("What's", 10, 80, 96), ("'occupation'", 72, 80, 19), ("context", 196, 80, 96))
+        self.assertEqual(read(row), ["What's 'occupation' context"])
+        # Before a sure word but after nothing, it can be scenery.
+        self.assertEqual(read((("shape", 60, 80, 25), ("context", 120, 80, 96))), ["context"])
+
+    def test_a_dim_word_ends_a_sentence_but_scenery_does_not(self) -> None:
+        row = (("You", 10, 80, 96), ("are", 48, 80, 96), ("called", 86, 80, 96))
+        self.assertEqual(read((*row, ("'Cleric'.", 150, 80, 40))), ["You are called 'Cleric'."])
+        for noise, left in (("ty", 150), ("Yy.", 150), ("shape", 300)):
+            self.assertEqual(read((*row, (noise, left, 80, 45))), ["You are called"])
+        self.assertEqual(read((("Continue", 10, 80, 96), ("shape", 100, 80, 45))), ["Continue"])
+
+    def test_a_choice_too_dark_to_read_stays_in_view(self) -> None:
+        width, height = 400, 200
+        rows = {20: "Look around the old harbour", 100: "What is an occupation in this town"}
+
+        def found(dark: range) -> list[dict[str, Any]]:
+            pixels = [bytearray(bytes((2, 14, 22)) * width) for _ in range(height)]
+            for top, levels in ((20, 240), (100, 240), *((y, 45) for y in dark)):
+                for y in range(top, top + (1 if levels == 45 else 20)):
+                    for x in range(20, 320, 6):
+                        pixels[y][3 * x : 3 * x + 6] = bytes((levels, 14, 22)) * 2
+            words = [
+                (word, 20 + 50 * i, top, 96)
+                for top, text in rows.items()
+                for i, word in enumerate(text.split())
+            ]
+            table = "\n".join(
+                f"5\t1\t{top}\t1\t1\t{i}\t{left}\t{top}\t45\t20\t{sure}\t{word}"
+                for i, (word, left, top, sure) in enumerate(words)
+            )
+            return lines(table, width, height, b"".join(pixels), enhanced=True)
+
+        unread = found(range(60, 76))[0]["unread"]
+        self.assertEqual(
+            [round(n * s) for n, s in zip(unread, (400, 200) * 2, strict=True)][1::2], [60, 16]
+        )
+        # An underline is not a text.
+        self.assertNotIn("unread", found(range(60, 63))[0])
 
     def test_a_grey_entry_needs_a_menu_around_it(self) -> None:
         grey = (("Continue", 10, 104, 55),)

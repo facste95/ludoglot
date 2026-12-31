@@ -216,6 +216,19 @@ extension Check {
     ] {
       precondition(WindowOCR.tidy(read) == right, WindowOCR.tidy(read))
     }
+    for (read, right) in [
+      "Dead7 How can you be dead7": "Dead7 How can you be dead?",
+      "You're thinking, aren't you?7": "You're thinking, aren't you?", "Are you a poet7?": "Are you a poet?",
+      "Is it 7?": "Is it 7?", "Only 17?": "Only 17?",
+      "And what do you want7 Nothing.": "And what do you want? Nothing.",
+      "Area7": "Area7", "Open level7 first": "Open level7 first", "It costs 7": "It costs 7",
+      "Go to Area7": "Go to Area7", "Race against Player7": "Race against Player7",
+      "Check the code X7!": "Check the code X7!", "Is this Area7": "Is this Area7",
+      "Go down to level7": "Go down to level7", "Wo ist level7?": "Wo ist level7?",
+      "Area7 What do you want?": "Area7 What do you want?",
+    ] {
+      precondition(WindowOCR.asking(read) == right, WindowOCR.asking(read))
+    }
     var result = WindowOCR.recognize(timeout: 1, accurate: true) { _ in
       [("Would you say this is a", 1, CGRect(x: 0, y: 0.6, width: 0.5, height: 0.1)),
        ("caseạii", 0.3, CGRect(x: 0, y: 0.4, width: 0.1, height: 0.1)),

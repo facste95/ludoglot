@@ -1,9 +1,10 @@
 #!/bin/bash
-# Build both packages on this Mac and upload them to a DRAFT release on GitHub.
+# Build all three packages on this Mac and upload them to a DRAFT release on GitHub.
 # It uses a clean copy of the main branch on GitHub, so local changes are left out.
 # Pass --build-only to stop before the upload.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+command -v dotnet > /dev/null || { echo "Install the .NET 10 SDK and put dotnet on PATH" >&2; exit 1; }
 root=$PWD
 upload=yes
 if [[ "${1:-}" == --build-only ]]; then upload=no; fi
@@ -44,18 +45,23 @@ if grep -rlaF "$HOME" out/Ludoglot.app; then
     exit 1
 fi
 
+bash windows/build.sh
+bash windows/test.sh
+
 files=$root/out/release-$version
 mac=Ludoglot-$version-Mac-Apple-Silicon.zip
 deck=Ludoglot-$version-Steam-Deck-Decky-Loader.zip
+windows=Ludoglot-$version-Windows-x64-Testing.zip
 mkdir -p "$files"
+cp "out/Ludoglot-$version-Windows-x64.zip" "$files/$windows"
 cp out/Ludoglot-macOS-arm64.zip "$files/$mac"
 cp out/Ludoglot.zip "$files/$deck"
 cp LICENSE THIRD_PARTY.md docs/LGPL-2.1.txt "$files/"
 cd "$files"
-shasum -a 256 "$mac" "$deck" > SHA256SUMS
+shasum -a 256 "$mac" "$deck" "$windows" > SHA256SUMS
 echo "Packages ready in $files"
 [[ $upload == yes ]] || exit 0
 
 cd "$root"
 gh release create "v$version" --draft --target "$commit" --title "Ludoglot $version" \
-    --notes-file "$temp/notes.md" "$files"/{"$mac","$deck",SHA256SUMS,LICENSE,THIRD_PARTY.md,LGPL-2.1.txt}
+    --notes-file "$temp/notes.md" "$files"/{"$mac","$deck","$windows",SHA256SUMS,LICENSE,THIRD_PARTY.md,LGPL-2.1.txt}

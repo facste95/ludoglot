@@ -1332,6 +1332,32 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
         self.assertEqual((self.deck.reads, self.deck.translated), (3, ["Hello there!"]))
 
+    async def test_on_input_one_press_is_enough_for_one_other_word(self) -> None:
+        plugin = await self.plugin()
+        north, south = (f"You must attack the {side} gate now." for side in ("north", "south"))
+        self.deck.screen = north
+        await plugin.start(GAME, True, {**PAGE, "onInput": True})
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.deck.screen = south
+        self.press(plugin)
+        await self.beat_until(plugin, lambda _: south in self.deck.translated)
+        self.assertEqual(self.deck.translated, [north, south])
+
+    async def test_on_input_stops_reading_a_word_that_never_settles(self) -> None:
+        plugin = await self.plugin()
+        self.deck.screen = "You must attack the north gate now."
+        await plugin.start(GAME, True, {**PAGE, "onInput": True})
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.press(plugin)
+        reads = self.deck.reads
+        for turn in range(12):
+            self.deck.screen = f"You must attack the nort{'bn'[turn % 2]} gate now."
+            self.clock.advance(0.6)
+            await self.beat(plugin, times=4)
+        self.assertIn(self.deck.reads - reads, range(3, 6))
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertEqual(len(self.deck.translated), 1)
+
     async def test_suspend_across_menu_keeps_one_model_and_manual_waits(self) -> None:
         for mode in ({"manual": True}, {"onInput": True}, {}):
             plugin = await self.plugin()

@@ -118,11 +118,13 @@ function Connection({
     levels.splice(1, 0, "none");
     levels.push("max");
   }
+  // These models reason unless they are told not to, and a page then takes three times as long.
+  const quick = (id: string) => (extraEfforts(id) ? effort || "none" : effort);
   const selectModel = (id: string) =>
     change({
       ...value,
       model: id,
-      effort: !extraEfforts(id) && (effort === "none" || effort === "max") ? "" : effort,
+      effort: !extraEfforts(id) && (effort === "none" || effort === "max") ? "" : quick(id),
     });
   return (
     <>

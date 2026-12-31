@@ -39,6 +39,8 @@ class CacheTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cache.read({"original-0", "original-1"}), {"original-0": "risultato-0"})
         cache.save({"New": "Nuovo"})
         self.assertFalse(cache.read({"original-2"}))
+        cache.save({"Who is there?": "Who is there?"})  # As 0.8.0 did after an empty answer.
+        self.assertFalse(cache.read({"Who is there?"}))
         self.assertFalse(TranslationCache(self.root, "fr", AI, {}).read({"New"}))
         changed = {**AI, "translation": {**AI["translation"], "model": "other"}}
         self.assertFalse(TranslationCache(self.root, "it", changed, {}).read({"New"}))

@@ -318,6 +318,18 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual((reply, process.returncode), (b"", 0))
 
+    async def test_one_other_word_asks_for_another_reading(self) -> None:
+        def page(side: str) -> dict[str, object]:
+            text = f"You must attack the {side} gate now."
+            line = {"text": text, "box": [0.1, 0.4, 0.6, 0.04]}
+            return {"blocks": [line], "area": [0, 0, 1, 1], "snapshot": True, "exact": True}
+
+        await self.ok("start", offline=True, profile=GAME, target="it", model="hy-mt3", ai=ai())
+        await self.ok("feed", **page("north"))
+        self.assertNotIn("doubtful", await self.ok("feed", **page("north"), again=True))
+        self.assertIs((await self.ok("feed", **page("south"), again=True))["doubtful"], True)
+        self.assertNotIn("unchanged", await self.ok("feed", **page("south"), again=True))
+
     async def test_a_repeated_command_recognizes_the_same_page(self) -> None:
         line = {"text": KEYS, "box": [0.7, 0.4, 0.2, 0.02]}
         page = {"blocks": [line], "area": [0, 0, 1, 1], "snapshot": True}
@@ -326,6 +338,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         await self.ok("start", offline=True, profile=GAME, target="it", model="hy-mt3", ai=old)
         self.assertNotIn("unchanged", await self.ok("feed", **page))
         self.assertIs((await self.ok("feed", **page, again=True))["unchanged"], True)
+        self.assertNotIn("doubtful", await self.ok("feed", **page, again=True, exact=True))
         self.assertIs((await self.ok("hide"))["hidden"], True)
         self.assertIs((await self.ok("feed", **page))["hidden"], True)
         self.assertNotIn("hidden", await self.ok("show"))

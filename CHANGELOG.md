@@ -13,16 +13,23 @@ On Mac and Steam Deck:
 - **Translations take the shades of the game.** Over a drawn background, the label follows the shades around the text and has soft edges. On an even background it keeps one color, as before.
 - **Larger text.** **Text size** goes from **Same as the game** to `200%`. Titles stay larger than the text below them, and the entries of a list keep the same size. A fixed size you had already chosen still works.
 - **Easy to read.** A new font, Atkinson Hyperlegible, comes with Ludoglot and works offline. Japanese and Korean keep the system font.
+- **Faster online pages.** With OpenAI `gpt-6-luna` and Claude `claude-haiku-5-5`, reasoning is off when you choose the model. In one try on a Deck, 11 texts took about 3 s. You can change it in the settings.
+- **On input notices one changed word.** When only one word of a sentence changes, such as *north* to *south*, the new sentence replaces the old one.
 - **Google Translate without a key.** **Google Translate (free, unofficial)** is a new choice and never the default. The text of the game goes to Google, and you allow it in every session. The service may refuse requests or stop working. On a refusal Ludoglot pauses and says so. It does not try to get around it. One odd answer no longer ends the session.
 - **Memory goes back to the game.** After ten minutes without a reading, the local model leaves memory. The next reading loads it again, and a press made meanwhile is not lost.
+
+On Mac:
+
+- **Question marks stay question marks.** A small `?` that was read as `7` at the end of an English question is put right. Names such as `Area7` stay.
 
 On Steam Deck:
 
 - **Translations up to three times as fast.** The local engine now uses the graphics chip of the Deck, and translates three texts at the same time. After the update, press **Update the engine** once (29.5 MB). Your model stays. If the graphics chip refuses the model, the processor does the work as before.
-- **Less blinking.** In **Automatic**, the translation stays while the page behind it is the same, and a new page is noticed within a second. When only a part of the screen changes, the rest stays. Smoke and film grain over a still page no longer count as a change, and a new page shows whole instead of its buttons first.
+- **Less blinking.** In **Automatic**, the translation stays while the page behind it is the same, and a new page is usually noticed within a second. When only a part of the screen changes, the rest stays. Smoke and film grain over a still page no longer count as a change, and a new page shows whole instead of its buttons first.
 - **No long wait for a full page.** In **Automatic**, the lines that are ready appear after four seconds at most, and the others join them.
 - **Small buttons and framed text are read.** A dark button over a bright sky, or a text inside a thin frame, no longer disappears. Drawn buttons such as `(A)` and large logos are left as they are.
 - **The same page is read the same way.** A line over a moving scene is no longer split, doubled or dropped from one reading to the next, and the numbered replies of a dialogue stay apart.
+- **Text over drawings keeps its size.** A word that touches a drawing no longer makes its whole line larger, and the title of an ability check stays above its answer.
 - **One button for the next step.** In the panel, the main button downloads the model, cancels or tries again, starts and stops. If something is missing, it takes you to **Model**. A first start needs three steps: download, confirm offline play and start.
 - **A page for the settings.** The five tabs are gone. The panel keeps only what you need to play, and **Settings** opens a full page with **Model**, **Reading**, **Look**, **Keys** and **Words**, each with its own color. Every setting is still there, and saved profiles still work.
 - **Models and services explained.** Each one has a row with a sentence and labels, such as **Offline**, **Recommended**, **Installed**, its size, **Free** or **Your key**.
@@ -35,11 +42,11 @@ On Steam Deck:
 - **Cleaner reading.** Unsure words far from the text of their row are not shown, a lone `I` is no longer lost in a sentence, and **Enhanced OCR** keeps soft scenery out of the letters.
 - **Errors in their place.** A failed download is shown only for its own model. If a change could not be saved, **Start** tries to save it again.
 
-After the update, go back in Decky and open Ludoglot again, or the old panel stays in view. These changes were tried on a real Steam Deck with four games.
+After the update, go back in Decky and open Ludoglot again, or the old panel stays in view. These changes were tried on a real Steam Deck with four games, from English, Russian and German to six languages.
 
 On Windows:
 
-- **An app in development.** The source has a first Windows app with `Hy-MT3 1.8B`, on the same core as the others. It was never tried on a real PC and is not in the downloads. The [Windows page](docs/WINDOWS.md) says what it does and what is missing.
+- **A first app, in testing.** You can download it, and it needs people to try it: it passes its automated tests but was never run on a real PC. It translates a window when you press **Ctrl+Alt+R**, with `Hy-MT3 1.8B` on your computer. It has no online services and no automatic modes yet. It is not signed, and needs the [Microsoft Visual C++ Redistributable (x64)](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). The [Windows page](https://github.com/facste95/ludoglot/blob/main/docs/WINDOWS.md) says what it does and what is missing.
 
 ## 0.8.0
 

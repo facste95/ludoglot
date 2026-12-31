@@ -7,7 +7,7 @@
       <Style TargetType="Label"><Setter Property="Padding" Value="0,12,0,4" /></Style>
       <Style TargetType="Button"><Setter Property="Padding" Value="12,5" /></Style>
     </StackPanel.Resources>
-    <StackPanel x:Name="Choices">
+    <StackPanel x:Name="Choices" IsEnabled="False">
       <Label Target="{Binding ElementName=Games}">_Game window</Label>
       <DockPanel>
         <Button x:Name="Refresh" DockPanel.Dock="Right" Margin="8,0,0,0" Click="RefreshClicked">Refresh list</Button>

@@ -1,6 +1,6 @@
 # Third-party components and licenses
 
-This document lists the dependencies verified in the lockfile, the artifacts downloaded at the user's request, and the components included in the macOS app.
+This document lists the dependencies verified in the lockfile, the artifacts downloaded at the user's request, and the components included in the macOS and Windows apps.
 
 **Ludoglot's license:** `MIT`, in the [LICENSE](LICENSE) file. The components listed below keep their own licenses.
 
@@ -142,3 +142,46 @@ The **Ludoglot** mark and wordmark in `assets/` were drawn for the project. The 
 ## 8. Pictures in the README
 
 The two background pictures of the game scenes in the README (`assets/readme/dialogue*` and `assets/readme/shop*`) were made for this project with an image generator of OpenAI. They show an invented game and contain no artwork of a real one. The text on them is ours.
+
+---
+
+## 9. Windows x64 app, in testing (`windows/build.sh`)
+
+Keep the `licenses/` folder, `python/LICENSE.txt` and `engine/LICENSE-LLVM-OpenMP` with the app. The ZIP includes Ludoglot's own code under MIT. The terms below apply to the other files. The model is downloaded separately.
+
+### Microsoft files
+
+| Files | Redistribution and notices |
+|---|---|
+| [.NET 10 host and runtime](https://www.nuget.org/packages/Microsoft.NETCore.App.Runtime.win-x64) and [Windows Desktop / WPF](https://www.nuget.org/packages/Microsoft.WindowsDesktop.App.Runtime.win-x64), including their native helpers | Microsoft publishes these runtime packs under MIT. Keep the packs' licenses, .NET third-party notices and [WPF notices](https://github.com/dotnet/wpf/blob/main/THIRD-PARTY-NOTICES.TXT) in `licenses/`. This includes the private runtime files such as `vcruntime140_cor3.dll` and `D3DCompiler_47_cor3.dll` as supplied in the packs. |
+| [Windows SDK projections](https://www.nuget.org/packages/Microsoft.Windows.SDK.NET.Ref), `Microsoft.Windows.SDK.NET.dll` and `WinRT.Runtime.dll` | [Microsoft's list](https://learn.microsoft.com/legal/windows-sdk/redist#microsoftwindowssdknetref) permits these files unchanged with an app that calls WinRT. The [SDK terms](https://aka.ms/WinSDKLicenseURL) in `licenses/windows-sdk.txt` apply. Keep all notices, display the app copyright, require equally protective terms for users and distributors, and observe the indemnity and other distribution conditions. |
+
+The exact pack versions are in `Ludoglot.deps.json`. The app uses Segoe UI, Georgia and Consolas from Windows. It includes no Atkinson font. Python and the engine use the installed [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files). The ZIP leaves out Python's copies of `vcruntime140.dll` and `vcruntime140_1.dll`, whose separate redistribution requires a Visual Studio license.
+
+### Python
+
+The [Windows build of Python 3.12](https://github.com/astral-sh/python-build-standalone/blob/main/cpython-windows/build.py) comes through uv. We keep the interpreter, standard library and extension modules, omitting Tk, pip, IDLE and test files. Redistribution is allowed under the following terms. The notices are in `licenses/python/`.
+
+| Files | License and notices |
+|---|---|
+| `python.exe`, `python3.dll`, `python312.dll`, `Lib/` and `.pyd` modules | [PSF-2.0 and incorporated code](https://docs.python.org/3.12/license.html). Keep the Python license, copyright, change summary and `cpython-incorporated.rst`. |
+| `libcrypto-3-x64.dll`, `libssl-3-x64.dll` | [OpenSSL 3](https://github.com/openssl/openssl/blob/openssl-3.5.10/LICENSE.txt), Apache-2.0. Keep `openssl-3.txt` and attribution to the OpenSSL Authors. |
+| `libffi-8.dll`, `pyexpat.pyd` and Expat in `_elementtree.pyd` | [libffi](https://github.com/libffi/libffi/blob/v3.8.3/LICENSE) and [Expat](https://github.com/python/cpython/blob/3.12/Modules/expat/COPYING), MIT. Keep copyright and permission notices. |
+| `sqlite3.dll` | [SQLite](https://sqlite.org/copyright.html), public domain. No notice required. |
+| `zlib1.dll` and built-in zlib | [zlib](https://zlib.net/zlib_license.html). Keep the origin and license in source copies. |
+| `_bz2.pyd`, `_lzma.pyd`, `_decimal.pyd` | [bzip2](https://sourceware.org/bzip2/), [liblzma](https://github.com/tukaani-project/xz/blob/master/COPYING) (0BSD), [mpdecimal](https://github.com/python/cpython/blob/3.12/Modules/_decimal/libmpdec/mpdecimal.h) (BSD-2-Clause). Keep the copyright, terms and disclaimers for bzip2 and mpdecimal. |
+
+### Engine
+
+The [official b13604 Vulkan x64 ZIP](https://github.com/ggml-org/llama.cpp/releases/tag/b13604) supplies these files unchanged. Redistribution is allowed with the notices below.
+
+| Files | License and notices |
+|---|---|
+| `llama-server.exe`, `llama-server-impl.dll`, `llama-common.dll`, `llama.dll`, `mtmd.dll`, `ggml.dll`, `ggml-base.dll`, `ggml-vulkan.dll` and all `ggml-cpu-*.dll` variants | [llama.cpp and ggml](https://github.com/ggml-org/llama.cpp/tree/b13604), MIT. Keep the engine notices from section 4, including those for the embedded libraries, in `licenses/engine/`. |
+| Vulkan shaders | [Shaderc, SPIRV-Tools and related code](https://github.com/ggml-org/llama.cpp/blob/b13604/licenses/LICENSE-shaderc). Keep the Apache-2.0, BSD, MIT and vendor notices in `shaderc.txt`. |
+| `libomp.dll` | [LLVM OpenMP](https://github.com/llvm/llvm-project/blob/main/openmp/LICENSE.TXT), Apache-2.0 with LLVM exceptions. Keep the supplied license beside the DLL. |
+| HTTPS in the server | [BoringSSL 0.20261208.0](https://github.com/google/boringssl/blob/0.20261208.0/LICENSE), Apache-2.0. Keep `boringssl.txt`. |
+| [Llama Chat](https://github.com/ggml-org/llama.cpp/tree/b13604/ui/apps/chat) in `llama-server-impl.dll` | Keep `llama-chat.txt` with the copyright, permission and disclaimer texts for the UI, including Svelte, CodeMirror, Lucide, Tailwind, KaTeX and its fonts, PDF.js, highlight.js and their dependencies (MIT, ISC, BSD, Apache-2.0 and public domain). We use DOMPurify under Apache-2.0. |
+| Llama Sans and Llama Mono, logo and icon glyphs in Llama Chat | [ggml-org/llama-brand](https://github.com/ggml-org/llama-brand). Keep the Geist copyright and OFL-1.1 with the fonts. The marks are CC BY-NC 4.0 with [additional permission](https://github.com/ggml-org/llama-brand/blob/master/BRAND-USAGE.md) for software distribution, including commercial distribution, to identify Llama.cpp. Keep the source credit and terms in `llama-chat.txt`. No endorsement is implied. |
+
+The CPU DLLs have the suffixes `alderlake`, `cannonlake`, `cascadelake`, `cooperlake`, `haswell`, `icelake`, `ivybridge`, `piledriver`, `sandybridge`, `sapphirerapids`, `skylakex`, `sse42`, `x64` and `zen4`.

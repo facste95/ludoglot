@@ -19,9 +19,11 @@ public sealed record GameWindow(nint Handle, uint Process, string Program, strin
         return found && frame.Width > 0 && frame.Height > 0 ? frame : null;
     }
 
+    internal bool Exists() => Owner(Handle) == Process;
+
     /// <summary>Whether this is still the same window, in front of the others.</summary>
     public bool InFront() =>
-        Native.GetForegroundWindow() == Handle && !Native.IsIconic(Handle) && Owner(Handle) == Process;
+        Native.GetForegroundWindow() == Handle && !Native.IsIconic(Handle) && Exists();
 
     private static uint Owner(nint window)
     {

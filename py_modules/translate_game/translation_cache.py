@@ -104,7 +104,10 @@ class TranslationCache:
                 rows = db.execute(
                     f"SELECT key, value FROM entries WHERE key IN ({params})", tuple(keys)
                 )
-                return {keys[k]: v for k, v in rows if isinstance(v, str) and v.strip()}
+                # Up to 0.8.0 an answer that only repeated a sentence was saved too.
+                return {
+                    keys[k]: v for k, v in rows if isinstance(v, str) and v.strip() and v != keys[k]
+                }
         except sqlite3.Error:
             self.failed = True
             return {}
