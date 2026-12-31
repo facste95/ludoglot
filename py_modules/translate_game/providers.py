@@ -458,7 +458,9 @@ class Remote:
         """Why the service gets no requests now, and for how long."""
         if (left := self._paused_until - time.monotonic()) <= 0:
             return ""
-        return f"Google is refusing requests for now. Trying again in {math.ceil(left / 60)} min."
+        # Exactly 32 minutes can be a little more, in a sum of large decimal numbers.
+        minutes = math.ceil(max(1, round(left, 3)) / 60)
+        return f"Google is refusing requests for now. Trying again in {minutes} min."
 
     def _check_pause(self) -> None:
         if refusal := self.refusal:

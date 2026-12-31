@@ -266,7 +266,8 @@ class IdleTest(unittest.IsolatedAsyncioTestCase):
         await until(lambda: len(self.starts) >= 3)
         self.assertEqual(await engine.generate("Second"), "Seconda")
         self.assertEqual(self.requests, ["Second"])
-        self.assertEqual(len(self.starts), 3)
+        # Outside macOS a failed start is tried again on the processor.
+        self.assertEqual(len(self.starts), 3 if sys.platform == "darwin" else 4)
 
     async def test_a_rest_interrupts_a_load_nobody_waits_for(self) -> None:
         engine = await self.start()
