@@ -29,3 +29,11 @@ export function editRule(
     throw Error("A rule already exists for this term.");
   return { ...remaining, [name]: value === null ? name : clean(value) };
 }
+
+type Pair = { source: string; target: string };
+/** A game is never translated into its own language: choosing the same one swaps the two. */
+export function pair(now: Pair, next: Partial<Pair>): Partial<Pair> {
+  const { source, target } = { ...now, ...next };
+  if (source !== target) return next;
+  return next.source ? { source, target: now.source } : { source: now.target, target };
+}

@@ -1,4 +1,7 @@
+import base64
+import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -9,6 +12,10 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE = ROOT / "out" / "Ludoglot.zip"
+# AtkinsonHyperlegibleNext-Medium.woff2 and OFL.txt of googlefonts/atkinson-hyperlegible-next at
+# commit 7925f50f649b3813257faf2f4c0b381011f434f1.
+FONT = "bfc725eb446c7f1fb5671e42ee95f2ca7380e81edefcbf0ae725f9287c96613b"
+FONT_LICENCE = "aca6a428580965d2297d1b718042dd427c2a9443ece3b0d02d758e161e0c4030"
 
 # Mirrors how Decky Loader starts a plugin: py_modules is appended to sys.path,
 # main.py is executed by path and Plugin is instantiated.
@@ -34,6 +41,7 @@ class PackageTest(unittest.TestCase):
         expected = [
             "Ludoglot/LICENSE",
             "Ludoglot/THIRD_PARTY.md",
+            "Ludoglot/assets/fonts/OFL.txt",
             "Ludoglot/dist/index.js",
             "Ludoglot/docs/LGPL-2.1.txt",
             "Ludoglot/main.py",
@@ -42,6 +50,16 @@ class PackageTest(unittest.TestCase):
             *(f"Ludoglot/{path.relative_to(ROOT).as_posix()}" for path in modules),
         ]
         self.assertCountEqual(self.names, expected)
+
+    def test_the_legible_font_is_in_the_bundle_with_its_licence(self) -> None:
+        bundle = (self.plugin / "dist" / "index.js").read_text("utf-8")
+        # Every WOFF2 file starts with "wOF2", which is "d09GMg" in base64.
+        fonts = re.findall(r"d09GMg[A-Za-z0-9+/]{1000,}=*", bundle)
+        digests = [hashlib.sha256(base64.b64decode(font)).hexdigest() for font in fonts]
+        self.assertEqual(digests, [FONT], "the official file, once")
+        licence = self.plugin / "assets" / "fonts" / "OFL.txt"
+        self.assertTrue(licence.is_file(), "the licence of the font is missing")
+        self.assertEqual(hashlib.sha256(licence.read_bytes()).hexdigest(), FONT_LICENCE)
 
     def test_does_not_request_root(self) -> None:
         manifest = json.loads((self.plugin / "plugin.json").read_text("utf-8"))

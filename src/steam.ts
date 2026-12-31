@@ -1,9 +1,22 @@
-import { Router } from "@decky/ui";
+import { Navigation, Router } from "@decky/ui";
 import { useLayoutEffect } from "react";
 
 export function currentGame() {
   const app = Router.MainRunningApp;
   return { id: app?.appid ?? null, name: app?.display_name || "No game" };
+}
+
+/** Open a page of Steam, in the place of the current one if asked. */
+export function navigate(path: string, replace = false) {
+  const main = Router.WindowStore?.GamepadUIMainWindowInstance;
+  if (main?.Navigate) main.Navigate(path, replace, false);
+  else Navigation.Navigate(path);
+}
+
+/** Going back takes a while in Steam and would undo a step made after it: do one or the other. */
+export function backToGame() {
+  if (currentGame().id && Router.NavigateToRunningApp) Router.NavigateToRunningApp(true);
+  else Navigation.NavigateBack();
 }
 
 export function menuAvailable(): boolean {

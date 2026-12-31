@@ -8,7 +8,8 @@ strips. Labels of a menu stay separate, because each of them belongs to its butt
 from typing import Any
 
 from .colors import distance, legible, middle
-from .grouping import PROSE, Line, same_background, union
+from .grouping import PROSE, Line, same_background, shades, union
+from .writing import weight
 
 GAP = 2.8  # Line heights between two paragraphs of a column.
 INSIDE = 0.8  # Share of a unit that must lie in the column.
@@ -16,6 +17,7 @@ SAME_INK = 48
 SAME_SIZE = 1.2  # OCR boxes of the same font differ by the letters they contain.
 WIDER = 0.6  # How much wider than its original a label can be, or how many letters.
 WIDER_LETTERS = 8
+SAME_PLACE = 0.75  # Share of an amount that was already in view.
 TOUCHING = 0.2  # OCR boxes of two rows can overlap by this share of the lower one.
 
 Panel = dict[str, Any]
@@ -31,6 +33,18 @@ def _hides(box: list[float], other: list[float]) -> bool:
     return all(_shared(box, other, axis) > TOUCHING * other[axis + 2] for axis in (0, 1))
 
 
+def _obstacles(line: Line) -> list[Line]:
+    """What was not read beside a line, such as an icon or a digit, or below it."""
+    unread = [{"text": "1", "box": line["unread"]}] if "unread" in line else []
+    if "things" not in line:
+        return unread
+    _, y, _, height = line["box"]
+    before, after = line["things"]
+    places = [before - height] if before is not None else []
+    places += [after] if after is not None else []
+    return [*unread, *({"text": "1", "box": [left, y, height, height]} for left in places)]
+
+
 def _belongs(line: Line, unit: Line) -> bool:
     """Tell whether the centre of a line is in a unit, so that its translation replaces it."""
     x, y, width, height = line["box"]
@@ -38,8 +52,30 @@ def _belongs(line: Line, unit: Line) -> bool:
     return bool(left <= x + width / 2 <= left + across and top <= y + height / 2 <= top + down)
 
 
+def untouched(units: list[Line], lines: list[Line], *, pixels: bool = True) -> list[list[float]]:
+    """The places that no translation replaces: numbers and, with pixels, what was not read."""
+    kept = [line for line in lines if not any(_belongs(line, unit) for unit in units)]
+    if pixels:
+        kept += [thing for line in lines for thing in _obstacles(line)]
+    return [line["box"] for line in kept if any(map(str.isalnum, line["text"]))]
+
+
+def covers_new(panel: Panel, places: list[list[float]], known: list[list[float]]) -> bool:
+    """Tell whether a panel on screen hides something that was not there when it was made."""
+    return any(
+        _hides(panel["box"], place)
+        # A price that grows from 42 to 100,042 needs more space than before.
+        and not any(
+            _shared(place, old, 0) >= SAME_PLACE * place[2]
+            and _shared(place, old, 1) >= SAME_PLACE * place[3]
+            for old in known
+        )
+        for place in places
+    )
+
+
 def _is_prose(unit: Line) -> bool:
-    return unit["rows"] > 1 or "lead" in unit or len(unit["text"]) > PROSE
+    return unit["rows"] > 1 or "lead" in unit or weight(unit["text"]) > PROSE
 
 
 class _Column:
@@ -170,6 +206,8 @@ def gather(units: list[Line], lines: list[Line] | None = None) -> list[Panel]:
 
     The lines are all the text on the screen. A panel never covers the ones it does not translate.
     """
+    others = lines or units
+    others = [*others, *(thing for line in others for thing in _obstacles(line))]
     columns: list[_Column] = []
     for unit in sorted(units, key=lambda unit: (unit["box"][1], unit["box"][0])):
         # The nearest text above, so that a label beside a title does not take its paragraph.
@@ -183,16 +221,21 @@ def gather(units: list[Line], lines: list[Line] | None = None) -> list[Panel]:
         else:
             columns.append(_Column(unit))
     result: list[Panel] = []
-    for column in (part for whole in columns for part in whole.apart(lines or units)):
+    for column in (part for whole in columns for part in whole.apart(others)):
         if not column.is_panel():
             continue
+        measured = [dict(unit) for unit in column.units]
         background = _look(column)
         for unit in column.units:
             unit["panel"] = len(result)
             if background:
                 unit["background"] = background
         panel: Panel = {"box": column.box, "count": len(column.units)}
-        result.append(panel | ({"background": background} if background else {}))
+        if background:
+            panel["background"] = background
+            if grid := shades(measured, column.box, background):
+                panel["shades"] = grid
+        result.append(panel)
     return result
 
 
@@ -272,7 +315,8 @@ def spread(units: list[Line], panels: list[Panel], lines: list[Line], area: list
     Text that is not translated, such as a price, keeps its place too.
     """
     kept = [line for line in lines if not any(_belongs(line, unit) for unit in units)]
-    others = [*units, *panels, *kept]
+    unread = [{"box": line["unread"]} for line in lines if "unread" in line]
+    others = [*units, *panels, *kept, *unread]
     for unit in units:
         if unit["rows"] == 1 and "panel" not in unit:
             left, right = _sides(unit, others, area)

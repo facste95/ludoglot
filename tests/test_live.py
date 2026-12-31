@@ -9,7 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-from translate_game.live import Live, recognize
+from support import needs_unix
+from translate_game.live import OCR_TIMEOUT, Live, recognize
 
 TIMEOUT = 5  # Only bounds a failing test. No assertion depends on elapsed time.
 SETTLE_STEPS = 10
@@ -271,6 +272,7 @@ elif pixels == b"HANG":
 """
 
 
+@needs_unix
 class RecognizeTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -302,9 +304,16 @@ class RecognizeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private game text", str(error.exception))
 
     async def test_a_stuck_process_is_ended_and_reported(self) -> None:
-        # Long enough for the child to start and write its pid.
-        with mock.patch("translate_game.live.OCR_TIMEOUT", 1), self.assertRaises(RuntimeError):
-            await asyncio.wait_for(self.recognize(b"HANG"), TIMEOUT)
+        # The time runs out as soon as the child has started, also on a busy computer.
+        clock = asyncio.timeout(None)
+        with mock.patch("translate_game.live.asyncio.timeout", return_value=clock) as timeout:
+            reading = asyncio.create_task(self.recognize(b"HANG"))
+            while not (self.root / "busy").exists():
+                await asyncio.sleep(0.01)
+            clock.reschedule(0)
+            with self.assertRaises(RuntimeError):
+                await asyncio.wait_for(reading, TIMEOUT)
+        timeout.assert_called_once_with(OCR_TIMEOUT)
         self.assert_reaped()
 
     async def test_cancelling_leaves_no_process(self) -> None:

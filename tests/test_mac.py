@@ -2,6 +2,8 @@
 
 import asyncio
 import io
+import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -9,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from macos.bridge import Bridge
+from desktop.bridge import Bridge
 
 TIMEOUT = 5  # Only bounds a failing test. No assertion depends on elapsed time.
 SETTLE_STEPS = 10
@@ -276,13 +278,12 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_pipe_correlates_replies_and_exits_on_eof_or_signal(self) -> None:
         import json
-        import os
-        import sys
 
-        for send_signal in (False, True):
+        # Windows has no signal that asks a program to end.
+        for send_signal in (False,) if sys.platform == "win32" else (False, True):
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
-                "macos/bridge.py",
+                "desktop/bridge.py",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 env={**os.environ, "HOME": str(self.folder), "PYTHONPATH": "py_modules"},
@@ -304,12 +305,9 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                     await process.wait()
 
     async def test_a_message_over_the_limit_ends_the_engine(self) -> None:
-        import os
-        import sys
-
         process = await asyncio.create_subprocess_exec(
             sys.executable,
-            "macos/bridge.py",
+            "desktop/bridge.py",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             env={**os.environ, "HOME": str(self.folder), "PYTHONPATH": "py_modules"},
@@ -320,6 +318,18 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual((reply, process.returncode), (b"", 0))
 
+    async def test_one_other_word_asks_for_another_reading(self) -> None:
+        def page(side: str) -> dict[str, object]:
+            text = f"You must attack the {side} gate now."
+            line = {"text": text, "box": [0.1, 0.4, 0.6, 0.04]}
+            return {"blocks": [line], "area": [0, 0, 1, 1], "snapshot": True, "exact": True}
+
+        await self.ok("start", offline=True, profile=GAME, target="it", model="hy-mt3", ai=ai())
+        await self.ok("feed", **page("north"))
+        self.assertNotIn("doubtful", await self.ok("feed", **page("north"), again=True))
+        self.assertIs((await self.ok("feed", **page("south"), again=True))["doubtful"], True)
+        self.assertNotIn("unchanged", await self.ok("feed", **page("south"), again=True))
+
     async def test_a_repeated_command_recognizes_the_same_page(self) -> None:
         line = {"text": KEYS, "box": [0.7, 0.4, 0.2, 0.02]}
         page = {"blocks": [line], "area": [0, 0, 1, 1], "snapshot": True}
@@ -328,6 +338,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         await self.ok("start", offline=True, profile=GAME, target="it", model="hy-mt3", ai=old)
         self.assertNotIn("unchanged", await self.ok("feed", **page))
         self.assertIs((await self.ok("feed", **page, again=True))["unchanged"], True)
+        self.assertNotIn("doubtful", await self.ok("feed", **page, again=True, exact=True))
         self.assertIs((await self.ok("hide"))["hidden"], True)
         self.assertIs((await self.ok("feed", **page))["hidden"], True)
         self.assertNotIn("hidden", await self.ok("show"))

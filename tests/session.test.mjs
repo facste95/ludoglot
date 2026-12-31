@@ -64,6 +64,21 @@ test("a repeated status keeps the same snapshot, but still reaches the listeners
   assert.equal(controller.snapshot().blocks[0].text, "Finestra");
 });
 
+test("a start that saved the profile ends the warning about it", async () => {
+  for (const saved of [false, true]) {
+    const asked = [];
+    const start = async (_id, _offline, config) => {
+      asked.push(config.unsaved);
+      return { ...LISTENING, saved };
+    };
+    const controller = new Controller(backend({ start }));
+    controller.unsaved.add(GAME);
+    await controller.start(GAME, true, CONFIG);
+    assert.deepEqual(asked, [true]);
+    assert.equal(controller.unsaved.has(GAME), !saved);
+  }
+});
+
 test("opening a menu hides the subtitle while a heartbeat is still pending", async () => {
   const { controller, answer, pendingTick } = await withPendingHeartbeat();
   const menuTick = controller.tick(GAME, true);

@@ -10,6 +10,7 @@ from typing import Any
 
 from .ocr_image import mean
 from .screen_reader import HEIGHT, REPLY, WIDTH
+from .still import Print, prints
 
 BAND_HEIGHT = 240
 TOP = {"top": 0, "middle": 280, "bottom": 560}
@@ -245,6 +246,7 @@ class Capture:
     ) -> None:
         self._left, self._top, self._width, self._height = rectangle(band, area)
         self.rgb = b""
+        self.tiles: list[Print] = []  # What tells whether the screen has changed.
         self._screen = screen
         self._color = color
         self._epoch = 0
@@ -265,18 +267,24 @@ class Capture:
             for start in range(first, first + self._height * stride, stride)
         )
 
-    async def read(self) -> bytes:
+    async def look(self) -> bytes:
+        """The RGB pixels of the whole screen."""
         epoch = self._epoch
         await self._screen.open()
         if epoch != self._epoch:
             raise RuntimeError("Capture interrupted")
         self._waiting = self._screen.request()
         try:
-            pixels = self._cropped(await self._waiting)
+            pixels = await self._waiting
         finally:
             self._waiting = None
         if epoch != self._epoch:
             raise RuntimeError("Capture interrupted")
+        self.tiles = prints(pixels)
+        return pixels
+
+    async def read(self) -> bytes:
+        pixels = self._cropped(await self.look())
         if self._color:
             self.rgb = pixels
         # Red and green together. Green alone would lose red text on a dark panel.

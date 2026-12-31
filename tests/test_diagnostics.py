@@ -13,7 +13,7 @@ from unittest import mock
 from test_service import BEAT, GAME, PAGE, PATIENCE, Deck, FakeCapture, FakeRuntime
 from translate_game.live import MAX_BLOCKS
 
-from macos.bridge import Bridge
+from desktop.bridge import Bridge
 from main import Plugin
 
 SETTLE_STEPS = 20
@@ -165,7 +165,7 @@ class DeckDiagnosticsTest(unittest.IsolatedAsyncioTestCase):
         async def recognize(*_: object, **__: object) -> str:
             return f"5\t1\t1\t1\t1\t1\t64\t80\t180\t32\t98\t{self.deck.screen}"
 
-        async def prepare(_: object, model: str, cancel: Event) -> object:
+        async def prepare(_: object, model: str, cancel: Event, *_rest: object) -> object:
             return await self.deck.prepare(model, cancel)
 
         for patch in (

@@ -52,7 +52,7 @@ extension Check {
     precondition(state.onInput && !state.manual && state.reading == "input" && !state.offline)
     state.offline = true
     engine.loading = false
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.start()
     try await expect("the first page needs no input", within: 3) { overlay() != nil }
     engine.reading = ["unchanged": true]
@@ -99,7 +99,7 @@ extension Check {
       state.offline = true
       state.inputs = { 0 }
       engine.loading = false
-      state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+      state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
       state.start()
       try await pause(0.3)
       if reading == "manual" { fire(.g) }
@@ -134,7 +134,7 @@ extension Check {
       var inputs: UInt64 = 0
       state.inputs = { inputs }
       engine.loading = false
-      state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+      state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
       state.start()
       try await pause(0.3)
       if reading == "manual" { fire(.g) }

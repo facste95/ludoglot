@@ -1,15 +1,11 @@
-import {
-  ButtonItem,
-  PanelSection,
-  PanelSectionRow as Row,
-  TextField,
-  ToggleField,
-} from "@decky/ui";
+import { ButtonItem, PanelSectionRow as Row, TextField, ToggleField } from "@decky/ui";
 import { useState } from "react";
+import { languageName } from "./languages";
 import { editRule, type Rules } from "./preferences";
 import { rpc } from "./rpc";
 import { Select } from "./select";
 import { currentGame } from "./steam";
+import { Card } from "./theme";
 
 const groups = ["mine", "model", "proposals"] as const;
 type Group = (typeof groups)[number];
@@ -19,6 +15,7 @@ type Props = {
   gameId?: number;
   picks?: Rules;
   id: number;
+  source: string;
   target: string;
   initial: Rules;
   onSave: () => void;
@@ -29,6 +26,7 @@ export function Glossary({
   id,
   gameId,
   picks,
+  source,
   target,
   initial,
   automatic,
@@ -81,7 +79,7 @@ export function Glossary({
     setBusy(true);
     try {
       const remaining = learned.filter((name) => name !== previous);
-      if (!(await rpc("save_rules", id, target, next, remaining))) throw Error();
+      if (!(await rpc("save_rules", id, target, next, remaining, source))) throw Error();
       // A manually entered rule can also accept a pending proposal.
       const saved = new Set([previous, ...Object.keys(next)].map((k) => k.toLowerCase()));
       for (const key of Object.keys(picks ?? {})) {
@@ -99,7 +97,7 @@ export function Glossary({
     }
   }
   return (
-    <PanelSection title={`Glossary · ${target.toUpperCase()}`}>
+    <Card title={`Glossary · ${languageName(source)} → ${languageName(target)}`}>
       <Row>
         <Select
           label="List"
@@ -131,7 +129,7 @@ export function Glossary({
       </Row>
       <Row>
         <TextField
-          label="English text"
+          label={`${languageName(source)} text`}
           disabled={busy}
           value={term}
           onChange={(e) => setTerm(e.target.value)}
@@ -167,6 +165,6 @@ export function Glossary({
           </ButtonItem>
         </Row>
       )}
-    </PanelSection>
+    </Card>
   );
 }

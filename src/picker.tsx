@@ -1,11 +1,11 @@
-import { Focusable, GamepadButton, Navigation, QuickAccessTab, Router } from "@decky/ui";
+import { Focusable, GamepadButton, Navigation } from "@decky/ui";
 import { type PointerEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { areaFor, overlayPosition } from "./display";
 import { type Box, draw, fit, move, type Point, resize } from "./geometry";
 import { keep } from "./profile";
 import { rpc } from "./rpc";
 import { type Controller, report, type Settings } from "./session";
-import { currentGame, menuVisible } from "./steam";
+import { backToGame, currentGame, menuVisible } from "./steam";
 
 export const areaRoute = "/ludoglot-area";
 type Edit = { controller: Controller; game: number; config: Settings; picture?: string };
@@ -41,6 +41,7 @@ export async function chooseArea(controller: Controller, game: number, config: S
   const value: Edit = { controller, game, config };
   publish(value);
   try {
+    backToGame();
     Navigation.CloseSideMenus();
     for (let i = 0; i < 30 && edit === value && menuVisible(); i++) await wait(100);
     await wait(250);
@@ -72,7 +73,7 @@ function point(e: PointerEvent<HTMLDivElement>): Point {
     ((e.clientY - rect.top) * 100) / rect.height,
   ];
 }
-export function Picker() {
+export function Picker({ onReturn }: { onReturn: () => void }) {
   const value = useEdit();
   const [[width, height], size] = useState<Point>([738, 461]);
   const frame = useRef<HTMLDivElement>(null);
@@ -110,13 +111,8 @@ export function Picker() {
         area: band === "whole" ? undefined : areaFor(...box),
       });
     }
-    cancelArea();
-    if (same) {
-      Navigation.CloseSideMenus();
-      Router.NavigateToRunningApp?.(false);
-      // Back to the panel, where the choice started.
-      Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
-    }
+    cancelArea(!same);
+    if (same) onReturn();
   }
   const [x, y, w, h] = box;
   const toggle = () => setResizing((v) => !v);

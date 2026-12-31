@@ -79,15 +79,15 @@ class Plugin:
     async def available(self) -> bool:
         return self.ready
 
-    async def catalog(self) -> Status:
+    async def catalog(self, source: str = "en") -> Status:
         if not self.ready:
             raise RuntimeError("Service unavailable")
         ids = {
             int(p.stem.split("-")[0])
             for p in (self.root / "glossary").glob("*-*.json")
-            if p.stem.split("-")[0].isdecimal() and len(p.stem) < 22
+            if p.stem.split("-")[0].isdecimal() and len(p.stem) < 40
         }
-        return {**self.assets.catalog(), "profiles": sorted(n for n in ids if valid_game(n))}
+        return {**self.assets.catalog(source), "profiles": sorted(n for n in ids if valid_game(n))}
 
     def _occupied(self) -> bool:
         return bool(self.running and (not self.running.closing or not self.running.closing.done()))
@@ -128,11 +128,11 @@ class Plugin:
     def _folder(self, app: int) -> Path:
         return self.root / "profiles" / str(app)
 
-    async def install(self, model: str) -> bool:
+    async def install(self, model: str, source: str = "en") -> bool:
         if not self.ready or self._occupied():
             return False
         try:
-            self.assets.install(model)
+            self.assets.install(model, source)
             return True
         except (RuntimeError, ValueError):
             return False
@@ -152,7 +152,9 @@ class Plugin:
         self.assets.cancel()
         return True
 
-    async def profile(self, app: int, target: str, glossary: int | None = None) -> Status:
+    async def profile(
+        self, app: int, target: str, glossary: int | None = None, source: str = ""
+    ) -> Status:
         if not self.ready or not valid_game(app):
             return {}
         try:
@@ -168,6 +170,7 @@ class Plugin:
             if config["band"] != "custom":
                 config["band"] = "whole"
             language = config["target"] if target == "" else target
+            source = config["source"] if source == "" else source
             identity = config.get("glossary", app) if glossary is None else glossary
             if type(identity) is not int or (identity and not valid_game(identity)):
                 return {}
@@ -176,13 +179,15 @@ class Plugin:
             if options:
                 config["options"] = options
             try:
-                entries = self.glossary.profile(identity, language) if identity else {"rules": {}}
+                entries = (
+                    self.glossary.profile(identity, language, source) if identity else {"rules": {}}
+                )
             except (OSError, ValueError):
                 if glossary is not None or identity == app:
                     raise
                 # The damaged glossary of another game must not lock the profile of this one.
                 del config["glossary"]
-                entries = self.glossary.profile(app, language)
+                entries = self.glossary.profile(app, language, source)
             return {"settings": config, **entries}
         except (OSError, ValueError, TypeError, KeyError):
             return {}
@@ -260,12 +265,17 @@ class Plugin:
         return "data:image/png;base64," + base64.b64encode(image).decode()
 
     async def save_rules(
-        self, app: int, target: str, rules: dict[str, str], automatic: list[str] | None = None
+        self,
+        app: int,
+        target: str,
+        rules: dict[str, str],
+        automatic: list[str] | None = None,
+        source: str = "en",
     ) -> bool:
         if not self.ready or self._occupied():
             return False
         try:
-            self.glossary.replace(app, target, rules, automatic)
+            self.glossary.replace(app, target, rules, automatic, source)
             return True
         except (OSError, ValueError):
             return False
@@ -286,7 +296,8 @@ class Plugin:
         except CliError as error:
             run.finish(str(error))
             return {"active": False, "suspended": False, "message": run.message, "text": ""}
-        reading = run.full and not run.replace_until and not (run.snapshot and run.scanned)
+        shown = run.replace_until or run.covered or (run.snapshot and run.scanned)
+        reading = run.full and not shown
         if reading or run.hidden:
             info.pop("blocks", None)
         return {
@@ -300,15 +311,17 @@ class Plugin:
         }
 
     async def start(self, app: int, offline: bool, config: Status) -> Status:
+        saved = False
         if self._occupied():
             if self.running and self.running.closing:
                 return {
+                    "saved": False,
                     "active": False,
                     "suspended": False,
                     "message": "Stopping. Try again in a moment.",
                     "text": "",
                 }
-            return self._status()
+            return {**self._status(), "saved": saved}
         try:
             if not self.ready or self.assets.catalog()["busy"]:
                 raise ValueError
@@ -316,13 +329,14 @@ class Plugin:
             self._stop_waiting()
             values = settings(config)
             session = Session()
-            session.start(app, offline, values["delay"], time.monotonic())
+            delay = 0 if values.get("manual") else values["delay"]
+            session.start(app, offline, delay, time.monotonic())
             identity = config.get("glossary", app)
             if type(identity) is not int or (identity and not valid_game(identity)):
                 raise ValueError("Invalid profile")
             entries: Entries = {"rules": {}}
             if identity:
-                entries = self.glossary.profile(identity, values["target"])
+                entries = self.glossary.profile(identity, values["target"], values["source"])
             if "ai" in config and not isinstance(config["ai"], dict):
                 raise ValueError
             roles = Roles(
@@ -331,6 +345,7 @@ class Plugin:
                 TARGETS[values["target"]],
                 entries["rules"],
                 entries.get("automatic", ()),
+                values["source"],
             )
             if isinstance(roles.translation.remote, Cli):
                 roles.translation.remote.check_installed()
@@ -338,28 +353,55 @@ class Plugin:
             path = self.root / f"{app}.json"
             folder = self._folder(app) if identity else None
             if folder:
-                save_private(path, json.dumps(values))
-                if config.get("ai"):
-                    preferences = config["ai"]
-                    if preferences.get("linked") and isinstance(config.get("options"), dict):
-                        preferences = {**config["options"], "linked": True}
-                    remember(folder / "options.json", preferences)
+                try:
+                    save_private(path, json.dumps(values))
+                    if config.get("ai"):
+                        preferences = config["ai"]
+                        if preferences.get("linked") and isinstance(config.get("options"), dict):
+                            preferences = {**config["options"], "linked": True}
+                        remember(folder / "options.json", preferences)
+                    saved = True
+                except OSError:
+                    # Only a draft already carries a warning about the failed save.
+                    if config.get("unsaved") is not True:
+                        raise
 
             scene = Scene(
                 roles,
-                partial(self.glossary.learn, identity, values["target"]) if identity else None,
+                partial(self.glossary.learn, identity, values["target"], source=values["source"])
+                if identity
+                else None,
             )
             if folder:
-                attach(scene, folder, values["target"], config.get("ai") or {}, roles.rules)
+                attach(
+                    scene,
+                    folder,
+                    values["target"],
+                    config.get("ai") or {},
+                    roles.rules,
+                    values["source"],
+                )
             self.running = Running(self.assets, session, values, roles, scene, self.screen)
-            return self._status()
+            return {**self._status(), "saved": saved}
         except CliError as error:
-            return {"active": False, "suspended": False, "message": str(error), "text": ""}
+            return {
+                "saved": saved,
+                "active": False,
+                "suspended": False,
+                "message": str(error),
+                "text": "",
+            }
         except (OSError, ValueError, KeyError, TypeError) as error:
             message = "Check the offline game, installation and settings"
             if isinstance(error, OSError) and error.errno == errno.ENOSPC:
                 message = "Not enough disk space"
-            return {"active": False, "suspended": False, "message": message, "text": ""}
+            return {
+                "saved": saved,
+                "active": False,
+                "suspended": False,
+                "message": message,
+                "text": "",
+            }
 
     async def suspend(self, on: bool) -> bool:
         run = self.running

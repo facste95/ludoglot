@@ -14,16 +14,19 @@ type Methods = {
   opening: [[Shortcut, number[]], boolean];
   record_shortcut: [["begin" | "poll" | "end"], number[] | null];
   list_models: [[Choice], string[]];
-  catalog: [[], Catalog];
-  profile: [[number, string, number?], { settings: Settings; rules: Rules; automatic?: string[] }];
+  catalog: [[string], Catalog];
+  profile: [
+    [number, string, (number | null)?, string?],
+    { settings: Settings; rules: Rules; automatic?: string[] },
+  ];
   save_profile: [[number, Settings], boolean];
   accounts: [[], Record<string, Account>];
   save_account: [[string, string, string], boolean];
   cache: [[number, (number | null)?, boolean?], Partial<Cache>];
-  install: [[string], boolean];
+  install: [[string, string], boolean];
   uninstall: [[string], boolean];
   cancel_install: [[], boolean];
-  save_rules: [[number, string, Rules, string[]], boolean];
+  save_rules: [[number, string, Rules, string[], string], boolean];
 };
 
 export async function rpc<K extends keyof Methods>(

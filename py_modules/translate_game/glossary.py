@@ -1,4 +1,4 @@
-"""User terms kept for one game and target language, and their use in a translation."""
+"""User terms kept for one game and pair of languages, and their use in a translation."""
 
 import json
 import re
@@ -8,14 +8,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, NotRequired, TypedDict
 
-from .catalog import TARGETS
+from .catalog import SOURCES, TARGETS
 from .session import valid_game
 from .storage import save_private
+from .writing import HAN, HANGUL
 
 MAX_RULES = 100
 MAX_LENGTH = 160
-# Hiragana, Han and Hangul are left out: there a particle follows the term without a space.
-WORD = r"[^\W\u3001-\u309f\u3400-\u9fff\uac00-\ud7a3]"
+# Kana, Han and Hangul are left out: there a particle follows the term without a space.
+WORD = r"[^\W\u3001-\u30ff\uff66-\uff9f\u3400-\u9fff\uac00-\ud7a3]"
 FREE_PART = re.compile(r"(\W*)(.*?)(\W*)", re.DOTALL)
 
 Translate = Callable[[str, dict[str, str]], Awaitable[str]]
@@ -68,8 +69,8 @@ class Glossary:
     def __init__(self, root: Path) -> None:
         self._root = root
 
-    def read(self, app_id: int, target: str) -> dict[str, str]:
-        path = self._path(app_id, target)
+    def read(self, app_id: int, target: str, source: str = "en") -> dict[str, str]:
+        path = self._path(app_id, target, source)
         try:
             content = path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -79,11 +80,11 @@ class Glossary:
         except RecursionError as exc:
             raise ValueError("Invalid glossary") from exc
 
-    def profile(self, app_id: int, target: str) -> Entries:
-        rules = self.read(app_id, target)
+    def profile(self, app_id: int, target: str, source: str = "en") -> Entries:
+        rules = self.read(app_id, target, source)
         entries: Entries = {"rules": rules}
         try:
-            path = self._path(app_id, target)
+            path = self._path(app_id, target, source)
             raw = json.loads(_origins(path).read_text(encoding="utf-8"))
             _validated(raw)  # Match exact pairs below, without normalizing the evidence.
         except (OSError, ValueError, RecursionError):
@@ -95,14 +96,19 @@ class Glossary:
         return entries
 
     def replace(
-        self, app_id: int, target: str, rules: dict[str, str], automatic: list[str] | None = None
+        self,
+        app_id: int,
+        target: str,
+        rules: dict[str, str],
+        automatic: list[str] | None = None,
+        source: str = "en",
     ) -> None:
         """A user save may retain a proven origin, but can never confer one."""
         clean = _validated(rules)
         retained = _retained(automatic)
-        path = self._path(app_id, target)
+        path = self._path(app_id, target, source)
         try:
-            previous = self.profile(app_id, target)
+            previous = self.profile(app_id, target, source)
         except ValueError:
             # A deliberate replacement can repair an unreadable dictionary.
             previous = {"rules": {}}
@@ -113,9 +119,9 @@ class Glossary:
         }
         self._write(path, previous, clean, keep)
 
-    def learn(self, app_id: int, target: str, added: dict[str, str]) -> Entries:
+    def learn(self, app_id: int, target: str, added: dict[str, str], source: str = "en") -> Entries:
         """Only additions accepted by the narrative engine enter here, never a user payload."""
-        previous = self.profile(app_id, target)
+        previous = self.profile(app_id, target, source)
         rules = previous["rules"]
         existing = {k.casefold() for k in rules}
         new = {k: v for k, v in _validated(added).items() if k.casefold() not in existing}
@@ -124,7 +130,7 @@ class Glossary:
             return previous
         known = {k: rules[k] for k in previous.get("automatic", [])}
         combined = _validated(rules | new)
-        self._write(self._path(app_id, target), previous, combined, known | new)
+        self._write(self._path(app_id, target, source), previous, combined, known | new)
         return {"rules": combined, "automatic": [*known, *new]}
 
     def _write(
@@ -144,10 +150,18 @@ class Glossary:
                 save_private(origin, json.dumps(old))
             raise
 
-    def _path(self, app_id: int, target: str) -> Path:
-        if not valid_game(app_id) or not isinstance(target, str) or target not in TARGETS:
+    def _path(self, app_id: int, target: str, source: str) -> Path:
+        if (
+            not valid_game(app_id)
+            or not isinstance(target, str)
+            or not isinstance(source, str)
+            or target not in TARGETS
+            or source not in SOURCES
+        ):
             raise ValueError("Invalid game or language")
-        return self._root / f"{app_id}-{target}.json"
+        # The terms are written in the language of the game. English was the only one up to 0.8.0.
+        languages = target if source == "en" else f"{source}-{target}"
+        return self._root / f"{app_id}-{languages}.json"
 
 
 def _pattern(phrase: str) -> str:
@@ -338,8 +352,14 @@ def _canonical_number(raw: str) -> str:
     return raw
 
 
+# Full-width digits and signs, as the Japanese and the Chinese games write them.
+_NARROW = {0xFF10 + i: str(i) for i in range(10)} | str.maketrans("％＋－．，", "%+-.,")
+# "第3章" and "レベル5" have a number as much as "Chapter 3".
+_BESIDE = re.compile(f"(?<=[{HAN}{HANGUL}])(?=[+-]?[0-9])|(?<=[0-9])(?=[{HAN}{HANGUL}])")
+
+
 def _numbers(text: str) -> list[tuple[str, str, str]]:
-    stripped = CONTROL.sub(" ", text)
+    stripped = _BESIDE.sub(" ", CONTROL.sub(" ", text).translate(_NARROW))
     out: list[tuple[str, str, str]] = []
     for match in NUMBER_TOKEN.finditer(stripped):
         plus, minus, digits, percent = match.groups()
@@ -371,7 +391,7 @@ def _expand_ligatures(segment: str, blocked: set[str]) -> str:
     return _LIGATURE_WORD.sub(replace, segment)
 
 
-def _clean_ocr_segment(segment: str, blocked: set[str]) -> str:
+def _clean_ocr_segment(segment: str, blocked: set[str], english: bool) -> str:
     text = _expand_ligatures(_INVISIBLE.sub("", segment), blocked)
     text = re.sub(r"(?<=[a-z])0+(?=[a-z])", lambda m: "o" * len(m.group()), text)
     text = re.sub(
@@ -382,13 +402,16 @@ def _clean_ocr_segment(segment: str, blocked: set[str]) -> str:
     text = re.sub(r"(?<=[a-z])1+(?=[a-z])", lambda m: "l" * len(m.group()), text)
     text = re.sub(r"(?<=[a-z])\|(?=[a-z])", "l", text)
     text = re.sub(r"(?<=[A-Z])\|(?=[A-Z])", "I", text)
+    if not english:
+        return text  # A lone stroke is the pronoun "I" only there.
     text = re.sub(r"(?:^|(?<=\s))\|(?=[a-z]+'[a-z]+\b|[a-z]{2,}\b|'[a-z]+\b)", "I", text)
     return _OCR_PRONOUN_I.sub("I", text)
 
 
-def clean_ocr(text: str, rules: dict[str, str] | None = None) -> str:
+def clean_ocr(text: str, rules: dict[str, str] | None = None, source: str = "en") -> str:
     """Repair common OCR confusions outside protected controls and glossary terms."""
     blocked = {k.casefold() for k in rules} if rules else set()
+    english = source == "en"
     protected = control_spans(text)
     if rules:
         for term in _find(text, rules, re.IGNORECASE):
@@ -396,14 +419,14 @@ def clean_ocr(text: str, rules: dict[str, str] | None = None) -> str:
                 protected.append(term)
         protected.sort()
     if not protected:
-        return _clean_ocr_segment(text, blocked)
+        return _clean_ocr_segment(text, blocked, english)
     parts: list[str] = []
     start = 0
     for span in protected:
-        parts.append(_clean_ocr_segment(text[start : span.start], blocked))
+        parts.append(_clean_ocr_segment(text[start : span.start], blocked, english))
         parts.append(text[span.start : span.end])
         start = span.end
-    parts.append(_clean_ocr_segment(text[start:], blocked))
+    parts.append(_clean_ocr_segment(text[start:], blocked, english))
     return "".join(parts)
 
 

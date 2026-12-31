@@ -1,21 +1,27 @@
-"""Private JSON-lines channel between the native window and the shared engine."""
+"""Private JSON-lines channel between the native window and the shared engine.
+
+The Mac and the Windows app start this same file as a child process.
+"""
 
 import asyncio
 import hashlib
 import json
+import os
 import signal
 import sqlite3
 import sys
+from collections.abc import Callable
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from typing import Any
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent / "py_modules"))
 
 from translate_game.assets import Assets, Paths
-from translate_game.catalog import MODELS, OCR_ONLY, TARGETS
+from translate_game.catalog import MODELS, OCR_ONLY, SOURCES, TARGETS, validate
 from translate_game.cli import Cli, CliError
 from translate_game.glossary import Entries, Glossary
 from translate_game.live import Live
@@ -25,6 +31,8 @@ from translate_game.scene import Scene
 from translate_game.translation_cache import attach, configure
 
 Message = dict[str, Any]
+CHUNK = 64 * 1024
+LOADING = "Loading the model…"
 
 
 class Bridge:
@@ -41,7 +49,9 @@ class Bridge:
         state = self.assets.catalog()
         return {
             "models": [{"id": key, **item} for key, item in state["models"].items()],
+            "sources": SOURCES,
             "targets": list(TARGETS),
+            "names": TARGETS,
             "busy": bool(state["busy"]),
             "progress": state["progress"],
             "message": state["message"],
@@ -59,8 +69,8 @@ class Bridge:
 
     def _profile(self, msg: Message, save: bool = False) -> Entries:
         folder = self._folder(msg)
-        target = msg["target"]
-        if target not in TARGETS:
+        target, source = msg["target"], msg.get("source", "en")
+        if target not in TARGETS or source not in SOURCES:
             raise ValueError
         if folder is None:
             if save:
@@ -68,8 +78,8 @@ class Bridge:
             return {"rules": {}}
         glossary = Glossary(folder)
         if save:
-            glossary.replace(1, target, msg["rules"], msg.get("automatic"))
-        return glossary.profile(1, target)
+            glossary.replace(1, target, msg["rules"], msg.get("automatic"), source)
+        return glossary.profile(1, target, source)
 
     async def _prepare(self, roles: Roles) -> None:
         if self.scene:
@@ -80,6 +90,8 @@ class Bridge:
             raise ValueError
         if "ai" in msg and not isinstance(msg["ai"], dict):
             raise ValueError
+        target, source = msg["target"], msg.get("source", "en")
+        validate(source, target, msg["model"])
         entries = self._profile(msg)
         roles = Roles(
             msg.get("ai"),
@@ -87,6 +99,7 @@ class Bridge:
             TARGETS[msg["target"]],
             entries["rules"],
             entries.get("automatic", ()),
+            source,
         )
         if isinstance(roles.translation.remote, Cli):
             roles.translation.remote.check_installed()
@@ -97,16 +110,15 @@ class Bridge:
             if not isinstance(options, dict):
                 raise ValueError
             remember(folder / "options.json", options)
-        target = msg["target"]
 
         self.scene = Scene(
             roles,
-            partial(Glossary(folder).learn, 1, target) if folder else None,
+            partial(Glossary(folder).learn, 1, target, source=source) if folder else None,
             # The capture never includes the overlay, so the page before can stay on screen.
             steady=True,
         )
         if folder:
-            attach(self.scene, folder, target, ai, roles.rules)
+            attach(self.scene, folder, target, ai, roles.rules, source)
         self.cancel.clear()
         self.roles = roles
         self.live = self.scene.live
@@ -205,7 +217,8 @@ class Bridge:
                 if msg.get("again") is True and self.scene.unchanged(
                     msg["blocks"], msg["area"], exact=exact
                 ):
-                    return {"unchanged": True, "active": True}
+                    same = {"unchanged": True, "active": True}
+                    return same | {"doubtful": True} if exact and self.scene.doubtful else same
                 self.scene.page(
                     msg["blocks"],
                     msg["area"],
@@ -231,16 +244,23 @@ class Bridge:
                     "active": True,
                     "loading": True,
                     "text": "",
-                    "message": "Loading the model…",
+                    "message": LOADING,
                 }
             await self.load
             self.load = None
         return {
             "active": bool(self.live),
             "text": self.live.text if self.live else "",
-            "message": self.scene.message(self.roles.warning) if self.roles and self.scene else "",
+            **({"waking": True} if self.roles and self.roles.waking else {}),
+            "message": self._message(),
             **(self.scene.info() if self.scene else {}),
         }
+
+    def _message(self) -> str:
+        if not self.roles or not self.scene:
+            return ""
+        # After a long pause the model is loaded again.
+        return LOADING if self.roles.waking else self.scene.message(self.roles.warning)
 
     async def close(self) -> None:
         await self._stop()
@@ -251,16 +271,45 @@ def answer(request: int | None, reply: Message) -> None:
     print(json.dumps({"id": request, **reply}), flush=True)
 
 
-async def run() -> None:
-    root = Path.home() / "Library/Application Support/TranslateGame"
-    engine = Path(__file__).resolve().parent / "engine/llama-server"
-    bridge = Bridge(root, engine)
+def places(system: str) -> tuple[Path, Path]:
+    """The folder of the data and the engine that comes with the app."""
+    bundled = Path(__file__).resolve().parent / "engine"
+    if system == "win32":
+        return Path(os.environ["LOCALAPPDATA"]) / "Ludoglot", bundled / "llama-server.exe"
+    # The first name of the project, so that models and profiles stay where they were.
+    return Path.home() / "Library/Application Support/TranslateGame", bundled / "llama-server"
+
+
+def pump(fd: int, reader: asyncio.StreamReader, loop: asyncio.AbstractEventLoop) -> None:
+    """Read the commands in a thread.
+
+    Windows has no asynchronous reads on the pipe that another program gives to a new process.
+    """
+    # The loop can be closed while a read is waiting. Nobody needs those bytes any more.
+    with suppress(RuntimeError):
+        # Not sys.stdin: its lock would stop Python from exiting during a read.
+        while chunk := os.read(fd, CHUNK):
+            loop.call_soon_threadsafe(reader.feed_data, chunk)
+        loop.call_soon_threadsafe(reader.feed_eof)
+
+
+async def commands(reader: asyncio.StreamReader) -> Callable[[], None]:
+    """Fill the reader with the commands of the app. The result stops doing it."""
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=6 * 1024 * 1024)
+    if sys.platform == "win32":
+        Thread(target=pump, args=(sys.stdin.fileno(), reader, loop), daemon=True).start()
+        return lambda: None
     transport, _ = await loop.connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
     )
     loop.add_signal_handler(signal.SIGTERM, transport.close)
+    return transport.close
+
+
+async def run() -> None:
+    bridge = Bridge(*places(sys.platform))
+    reader = asyncio.StreamReader(limit=6 * 1024 * 1024)
+    disconnect = await commands(reader)
 
     async def respond(msg: Message) -> None:
         answer(msg["id"], await bridge.handle(msg))
@@ -295,7 +344,7 @@ async def run() -> None:
                 await respond(msg)
             del msg, raw
     finally:
-        transport.close()
+        disconnect()
         if listing:
             listing.cancel()
             await asyncio.gather(listing, return_exceptions=True)

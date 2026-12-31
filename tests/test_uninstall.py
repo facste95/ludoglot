@@ -9,6 +9,7 @@ from threading import Event
 from unittest import mock
 from urllib.error import URLError
 
+from support import needs_unix
 from translate_game import catalog
 from translate_game.assets import Assets
 from translate_game.catalog import Artifact
@@ -40,10 +41,10 @@ class UninstallTest(unittest.IsolatedAsyncioTestCase):
             mock.patch.multiple(
                 catalog,
                 MODELS=MODELS,
-                COMMON=COMMON,
+                COMMON=(ENGINE, OCR),
                 ENGINE=ENGINE,
                 OCR=OCR,
-                ENGLISH=ENGLISH,
+                READERS={"en": ENGLISH},
             ),
             mock.patch("translate_game.install.urlopen", side_effect=URLError("offline")),
         ):
@@ -71,6 +72,7 @@ class UninstallTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.files(), INSTALLED)
         self.assertTrue(self.outside.exists())
 
+    @needs_unix
     def test_a_link_is_refused_and_its_target_is_kept(self) -> None:
         link = self.root / HY.name
         link.unlink()

@@ -25,7 +25,15 @@ export function Select<T>(props: Props<T>) {
   const open = opened && !disabled;
   const find = (selector: string) => root.current?.querySelector<HTMLElement>(selector);
   useEffect(() => {
-    if (open) (find("[aria-selected=true]") ?? find("[role=option]"))?.focus();
+    if (!open) return;
+    (find("[aria-selected=true]") ?? find("[role=option]"))?.focus();
+    // Moving on to another setting closes the list, like B.
+    const node = root.current;
+    const leave = ({ relatedTarget }: FocusEvent) => {
+      if (relatedTarget && !node?.contains(relatedTarget as Node)) setOpened(false);
+    };
+    node?.addEventListener("focusout", leave);
+    return () => node?.removeEventListener("focusout", leave);
   }, [open]);
   function close() {
     // Before the list goes away, or Steam moves the focus to the top of the panel.
@@ -99,9 +107,9 @@ export function Select<T>(props: Props<T>) {
                 width: "100%",
                 minWidth: 0,
                 padding: "9px 12px",
-                fontSize: 14,
+                fontSize: 15,
                 textAlign: "left",
-                boxShadow: option === current ? "inset 3px 0 #79ddff" : undefined,
+                boxShadow: option === current ? "inset 3px 0 currentColor" : undefined,
               }}
               onClick={() => {
                 close();

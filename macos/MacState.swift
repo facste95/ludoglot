@@ -17,7 +17,33 @@ import SwiftUI
     }
   }
   @Published var languages = ["it": "Italian"]
-  @Published var target = "it" { didSet { if oldValue != target { reload() } } }
+  @Published var sources = ["en": "English"]
+  /// The language of the game. Choosing the same one twice swaps the two.
+  @Published var source = "en" {
+    didSet {
+      guard oldValue != source else { return }
+      if source == target { target = oldValue }
+      reload()
+      if accurate { prepareReader() }
+    }
+  }
+  @Published var target = "it" {
+    didSet {
+      guard oldValue != target else { return }
+      if source == target {
+        guard sources[oldValue] != nil else {
+          status = "This Mac cannot read \(languages[oldValue] ?? oldValue) in a game."
+          target = oldValue
+          return
+        }
+        source = oldValue
+      }
+      reload()
+    }
+  }
+  /// English is the only language with a choice.
+  var accurate: Bool { accurateOCR || source != WindowOCR.fast }
+  var languageName: String { sources[source] ?? source }
   @Published var mode = "none" { didSet { reload() } }
   @Published private(set) var cacheLimit = 0
   @Published private(set) var cacheCount = 0
@@ -54,9 +80,9 @@ import SwiftUI
   @Published var extras = Extras() { didSet { revoke() } }
   @Published var suggestions: [String: String] = [:]
   @Published var linked = false { didSet { revoke() } }
-  var canLink: Bool { translation.provider != "google" && (translation.remote || translation.model == "gemma4-e2b") }
+  var canLink: Bool { !translation.google && (translation.remote || translation.model == "gemma4-e2b") }
   var effectiveAnalysis: MacChoice { linked ? MacChoice(provider: "joint") : analysis }
-  var canJoin: Bool { translation.provider != "google" && (translation.remote || translation.model != "hy-mt3") }
+  var canJoin: Bool { !translation.google && (translation.remote || translation.model != "hy-mt3") }
   var required: Set<String> {
     Set([translation, effectiveAnalysis].filter { $0.provider == "local" }.map { $0.model })
   }
@@ -295,8 +321,8 @@ import SwiftUI
     offline = false
     consent = false
   }
-  private var warmed = false
-  var warm: () -> Void = WindowOCR.warm
+  private var warmed: Set<String> = []
+  var warm: (String) -> Void = WindowOCR.warm
   private var nextRead = Date.distantPast
   func preset(_ name: String) {
     extras.timing = Extras.pace(name, remote: translation.remote)
@@ -387,6 +413,14 @@ import SwiftUI
     manual = reading["manual"] as? Bool ?? manual
     onInput = !manual && reading["input"] as? Bool ?? (onInput && !manual)
     accurateOCR = reading["accurate"] as? Bool ?? accurateOCR
+    // Up to 0.8.0 a profile did not say its language, because it was always English.
+    let from = reading["source"] as? String ?? "en"
+    var to = reading["target"] as? String ?? target
+    if from == to { to = from == "it" ? "en" : "it" }
+    if sources[from] != nil, languages[to] != nil {
+      // In this order the two are never the same.
+      if from == target { (target, source) = (to, from) } else { (source, target) = (from, to) }
+    }
     // Up to 0.3.0 each profile had its own reading shortcut, among three letters.
     if let key = ["g": HotKey.g, "y": .y][reading["key"] as? String ?? ""],
       shortcuts[.translate] == Shortcuts.standard[.translate]
@@ -571,10 +605,9 @@ import SwiftUI
           id: id, name: names[id] ?? id, size: size, installed: row["installed"] as? Bool == true,
           present: row["present"] as? Bool == true)
       }
-      let english = Locale(identifier: "en")
-      for key in reply["targets"] as? [String] ?? [] {
-        self.languages[key] = english.localizedString(forLanguageCode: key)?.capitalized ?? key
-      }
+      self.languages = reply["names"] as? [String: String] ?? self.languages
+      let sources = reply["sources"] as? [String: String] ?? [:]
+      self.sources.merge(sources.filter { WindowOCR.reads($0.key) }) { $1 }
       if self.busy { self.status = reply["message"] as? String ?? "" }
       self.busy = reply["busy"] as? Bool == true
       self.progress = reply["progress"] as? Double ?? 0
@@ -627,6 +660,7 @@ import SwiftUI
     data["linked"] = linked
     var reading: Message = ["manual": manual, "accurate": accurateOCR, "input": onInput]
     if band == "custom" { reading["area"] = area.fractions }
+    (reading["source"], reading["target"]) = (source, target)
     data["reading"] = reading
     return data
   }
@@ -657,7 +691,7 @@ import SwiftUI
     let before = NSDictionary(dictionary: options)
     loadingProfile = !profile.isEmpty
     guard loadingProfile else { return }
-    engine.send("profile", ["profile": profile, "target": target]) { reply in
+    engine.send("profile", ["profile": profile, "source": source, "target": target]) { reply in
       guard self.profileVersion == version else { return }
       self.loadingProfile = false
       self.readCache(reply)
@@ -713,7 +747,8 @@ import SwiftUI
     let version = profileVersion
     let automatic = terms.filter { $0.automatic && !$0.edited }.map(\.source)
     let request: Message = [
-      "profile": profile, "target": target, "rules": rules, "automatic": automatic,
+      "profile": profile, "source": source, "target": target, "rules": rules,
+      "automatic": automatic,
     ]
     syncingTerms = true
     engine.send("save", request) { reply in
@@ -772,7 +807,7 @@ import SwiftUI
     lastOutcome = ""
     nextRead = Date.distantPast
     let payload: Message = [
-      "profile": profile, "offline": offline, "target": target,
+      "profile": profile, "offline": offline, "source": source, "target": target,
       "options": options, "model": managed.isEmpty ? "hy-mt3" : managed, "ai": ai,
     ]
     generation += 1
@@ -795,8 +830,8 @@ import SwiftUI
     activity.add(
       "Started · \(translation.label) · "
         + (manual ? "Manual" : onInput ? "On input" : "Automatic")
-        + (accurateOCR ? " · Accurate OCR" : ""))
-    if accurateOCR { prepareReader() }
+        + (accurate ? " · Accurate OCR" : ""))
+    if accurate { prepareReader() }
     engine.send("start", payload) { [self] reply in
       guard self.generation == version else { return }
       self.handle(reply)
@@ -815,10 +850,10 @@ import SwiftUI
 
   /// The first accurate scan on a Mac can take many seconds. Spend them before the first press.
   private func prepareReader() {
-    guard !warmed, scanVersion == nil else { return }
-    warmed = true
+    guard !warming, scanVersion == nil, warmed.insert(source).inserted else { return }
     warming = true
     let warm = self.warm
+    let language = source
     let start = Date()
     Task {
       try? await Task.sleep(for: .seconds(25))
@@ -828,7 +863,7 @@ import SwiftUI
       }
     }
     Task {
-      await Task.detached(priority: .userInitiated) { warm() }.value
+      await Task.detached(priority: .userInitiated) { warm(language) }.value
       warming = false
       let seconds = Date().timeIntervalSince(start)
       if seconds > 1 { activity.add("Accurate OCR ready in " + Self.seconds(seconds)) }
@@ -866,6 +901,8 @@ import SwiftUI
     if active { activity.add(message, problem: problem) }
     let place = problem && showStatus ? current() : nil
     reset()
+    // This service asks again in every session.
+    if translation.provider == "google-free" { consent = false }
     status = message
     if let (window, focused) = place, focused {
       statusBadge.show(.note(message, problem: true), on: window.frame)
@@ -881,7 +918,8 @@ import SwiftUI
         return
       }
       // Refresh the counters even if stop already returned the latest glossary.
-      self.engine.send("profile", ["profile": self.profile, "target": self.target]) { saved in
+      let request = ["profile": self.profile, "source": self.source, "target": self.target]
+      self.engine.send("profile", request) { saved in
         guard self.profileVersion == version, self.generation == run else { return }
         self.syncingTerms = false
         self.readCache(saved)
@@ -1022,7 +1060,11 @@ import SwiftUI
     if reply["unchanged"] as? Bool == true {
       if onInput {
         // The page was only checked. Its translation stays in view.
-        if fed && changedSinceInput { looks = 0 }
+        if fed && reply["doubtful"] as? Bool == true && looked < Self.mostLooks {
+          looks = max(looks, 1)  // One word is different: another reading tells if it is noise.
+        } else if fed && changedSinceInput {
+          looks = 0
+        }
         return
       }
       if working {
@@ -1360,7 +1402,8 @@ import SwiftUI
     let crop = area
     scanVersion = version
     let scan = self.scan
-    let accurate = accurateOCR
+    let accurate = self.accurate
+    let language = source
     // Vision should favour the spelling on screen, never the translated names.
     let vocabulary = terms.map(\.source).filter { !$0.isEmpty }
     // Vision may finish long after cancel(). Invalidate the result at the deadline,
@@ -1373,7 +1416,7 @@ import SwiftUI
     }
     Task {
       let result = await Task.detached(priority: .userInitiated) {
-        scan(window, region, timing[1], crop, accurate, vocabulary)
+        scan(window, region, timing[1], crop, accurate, vocabulary, language)
       }.value
       watchdog.cancel()
       scanVersion = nil

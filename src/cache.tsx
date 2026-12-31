@@ -1,7 +1,8 @@
-import { ButtonItem, PanelSection, PanelSectionRow as Row } from "@decky/ui";
+import { ButtonItem, PanelSectionRow as Row } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { type Cache, rpc } from "./rpc";
 import { Select } from "./select";
+import { Card } from "./theme";
 
 const limits = [
   { data: 0, label: "Session only" },
@@ -34,7 +35,7 @@ export function TranslationCache({ id }: { id: number }) {
   const limit = saved?.cacheLimit ?? 0;
   const count = saved?.cacheCount ?? 0;
   return (
-    <PanelSection title="Translation cache">
+    <Card title="Translation cache">
       <Row>
         <Select
           label="Keep on this Deck"
@@ -54,6 +55,7 @@ export function TranslationCache({ id }: { id: number }) {
       {count > 0 && (
         <Row>
           <ButtonItem
+            layout="below"
             disabled={busy}
             onClick={() => (confirm ? void apply(limit, true) : setConfirm(true))}
           >
@@ -63,9 +65,11 @@ export function TranslationCache({ id }: { id: number }) {
       )}
       {confirm && (
         <Row>
-          <ButtonItem onClick={() => setConfirm(false)}>Keep translations</ButtonItem>
+          <ButtonItem layout="below" onClick={() => setConfirm(false)}>
+            Keep translations
+          </ButtonItem>
         </Row>
       )}
-    </PanelSection>
+    </Card>
   );
 }

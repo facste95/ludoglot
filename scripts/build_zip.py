@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_FILES = (
     "LICENSE",
     "THIRD_PARTY.md",
+    "assets/fonts/OFL.txt",
     "dist/index.js",
     "docs/LGPL-2.1.txt",
     "main.py",

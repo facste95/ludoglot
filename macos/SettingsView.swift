@@ -1,7 +1,8 @@
 import SwiftUI
 
 private let startDelay = 5
-private let consentNote = " · Until you quit or change these settings. Charges may apply."
+private let consentNote = " · Until you quit or change these settings."
+private let unofficial = " This service is unofficial and may stop at any time."
 
 @MainActor
 struct SettingsView: View {
@@ -154,11 +155,14 @@ private struct SessionBar: View {
     Toggle(isOn: $state.consent) {
       let services = [state.translation, state.effectiveAnalysis].filter { $0.remote }.map(
         destination)
+      let free = state.translation.provider == "google-free"
       Text(
-        (state.translation.provider == "google" && !state.effectiveAnalysis.remote
+        (state.translation.google && !state.effectiveAnalysis.remote
           ? "Send recognized text to " : "Send text, glossary and context to ")
           + Array(Set(services)).sorted().joined(separator: ", ")
-          + consentNote)
+          + (free ? " · For this session only." : consentNote)
+          + (free && !state.effectiveAnalysis.remote ? "" : " Charges may apply.")
+          + (free ? unofficial : ""))
     }
   }
 
@@ -223,9 +227,11 @@ private struct GamePane: View {
         }
         reading
         Section("Languages") {
-          LabeledContent("Source language", value: "English")
+          Picker("Translate from", selection: $state.source) {
+            ForEach(sorted(state.sources), id: \.key) { Text($0.value).tag($0.key) }
+          }
           Picker("Translate to", selection: $state.target) {
-            ForEach(languages, id: \.key) { Text($0.value).tag($0.key) }
+            ForEach(sorted(state.languages), id: \.key) { Text($0.value).tag($0.key) }
           }
         }
         Section("Profile") {
@@ -380,8 +386,8 @@ private struct GamePane: View {
     .tag(tag)
   }
 
-  private var languages: [(key: String, value: String)] {
-    state.languages.sorted { $0.value < $1.value }
+  private func sorted(_ languages: [String: String]) -> [(key: String, value: String)] {
+    languages.sorted { $0.value < $1.value }
   }
 
   private var delayed: Binding<Bool> {
@@ -407,7 +413,7 @@ private struct ModesPane: View {
           RoleFields(
             state: state, role: .translation,
             providers: [
-              "local", "google", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
+              "local", "google", "google-free", "gemini", "claude", "openai", "compatible", "codex", "claude-code",
             ],
             local: state.models, openAccounts: openAccounts)
           if state.translation.provider == "google" {
@@ -540,6 +546,12 @@ struct RoleFields: View {
     case "google":
       account
       Text("Google charges by character. Only the recognized text is sent.").font(.callout)
+    case "google-free":
+      Text(
+        "No key and no account. The text of the game goes to Google. This service is unofficial: "
+          + "it may be slow, refuse requests or stop at any time."
+      )
+      .font(.callout)
     case "codex", "claude-code":
       Text("Install the CLI and sign in first. Requests may use the network and your account quota.")
         .font(.callout)
@@ -702,7 +714,7 @@ private struct GlossaryPane: View {
       "No terms yet",
       systemImage: "character.book.closed",
       description: Text(
-        "Add names to keep in English or translate consistently.")
+        "Add names to keep in \(state.languageName) or translate consistently.")
     )
   }
 
@@ -720,7 +732,7 @@ private struct GlossaryPane: View {
     if !items.isEmpty {
       Section {
         ForEach(items) { term in
-          TermRow(term: binding(term), focused: $focused) {
+          TermRow(term: binding(term), language: state.languageName, focused: $focused) {
             state.terms.removeAll { $0.id == term.id }
           }
           .id(term.id)
@@ -742,7 +754,7 @@ private struct GlossaryPane: View {
 
   private var scope: String {
     let game = state.mode == "manual" ? state.profileName : state.game?.label ?? ""
-    return "\(game) · \(state.languages[state.target] ?? state.target)"
+    return "\(game) · \(state.languageName) → \(state.languages[state.target] ?? state.target)"
   }
 
   private func add(_ scroll: ScrollViewProxy, term: Term = Term(source: "", target: "")) {
@@ -771,11 +783,16 @@ private struct TermRow: View {
   @Binding var term: Term
   /// Kept apart from the text, which can match the original for a moment while typing.
   @State private var keep: Bool
+  let language: String
   let focused: FocusState<UUID?>.Binding
   let remove: () -> Void
 
-  init(term: Binding<Term>, focused: FocusState<UUID?>.Binding, remove: @escaping () -> Void) {
+  init(
+    term: Binding<Term>, language: String, focused: FocusState<UUID?>.Binding,
+    remove: @escaping () -> Void
+  ) {
     _term = term
+    self.language = language
     _keep = State(initialValue: term.wrappedValue.source == term.wrappedValue.target)
     self.focused = focused
     self.remove = remove
@@ -783,7 +800,7 @@ private struct TermRow: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      TextField("English text", text: $term.source, prompt: Text("English text"))
+      TextField("\(language) text", text: $term.source, prompt: Text("\(language) text"))
         .labelsHidden()
         .focused(focused, equals: term.id)
       Toggle("Keep original", isOn: $keep)

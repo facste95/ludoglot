@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from support import Awake
 from translate_game.assets import Paths
 from translate_game.providers import Remote
 from translate_game.roles import Roles
@@ -80,7 +81,7 @@ class FakeRemote(Remote):
         return await self._models[provider].reply(prompt)
 
 
-class FakeRuntime:
+class FakeRuntime(Awake):
     def __init__(self, reply: Model, server: Path, model: Path, model_id: str) -> None:
         self.loaded = (server, model, model_id)
         self.starts = 0

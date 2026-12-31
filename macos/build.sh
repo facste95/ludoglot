@@ -40,9 +40,10 @@ for size in 16 32 128 256 512; do
     sips -z $((size * 2)) $((size * 2)) assets/app-icon.png --out "$icons/icon_${size}x$size@2x.png" > /dev/null
 done
 iconutil -c icns "$icons" -o "$res/Ludoglot.icns"
-cp macos/bridge.py "$res"
+cp desktop/bridge.py "$res"
 cp -R macos/licenses "$res/licenses"
-cp LICENSE THIRD_PARTY.md "$res/licenses/"
+cp assets/fonts/AtkinsonHyperlegibleNext-Medium.ttf "$res/"
+cp LICENSE THIRD_PARTY.md assets/fonts/OFL.txt "$res/licenses/"
 cp py_modules/translate_game/*.py "$res/py_modules/translate_game/"
 cp "$prefix/bin/python3.12" "$res/python/bin/"
 "$python" -I - "$prefix" "$res" <<'PY'

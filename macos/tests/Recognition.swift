@@ -51,6 +51,43 @@ extension Check {
     checkSmallPrint("Return to the village elder", points: 14, accurate: true)
   }
 
+  /// The other languages of a game, whose menus are in capital letters or have no spaces.
+  static func checkOtherLanguages() {
+    let menus = [
+      ("de", ["SPIEL LADEN", "Einstellungen", "Zurück zum Hauptmenü"]),
+      ("es", ["¿Quién eres tú?", "Nueva partida"]),
+      ("ja", ["ゲームを始める", "この剣は誰のものですか？"]),
+      ("zh-Hans", ["开始游戏", "你从哪里来？"]),
+      ("ko", ["새 게임", "당신은 누구입니까?"]),
+      ("ru", ["НОВАЯ ИГРА", "Кто ты такой?"]),
+      ("pl", ["Wczytaj grę", "Kim jesteś?"]),
+    ]
+    for (language, phrases) in menus where WindowOCR.reads(language) {
+      let context = CGContext(
+        data: nil, width: 1280, height: 800, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+      context.setFillColor(CGColor(red: 0.09, green: 0.11, blue: 0.14, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 1280, height: 800))
+      for (i, phrase) in phrases.enumerated() {
+        context.textPosition = CGPoint(x: 100, y: 700 - CGFloat(i) * 120)
+        let text = NSAttributedString(
+          string: phrase,
+          attributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: NSColor.white])
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
+      }
+      let result = WindowOCR.read(
+        context.makeImage()!, timeout: 90, accurate: language != WindowOCR.fast,
+        language: language)
+      let found = (result?.lines ?? []).compactMap { $0["text"] as? String }
+      print("Other language", language, found)
+      // Between "？" and "?" there is no difference for a translation.
+      let same = zip(found, phrases).allSatisfy {
+        $0.replacingOccurrences(of: "？", with: "?") == $1.replacingOccurrences(of: "？", with: "?")
+      }
+      precondition(same && found.count == phrases.count, "\(language) \(found)")
+    }
+  }
+
   private static func checkSmallPrint(_ phrase: String, points: CGFloat, accurate: Bool) {
     let size = CGSize(width: 1280, height: 800)
     func blank(_ width: Int, _ height: Int) -> CGContext {
@@ -179,6 +216,19 @@ extension Check {
     ] {
       precondition(WindowOCR.tidy(read) == right, WindowOCR.tidy(read))
     }
+    for (read, right) in [
+      "Dead7 How can you be dead7": "Dead7 How can you be dead?",
+      "You're thinking, aren't you?7": "You're thinking, aren't you?", "Are you a poet7?": "Are you a poet?",
+      "Is it 7?": "Is it 7?", "Only 17?": "Only 17?",
+      "And what do you want7 Nothing.": "And what do you want? Nothing.",
+      "Area7": "Area7", "Open level7 first": "Open level7 first", "It costs 7": "It costs 7",
+      "Go to Area7": "Go to Area7", "Race against Player7": "Race against Player7",
+      "Check the code X7!": "Check the code X7!", "Is this Area7": "Is this Area7",
+      "Go down to level7": "Go down to level7", "Wo ist level7?": "Wo ist level7?",
+      "Area7 What do you want?": "Area7 What do you want?",
+    ] {
+      precondition(WindowOCR.asking(read) == right, WindowOCR.asking(read))
+    }
     var result = WindowOCR.recognize(timeout: 1, accurate: true) { _ in
       [("Would you say this is a", 1, CGRect(x: 0, y: 0.6, width: 0.5, height: 0.1)),
        ("caseạii", 0.3, CGRect(x: 0, y: 0.4, width: 0.1, height: 0.1)),
@@ -224,20 +274,171 @@ extension Check {
   }
 
   /// What the overlay would put on screen, without showing any window.
-  @MainActor static func drawing(_ view: TranslationCanvas) -> NSBitmapImageRep {
+  @MainActor static func drawing(_ view: TranslationCanvas, density: Int = 1) -> NSBitmapImageRep {
     let size = view.bounds.size
     let bitmap = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+      bitmapDataPlanes: nil, pixelsWide: Int(size.width) * density, pixelsHigh: Int(size.height) * density,
       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     let context = NSGraphicsContext(bitmapImageRep: bitmap)!
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context.cgContext, flipped: true)
+    context.cgContext.scaleBy(x: CGFloat(density), y: CGFloat(density))
     context.cgContext.translateBy(x: 0, y: size.height)
     context.cgContext.scaleBy(x: 1, y: -1)
     view.draw(view.bounds)
     return bitmap
+  }
+
+  /// A larger text is a share of the one of the game, and keeps its proportions and its space.
+  @MainActor static func checkTextSize() {
+    checkPanelRows()
+    checkPanelWord()
+    checkLabelWidth()
+    checkMenuSizes()
+    checkInventorySize()
+    func saved(_ style: Message) -> NSDictionary { BaseStyle(style).json as NSDictionary }
+    precondition(saved(["scale": 150]) == ["scale": 150], "\(saved(["scale": 150]))")
+    precondition(saved(["scale": 100]) == [:] && saved(["scale": 900]) == [:])
+    precondition(saved(["size": 24]) == ["size": 24], "a fixed size of an older profile")
+
+    let view = TranslationCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+    /// The rows of the drawing with letters, for a word alone in the space it may take.
+    func letters(_ line: Double, room: Double, scale: Int?) -> [Int] {
+      var style: Message = ["background": "#000000", "color": "#ffffff"]
+      if let scale { style["scale"] = scale }
+      view.blocks = [
+        ["text": "HHH", "box": [0.1, 0.1, 0.8, line], "line": line, "rows": 2, "room": room,
+          "style": style] as Message
+      ]
+      let image = drawing(view)
+      return (0..<400).filter { y in
+        (0..<400).contains { x in image.colorAt(x: x, y: y)!.redComponent > 0.5 }
+      }
+    }
+    let title = letters(0.1, room: 0.5, scale: nil).count
+    let body = letters(0.05, room: 0.5, scale: nil).count
+    for scale in [150, 200] {
+      for (line, plain) in [(0.1, title), (0.05, body)] {
+        let larger = letters(line, room: 0.5, scale: scale).count
+        precondition(abs(larger - plain * scale / 100) <= 2, "\(scale)%: \(plain), then \(larger)")
+      }
+    }
+    let tight = letters(0.05, room: 0.06, scale: 200)
+    precondition(tight.count >= body && tight.last! < 64, "it covers its neighbour \(tight)")
+  }
+
+  /// Count the separate bands of ink, regardless of the font or the gaps between rows.
+  @MainActor static func panelRows(_ body: String, scale: Int, density: Int) -> Int {
+    let view = TranslationCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+    view.panels = [
+      ["box": [0.1, 0.1, 0.525, 0.4], "room": 0.85, "count": 2, "style": ["scale": scale]]
+    ]
+    view.blocks = [
+      ["panel": 0, "box": [0.1, 0.1, 0.5, 0.05], "text": "Spada del guardiano",
+        "style": ["color": "#ff0000", "customInk": true] as Message],
+      ["panel": 0, "box": [0.1, 0.25, 0.5, 0.2], "line": 0.04, "rows": 4, "text": body],
+    ]
+    let image = drawing(view, density: density)
+    var title = false
+    var bands = 0
+    var previous = false
+    for y in 0..<image.pixelsHigh {
+      let ink = (40 * density..<255 * density).contains { x in
+        let pixel = image.colorAt(x: x, y: y)!
+        if pixel.redComponent > 0.5 && pixel.greenComponent < 0.2 { title = true }
+        return pixel.greenComponent > 0.5
+      }
+      if ink && !previous { bands += 1 }
+      previous = ink
+    }
+    precondition(title, "missing title")
+    return bands
+  }
+
+  @MainActor static func checkPanelRows() {
+    for density in [1, 2] {
+      for scale in [125, 150] {
+        let rows = panelRows("Una lama\nforgiata\nnel fuoco\nantico", scale: scale, density: density)
+        precondition(rows == 4, "\(scale)% at \(density)x drew only \(rows) rows")
+      }
+    }
+    // Rows that AppKit breaks by itself were lost on a screen that is not Retina.
+    let long = "Una lama forgiata nel nord, luminosa quando il pericolo si avvicina."
+    let drawn = [1, 2].map { panelRows(long, scale: 200, density: $0) }
+    precondition(drawn[0] == drawn[1] && drawn[0] > 1, "rows at 1x and 2x: \(drawn)")
+  }
+
+  @MainActor static func checkPanelWord() {
+    let word = "straordinariamente"
+    let plain = panelRows(word, scale: 100, density: 2)
+    let larger = panelRows(word, scale: 200, density: 2)
+    precondition(plain == 1 && larger == 1, "split word: \(plain), then \(larger) rows")
+    // Japanese has no spaces, and a very long word is already split at 100%.
+    for text in ["港の灯台は何年も空き家だが、毎晩あかりが灯っている。", "Il Donaudampfschifffahrtsgesellschaftskapitän ti aspetta"] {
+      let rows = [100, 200].map { panelRows(text, scale: $0, density: 2) }
+      precondition(rows[1] > rows[0], "\(text) does not grow: \(rows)")
+    }
+  }
+
+  @MainActor static func checkLabelWidth() {
+    let view = TranslationCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+    for scale in [150, 200] {
+      view.blocks = [
+        ["text": "Riconoscimenti", "box": [0.25, 0.1, 0.34, 0.065], "sides": [0.25, 0.9],
+          "room": 0.085, "style": ["scale": scale]]
+      ]
+      let image = drawing(view)
+      let width = (0..<400).filter { image.colorAt(x: $0, y: 50)!.alphaComponent > 0.5 }.count
+      let ink = (0..<400).filter { x in
+        (40..<74).contains { y in image.colorAt(x: x, y: y)!.redComponent > 0.5 }
+      }
+      let span = ink.last! - ink.first! + 1
+      precondition(width <= max(136, span + 12), "\(scale)% took \(width) for \(span) points of ink")
+    }
+  }
+
+  @MainActor static func checkMenuSizes() {
+    let view = TranslationCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+    view.blocks = [
+      ["text": "HHH", "box": [0.2, 0.0, 0.3, 0.065], "room": 0.085, "style": ["scale": 200]],
+      ["text": "HHH", "box": [0.2, 0.085, 0.5, 0.065], "room": 0.2, "style": ["scale": 200]],
+    ]
+    let two = drawing(view)
+    func inked(_ y: Int) -> Bool { (0..<400).contains { two.colorAt(x: $0, y: y)!.redComponent > 0.5 } }
+    let pair = [(0..<34).filter(inked).count, (34..<120).filter(inked).count]
+    precondition(pair[0] > 0 && abs(pair[0] - pair[1]) <= 1, "two entries: \(pair)")
+    for scale in [100, 200] {
+      view.blocks = (0..<5).map { i in
+        let width = 0.4 + Double(i) * 0.05
+        return ["text": "HHH", "box": [0.5 - width / 2, Double(i * 34) / 400, width, 0.065],
+          "room": i == 4 ? 0.2 : 0.085, "style": ["scale": scale]] as Message
+      }
+      let image = drawing(view)
+      let heights = (0..<5).map { i -> Int in
+        let end = i == 4 ? 216 : (i + 1) * 34
+        return (i * 34..<end).filter { y in
+          (120..<280).contains { x in image.colorAt(x: x, y: y)!.redComponent > 0.5 }
+        }.count
+      }
+      precondition(heights.min()! > 0 && heights.max()! - heights.min()! <= 1, "\(scale)%: \(heights)")
+    }
+  }
+
+  @MainActor static func checkInventorySize() {
+    let view = TranslationCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+    func letters(_ scale: Int) -> Int {
+      view.blocks = [
+        ["text": "HHH", "box": [0.1, 0.1, 0.25, 0.065], "room": 0.085, "style": ["scale": scale]],
+        ["text": "Riconoscimenti", "box": [0.1, 0.2, 0.25, 0.065], "style": ["scale": scale]],
+      ]
+      let image = drawing(view)
+      return (40..<74).filter { y in
+        (40..<140).contains { x in image.colorAt(x: x, y: y)!.redComponent > 0.5 }
+      }.count
+    }
+    precondition(letters(200) >= letters(100), "a tight cell shrank its neighbour below 100%")
   }
 
   /// A paragraph keeps the size of the original, then uses the free space, then gets smaller.

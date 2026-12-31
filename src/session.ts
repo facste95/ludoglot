@@ -1,5 +1,6 @@
 import type { AI, Saved } from "./ai";
 import type { Band, Position, Shortcut, ShortcutAction } from "./display";
+import type { createCatalog } from "./models";
 
 export type PanelBox = {
   box: number[];
@@ -37,9 +38,11 @@ export type Stage =
   | "done"
   | "empty"
   | "failed"
+  | "refused"
   | "hidden"
   | "off";
 export type Status = {
+  saved?: boolean;
   diag?: Reading;
   googleUsage?: { characters: number; limit: number; blocked: boolean };
   canSnap?: boolean;
@@ -47,6 +50,8 @@ export type Status = {
   panels?: PanelBox[];
   suspended?: boolean;
   stage?: Stage;
+  /** Why the translation service gets no requests for some minutes. */
+  refusal?: string;
   active: boolean;
   message: string;
   text: string;
@@ -77,6 +82,7 @@ export function lastReading({ phase, raw, kept, shown }: Reading) {
 
 export type Settings = {
   ai?: AI;
+  offline?: boolean;
   glossary?: number;
   options?: Partial<
     Omit<AI, "translation" | "analysis"> & Record<"translation" | "analysis", Saved>
@@ -99,7 +105,7 @@ export type Settings = {
 };
 type Backend = {
   available(): Promise<boolean>;
-  start(id: number, offline: boolean, config: Settings): Promise<Status>;
+  start(id: number, offline: boolean, config: Settings & { unsaved?: boolean }): Promise<Status>;
   stop(): Promise<void>;
   suspend(on: boolean): Promise<boolean>;
   sleep(): Promise<boolean>;
@@ -199,10 +205,22 @@ export class Controller {
     delay: START_DELAY,
   };
 
-  connections?: Omit<AI, "consent">;
-  gameKey?: number;
-  picks?: { game: number; target: string; terms: Record<string, string> };
+  consent = false;
+  setConsent = (allowed: boolean) => {
+    if (this.consent === allowed) return;
+    this.consent = allowed;
+    this.settingsChanged();
+  };
+  private settingsRevision = 0;
+  settingsSnapshot = () => this.settingsRevision;
+  settingsChanged = () => {
+    this.settingsRevision++;
+    for (const listener of this.listeners) listener();
+  };
+  picks?: { game: number; source: string; target: string; terms: Record<string, string> };
   readonly drafts = new Map<number, Settings>();
+  profileRevision = 0;
+  catalog?: ReturnType<typeof createCatalog>;
   /** The games whose last change is not on the disk. */
   readonly unsaved = new Set<number>();
 
@@ -256,8 +274,11 @@ export class Controller {
     this.pending = "start";
     this.publish({ active: true, message: "Starting…", text: "" });
     try {
-      const next = await timed(this.backend.start(id, offline, config));
-      if (token === this.revision) this.publish({ ...next, text: "" });
+      const request = this.unsaved.has(id) ? { ...config, unsaved: true } : config;
+      const next = await timed(this.backend.start(id, offline, request));
+      if (token !== this.revision) return;
+      if (next.saved === true) this.unsaved.delete(id);
+      this.publish({ ...next, text: "" });
     } catch (error) {
       report("start", error);
       if (token === this.revision) this.stop("Could not start");
@@ -298,6 +319,7 @@ export class Controller {
       if (token === this.revision && next.suggestions && this.settings.glossary !== 0)
         this.picks = {
           game: this.settings.glossary ?? id,
+          source: this.settings.source,
           target: this.settings.target,
           terms: next.suggestions,
         };

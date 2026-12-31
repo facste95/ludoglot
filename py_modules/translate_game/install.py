@@ -17,13 +17,14 @@ from typing import BinaryIO, cast
 from urllib.request import urlopen
 
 from .catalog import Artifact
+from .storage import put
 from .tls import context
 
 CHUNK = 512 * 1024
 SERVER = "llama-server"
 NETWORK_TIMEOUT = 6  # Seconds without data before a stalled read releases the installer.
 NETWORK_CHUNK = 32 * 1024
-# The pinned release takes 88 MB when alias libraries are copied.
+# The pinned release takes 102 MB when alias libraries are copied.
 EXTRACT_SPACE = 128 * 1024 * 1024
 Opener = Callable[[str], AbstractContextManager[BinaryIO]]
 
@@ -69,7 +70,7 @@ class Installer:
             try:
                 self._download(item, partial, cancel, progress)
                 _check(cancel)
-                partial.replace(path)
+                put(partial, path)
             except (OSError, HTTPException) as exc:
                 _check(cancel)
                 raise OSError("Download interrupted") from exc

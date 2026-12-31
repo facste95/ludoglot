@@ -11,9 +11,27 @@ class Artifact(NamedTuple):
 
 
 OCR_ONLY = "ocr-only"
-SOURCES = {"en": "English"}
+# The languages of the games, and those of the translations. The same names are in the requests.
+SOURCES = {
+    "en": "English",
+    "ja": "Japanese",
+    "zh-Hans": "Simplified Chinese",
+    "zh-Hant": "Traditional Chinese",
+    "ko": "Korean",
+    "ru": "Russian",
+    "uk": "Ukrainian",
+    "fr": "French",
+    "de": "German",
+    "es": "Spanish",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "tr": "Turkish",
+}
 TARGETS = {
     "it": "Italian",
+    "en": "English",
     "es": "Spanish",
     "fr": "French",
     "de": "German",
@@ -21,8 +39,12 @@ TARGETS = {
     "nl": "Dutch",
     "pl": "Polish",
     "tr": "Turkish",
+    "ru": "Russian",
+    "uk": "Ukrainian",
     "ja": "Japanese",
     "ko": "Korean",
+    "zh-Hans": "Simplified Chinese",
+    "zh-Hant": "Traditional Chinese",
 }
 
 MODELS = {
@@ -57,13 +79,16 @@ MODELS = {
         "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
     ),
 }
-# Up to 0.7.0 Gemma could also look at pictures of the screen, through this file.
-OBSOLETE = ("gemma-4-E2B-it-mmproj.gguf",)
+# Up to 0.7.0 Gemma could also look at pictures of the screen, through the first file. Up to 0.8.0
+# the engine used only the processor.
+OBSOLETE = ("gemma-4-E2B-it-mmproj.gguf", "llama-b13604-bin-ubuntu-x64.tar.gz")
+# It uses the graphics chip, about three times as fast on a Deck with a game open, and holds the
+# libraries for the processor too.
 ENGINE = Artifact(
-    "llama-b13604-bin-ubuntu-x64.tar.gz",
-    "https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-ubuntu-x64.tar.gz",
-    24796188,
-    "67a0d80fd05b0deaaf26825eeae23508dc96aef8083047dd6e8029b0a859fd49",
+    "llama-b13604-bin-ubuntu-vulkan-x64.tar.gz",
+    "https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-ubuntu-vulkan-x64.tar.gz",
+    29464858,
+    "ca16e37f13ef9aa99fc2bfc5cddf6ff9fc69f0168c45d0fbb97624de1733b205",
 )
 OCR = Artifact(
     "tesseract.x86_64",
@@ -71,14 +96,75 @@ OCR = Artifact(
     13318456,
     "887f6ead680ac1a875dea0d9a7afbdef4231ae44af06e8bdad3dbb3e44e3dbd8",
 )
-ENGLISH = Artifact(
-    "eng.traineddata",
-    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
-    4113088,
-    "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
-)
 
-COMMON = (ENGINE, OCR, ENGLISH)
+
+FAST = "tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd"
+# Larger, and right for about a sixth more of the short Japanese and Chinese texts of a menu.
+BEST = "tessdata_best/62367fe704461011109aafb29855b0ebb74b6f3d"
+
+
+def _reader(name: str, size: int, digest: str, folder: str = FAST) -> Artifact:
+    file = f"{name}.traineddata"
+    url = f"https://raw.githubusercontent.com/tesseract-ocr/{folder}/{file}"
+    return Artifact(file, url, size, digest)
+
+
+# What Tesseract needs to read each language.
+READERS = {
+    "en": _reader(
+        "eng", 4113088, "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+    ),
+    "ja": _reader(
+        "jpn", 14330109, "36bdf9ac823f5911e624c30d0553e890b8abc7c31a65b3ef14da943658c40b79", BEST
+    ),
+    "zh-Hans": _reader(
+        "chi_sim",
+        13077423,
+        "4fef2d1306c8e87616d4d3e4c6c67faf5d44be3342290cf8f2f0f6e3aa7e735b",
+        BEST,
+    ),
+    "zh-Hant": _reader(
+        "chi_tra",
+        12985735,
+        "1aa60488574cafa69486d919284f079ca9b68fcc7f6ad8dc1ff1b318dfd97028",
+        BEST,
+    ),
+    "ko": _reader(
+        "kor", 1677415, "6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2"
+    ),
+    "ru": _reader(
+        "rus", 3861738, "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225"
+    ),
+    "uk": _reader(
+        "ukr", 3825102, "d59e53e2bded32f4445f124b4b00240fcac7e8044c003ab822ccb94f0b3db59b"
+    ),
+    "fr": _reader(
+        "fra", 1130365, "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca"
+    ),
+    "de": _reader(
+        "deu", 1525436, "19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d"
+    ),
+    "es": _reader(
+        "spa", 2294433, "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
+    ),
+    "pt": _reader(
+        "por", 1982756, "c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb"
+    ),
+    "it": _reader(
+        "ita", 2701314, "b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827"
+    ),
+    "nl": _reader(
+        "nld", 6050296, "ced0e5e046a84c908a6aa7accbef9a232c4a5d9a8276691b81c6ee64d02963f6"
+    ),
+    "pl": _reader(
+        "pol", 4765518, "c4476cdbc0e33d898d32345122b7be1cbf85ace15f920f06c7714756e1ef79b2"
+    ),
+    "tr": _reader(
+        "tur", 4550554, "7393381111e1152420fc4092cb44eef4237580d21b92bf30d7d221aad192c6b7"
+    ),
+}
+
+COMMON = (ENGINE, OCR)
 
 
 def validate(source: str, target: str, model: str) -> None:
@@ -86,3 +172,5 @@ def validate(source: str, target: str, model: str) -> None:
         raise ValueError("Invalid selection")
     if source not in SOURCES or target not in TARGETS or model not in MODELS:
         raise ValueError("Language or model unavailable")
+    if source == target:
+        raise ValueError("Choose two different languages")

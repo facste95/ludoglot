@@ -3,8 +3,11 @@ from typing import Any
 from unittest.mock import patch
 
 from support import settled
+from test_panels import DIALOGUE
+from translate_game.colors import contrast, distance
+from translate_game.preferences import base_style
 from translate_game.roles import Roles
-from translate_game.scene import Scene, _key
+from translate_game.scene import MAX_DOUBTS, MAX_MISSED, Scene, _key
 
 
 class SceneTest(unittest.IsolatedAsyncioTestCase):
@@ -62,6 +65,34 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
             scene.page(updated, area, snapshot=True)
             self.assertEqual(scene.texts, [second])
 
+    async def test_a_text_that_means_the_opposite_replaces_the_old_one(self) -> None:
+        for first, second, most in [
+            ("Ihr habt keine Erlaubnis.", "Ihr habt eine Erlaubnis.", 1),
+            ("UNLOCK THE MAIN GATE", "LOCK THE MAIN GATE", MAX_MISSED + 1),
+            ("They are now here", "They are nowhere", MAX_DOUBTS + 1),
+            ("Talk to Maria in the harbour", "Talk to Marie in the harbour", MAX_DOUBTS + 1),
+        ]:
+            scene = await self.scene()
+            row = {"text": first, "box": [0.1, 0.1, 0.4, 0.04]}
+            for _ in range(2):
+                scene.page([row], [0, 0, 1, 1])
+            times = 0
+            while scene.texts == [first] and times < 10:
+                scene.page([{**row, "text": second}], [0, 0, 1, 1])
+                times += 1
+            with self.subTest(second):
+                self.assertEqual(scene.texts, [second])
+                self.assertLessEqual(times, most)
+
+    async def test_a_misreading_that_comes_and_goes_changes_nothing(self) -> None:
+        scene = await self.scene()
+        first = "Talk to Maria in the harbour"
+        box = [0.1, 0.1, 0.4, 0.04]
+        for i in range(12):
+            text = first.replace("Maria", "Marla") if i % 3 else first
+            scene.page([{"text": text, "box": box}], [0, 0, 1, 1])
+            self.assertEqual(scene.texts, [first])
+
     async def test_context_labels_stay_on_the_matching_menu(self) -> None:
         scene = await self.scene()
 
@@ -116,6 +147,61 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(scene.unchanged(lines, area, exact=True))
         self.assertTrue(scene.unchanged(lines[:1], area))
         self.assertFalse(scene.unchanged(lines[:1], area, exact=True))
+
+    async def test_one_word_that_changes_is_a_new_page_when_it_stays(self) -> None:
+        area = [0.0, 0.0, 1.0, 1.0]
+        north, south, noisy = (
+            [{"text": text, "box": [0.1, 0.1, 0.8, 0.04]}]
+            for text in (
+                "You must attack the north gate now.",
+                "You must attack the south gate now.",
+                "You must attack the nortb gate now.",
+            )
+        )
+        scene = await self.scene()
+        scene.page(north, area, snapshot=True)
+        for reading in (noisy, north, noisy, north):  # The noise of the OCR comes and goes.
+            self.assertTrue(scene.unchanged(reading, area, exact=True))
+            self.assertEqual(scene.doubtful, reading is noisy)
+        self.assertTrue(scene.unchanged(south, area, exact=True))
+        self.assertFalse(scene.unchanged(south, area, exact=True))
+        scene.page(south, area, snapshot=True)
+        await settled(scene.blocks)
+        self.assertEqual(
+            scene.info()["blocks"][0]["text"], "it:You must attack the south gate now."
+        )
+
+    async def test_an_amount_that_appears_under_a_panel_is_a_change(self) -> None:
+        area = [0.0, 0.0, 1.0, 1.0]
+        lines: list[dict[str, Any]] = [
+            {"text": "Follow the river to the village.", "box": [0.1, 0.1, 0.24, 0.03]},
+            {
+                "text": "Leave the tower before the sun comes up.",
+                "box": [0.1, 0.17, 0.35, 0.03],
+            },
+        ]
+        amount: dict[str, Any] = {"text": "42", "box": [0.38, 0.1, 0.02, 0.03], "amount": True}
+        beside = {**lines[0], "clearance": [0, 0.36], "things": [None, 0.36]}
+        for exact in (True, False):
+            scene = await self.scene()
+            scene.page(lines, area, snapshot=True)
+            self.assertEqual(len(scene.panels), 1)
+            self.assertTrue(scene.unchanged(lines, area, exact=exact))
+            self.assertFalse(scene.unchanged([*lines, amount], area, exact=exact))
+            wider = {**amount, "text": "100,042", "box": [0.35, 0.1, 0.05, 0.03]}
+            scene.panels, kept = [*scene.panels], scene._kept
+            scene._kept = [amount["box"]]
+            self.assertTrue(scene.unchanged([*lines, amount], area, exact=exact))
+            self.assertFalse(scene.unchanged([*lines, wider], area, exact=exact), "it grew")
+            scene._kept = kept
+            elsewhere = {**amount, "box": [0.8, 0.8, 0.02, 0.03]}
+            self.assertTrue(scene.unchanged([*lines, elsewhere], area, exact=exact))
+            # What is seen only in the pixels must not stop a command that hides the page.
+            self.assertEqual(scene.unchanged([beside, lines[1]], area, exact=exact), not exact)
+            scene.page([*lines, amount], area, snapshot=True)
+            self.assertEqual(scene.panels, [])
+            self.assertEqual(scene.raw, 2)
+            self.assertTrue(scene.unchanged([*lines, amount], area, exact=exact))
 
     async def test_a_hidden_page_returns_only_with_new_text(self) -> None:
         for snapshot in (True, False):
@@ -259,3 +345,58 @@ class SceneTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(scene.unchanged(rows[:2], area, exact=True))
         scene.page(rows[:2], area, snapshot=True)
         self.assertEqual(scene.texts, ["Save", "Load"])
+
+    async def test_only_unreadable_shades_move_towards_the_background(self) -> None:
+        scene = await self.scene()
+        for background, ink, readable, faint in (
+            ("#101010", "#202020", "#657f99", "#eeeecc"),
+            ("#ededed", "#dddddd", "#805340", "#222244"),
+        ):
+            with self.subTest(background=background):
+                row = {
+                    "text": "Open the gate",
+                    "box": [0.1, 0.1, 0.3, 0.04],
+                    "background": background,
+                    "ink": ink,
+                    "shades": [readable, faint] * 6,
+                }
+                scene.page([row], [0, 0, 1, 1], snapshot=True)
+                await settled(scene.blocks)
+                style = scene.info()["blocks"][0]["style"]
+                self.assertNotEqual(style["color"], ink)
+                self.assertIn("shades", style)
+                self.assertEqual(len(style["shades"]), 12)
+                self.assertEqual(style["shades"][::2], [readable] * 6)
+                for shade in style["shades"][1::2]:
+                    self.assertLess(distance(shade, background), distance(faint, background))
+                for shade in style["shades"]:
+                    self.assertGreaterEqual(contrast(style["color"], shade), 3)
+                scene.pause()
+
+    async def test_only_loose_automatic_labels_use_the_grid(self) -> None:
+        scene = await self.scene()
+        grid = ["#224466", "#441100"] * 6
+        button = {
+            "text": "Continue",
+            "box": [0.1, 0.6, 0.2, 0.04],
+            "background": "#111111",
+            "ink": "#ffffff",
+            "shades": grid,
+        }
+        rows = [{**line, "shades": grid} for line in DIALOGUE]
+        scene.page([*rows, button], [0, 0, 1, 1], snapshot=True)
+        await settled(scene.blocks)
+        for choice in ({"color": "#dddddd"}, {"background": "#333333"}, {"opacity": 99}):
+            scene.roles.base_style = base_style(choice)
+            for item in scene.info()["blocks"]:
+                self.assertNotIn("shades", item["style"], choice)
+        scene.roles.base_style = base_style({"font": "mono", "opacity": 100, "shades": ["bad"]})
+        page = scene.info()
+        self.assertEqual(len(page["panels"]), 1)
+        # The panel draws them once for all its paragraphs, which have no background.
+        self.assertEqual(len(page["panels"][0]["style"]["shades"]), 12)
+        for item in page["blocks"]:
+            if "panel" in item:
+                self.assertNotIn("shades", item["style"])
+        (loose,) = [item for item in page["blocks"] if "panel" not in item]
+        self.assertEqual(loose["style"].get("shades"), grid)

@@ -138,7 +138,7 @@ extension Check {
     engine.reading = answer("ready", raw: 2, kept: 1, shown: 1)
     state.reading = "fast"
     state.offline = true
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
     state.start()
     try await expect("translation", within: 3) { overlay() != nil }
     var changes = 0
@@ -161,7 +161,7 @@ extension Check {
     state.extras.timing["ocr"] = [250, 1]
     state.offline = true
     let release = DispatchSemaphore(value: 0)
-    state.scan = { _, _, _, _, _, _ in
+    state.scan = { _, _, _, _, _, _, _ in
       _ = release.wait(timeout: .now() + 6)
       return WindowOCR.Result(lines: [["text": "Late"]])
     }
@@ -171,7 +171,7 @@ extension Check {
     try await expect("warn before Vision returns", within: 2) {
       !state.lastOutcome.isEmpty && engine.count("pause") == 1
     }
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "New"]]) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "New"]]) }
     fire(readKey)
     try await pause(0.2)
     precondition(engine.feeds.isEmpty, "no parallel scans")
@@ -193,9 +193,9 @@ extension Check {
     state.extras.timing["ocr"] = [200, 1]
     state.offline = true
     let result = WindowOCR.Result(lines: [["text": "Test"]])
-    state.scan = { _, _, _, _, _, _ in
+    state.scan = { _, _, _, _, _, _, _ in
       DispatchQueue.main.async {
-        state.scan = { _, _, _, _, _, _ in result }
+        state.scan = { _, _, _, _, _, _, _ in result }
         Thread.sleep(forTimeInterval: 1.4)
       }
       Thread.sleep(forTimeInterval: 0.6)
@@ -214,9 +214,9 @@ extension Check {
       engine.loading = false
       state.manual = false
       precondition(!state.accurateOCR)
-      state.warm = {}
+      state.warm = { _ in }
       state.accurateOCR = choice
-      state.scan = { _, _, _, _, accurate, _ in
+      state.scan = { _, _, _, _, accurate, _, _ in
         precondition(accurate == choice)
         return WindowOCR.Result(timedOut: true)
       }
@@ -236,10 +236,10 @@ extension Check {
     state.manual = false
     state.extras.timing["ocr"] = [450, 1]
     state.offline = true
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "Test"]]) }
     state.start()
     try await expect("first automatic reading", within: 2) { engine.feeds.count == 1 }
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(timedOut: true) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(timedOut: true) }
     try await expect("automatic deadline", within: 2) { state.lastOutcome.contains("timed out") }
     precondition(engine.count("pause") == 0, "an OCR deadline must not cancel translation")
     let expired = state.lastOutcome
@@ -250,7 +250,7 @@ extension Check {
 
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
-    state.scan = { _, _, _, _, _, _ in
+    state.scan = { _, _, _, _, _, _, _ in
       _ = release.wait(timeout: .now() + 6)
       return nil
     }
@@ -363,7 +363,7 @@ extension Check {
       // Only request focus from our own sample, and wait for the real panel to settle.
       var focusedSince: Date?
       var nextRequest = Date.distantPast
-      try await expect("settings did not get focus", within: 5) {
+      func settled() -> Bool {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if front == getpid() && panel.isMainWindow {
           if let since = focusedSince { return Date().timeIntervalSince(since) >= 0.4 }
@@ -377,9 +377,11 @@ extension Check {
         }
         return false
       }
+      try await expect("settings did not get focus", within: 5, settled)
       if first { state.start() }
+      // Loading the model takes seconds, and the sample can come back in front meanwhile.
       try await expect("no pause in the settings: \(state.status)", within: 30) {
-        state.status.hasPrefix("Paused") && overlay() == nil
+        settled() && state.status.hasPrefix("Paused") && overlay() == nil
       }
     }
     // The fixed line is translated in its place, on a panel above the sample.
@@ -408,8 +410,11 @@ extension Check {
     }
 
     try await openSettings(first: true)
-    let before = try await sessionBar(panel)
+    // Vision may take long enough for the settings window to lose focus.
+    // The modal picker requires a main window throughout the three edits.
+    try await openSettings()
     checkCropPicker(game)
+    let before = try await sessionBar(panel)
     try await openSample()
     try await openSettings()
     let after = try await sessionBar(panel)

@@ -78,6 +78,15 @@ class ParagraphsTest(unittest.TestCase):
         )
         self.assertEqual(joined(*rows), list(rows))
 
+    def test_a_check_stays_above_the_answer_of_a_dialogue(self) -> None:
+        # Tesseract reads the small capitals of "DC" as "Dc".
+        for title in ("DEXTERITY DC 8: SUCCESS", "EXTERITY Dc 8: SUCCESS"):
+            rows = (title, "Dead? How can you be dead?")
+            self.assertEqual(joined(*rows), list(rows))
+        # A language without capitals has no names in capitals.
+        rows = ("旧城墙后面的守卫们说他们会一直等到", "天亮的时候。")
+        self.assertEqual(1, len(paragraphs(column(*rows), "zh-Hans")))
+
     def test_a_wrapped_chat_message_stops_at_the_next_sender(self) -> None:
         rows = ("Lena: I am going to", "the other side of the river", "Milo: Wait for me")
         self.assertEqual(joined(*rows), [f"{rows[0]} {rows[1]}", rows[2]])

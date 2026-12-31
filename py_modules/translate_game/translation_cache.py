@@ -50,19 +50,31 @@ def configure(folder: Path, limit: int | None = None, *, clear: bool = False) ->
 
 
 def attach(
-    scene: "Scene", folder: Path, target: str, ai: dict[str, Any], rules: dict[str, str]
+    scene: "Scene",
+    folder: Path,
+    target: str,
+    ai: dict[str, Any],
+    rules: dict[str, str],
+    source: str = "en",
 ) -> None:
     """Give a session the saved translations of its profile, if the user keeps them."""
     try:
         # Without a choice of models, the cache could not tell their translations apart.
         if ai and configure(folder)["cacheLimit"]:
-            scene.blocks.memory = TranslationCache(folder, target, ai, rules)
+            scene.blocks.memory = TranslationCache(folder, target, ai, rules, source)
     except (OSError, sqlite3.Error):
         scene.warning = "Translation cache unavailable."
 
 
 class TranslationCache:
-    def __init__(self, folder: Path, target: str, ai: dict[str, Any], rules: dict[str, str]):
+    def __init__(
+        self,
+        folder: Path,
+        target: str,
+        ai: dict[str, Any],
+        rules: dict[str, str],
+        source: str = "en",
+    ):
         self.path = folder / "translations.sqlite3"
         self.failed = False
         # A custom endpoint can resolve the same model name differently. Never include a token.
@@ -70,6 +82,8 @@ class TranslationCache:
         for role in ("translation", "analysis"):
             choice = ai.get(role, {})
             self.scope.append([choice.get(k) for k in ("provider", "model", "base", "effort")])
+        if source != "en":  # The only one of the translations saved up to 0.8.0.
+            self.scope.append(source)
         self.glossary(rules)
 
     def glossary(self, rules: dict[str, str]) -> None:
@@ -90,7 +104,10 @@ class TranslationCache:
                 rows = db.execute(
                     f"SELECT key, value FROM entries WHERE key IN ({params})", tuple(keys)
                 )
-                return {keys[k]: v for k, v in rows if isinstance(v, str) and v.strip()}
+                # Up to 0.8.0 an answer that only repeated a sentence was saved too.
+                return {
+                    keys[k]: v for k, v in rows if isinstance(v, str) and v.strip() and v != keys[k]
+                }
         except sqlite3.Error:
             self.failed = True
             return {}

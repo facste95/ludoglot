@@ -5,6 +5,7 @@ extension Check {
     try await checkReadingProfile()
     try await checkInitialRepair()
     try await checkLanguageRepair()
+    try await checkLanguagePair()
   }
 
   /// Each profile remembers how its game is read, not only how it is translated.
@@ -51,6 +52,35 @@ extension Check {
     try await expect("repair", within: 3) { !state.editingLocked }
     precondition(state.extras.story == ["suggest"])
     precondition(state.terms.first?.target == "Lac")
+  }
+
+  /// Each game remembers its two languages, which are never the same.
+  @MainActor private static func checkLanguagePair() async throws {
+    let (state, engine) = try await fixtureProfile()
+    state.sources = ["en": "English", "ja": "Japanese", "it": "Italian"]
+    state.languages = ["en": "English", "it": "Italian", "fr": "French"]
+    state.source = "ja"
+    precondition(state.accurate && state.languageName == "Japanese", "only the accurate one reads it")
+    try await expect("rules of Japanese", within: 3) {
+      let asked = engine.sent.last { $0.command == "profile" }?.data
+      return asked?["source"] as? String == "ja" && !state.editingLocked
+    }
+    state.source = "it"
+    precondition(state.source == "it" && state.target == "ja", "the two change places")
+    (state.source, state.target) = ("en", "fr")
+    state.target = "en"
+    precondition(state.source == "en" && state.target == "fr", "nothing here reads French")
+    engine.profile = [
+      "rules": [String: String](), "options": ["reading": ["source": "ja", "target": "fr"]],
+    ]
+    state.mode = "manual"
+    state.profileName = "Another game"
+    try await expect("saved languages", within: 3) { state.source == "ja" && state.target == "fr" }
+    engine.profile = ["rules": [String: String](), "options": ["reading": ["manual": true]]]
+    state.profileName = "An older game"
+    try await expect("older profiles are in English", within: 3) {
+      state.source == "en" && state.target == "fr"
+    }
   }
 
   @MainActor private static func checkLanguageRepair() async throws {

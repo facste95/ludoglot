@@ -28,6 +28,10 @@ import SwiftUI
 
 @main struct Check {
   @MainActor static func main() {
+    if group == "measure-shades" { checkMeasuredShades(); checkThingsAroundText(); return }
+    if group == "languages" { checkOtherLanguages(); return }
+    if group == "draw-shades" { checkDrawnShades(); return }
+    if group == "draw-panels" { checkPanelRows(); checkPanelWord(); checkMenuSizes(); return }
     if CommandLine.arguments.contains(SampleGame.flag) {
       SampleGame.run()
       return
@@ -100,7 +104,7 @@ import SwiftUI
       "model count", state.models.count, "destinations", state.languages.count, "permission",
       state.permission, "windows", state.windows.count)
     precondition(
-      state.models.count >= 5 && state.languages.count == 10)
+      state.models.count >= 5 && state.languages.count == 15)
     state.translation.provider = "google"
     precondition(!state.translation.valid && state.translation.model == "nmt")
     precondition(state.googleLimit == 10000)
@@ -110,6 +114,10 @@ import SwiftUI
     try await expect("keys", within: 2) { state.accounts.access == .ready }
     state.accounts["google"].token = "synthetic"
     precondition(state.translation.valid && state.needsConsent && !state.canJoin && !state.canLink)
+    state.consent = true
+    state.translation.provider = "google-free"
+    precondition(state.translation.valid && state.translation.token.isEmpty && !state.consent)
+    precondition(state.needsConsent && !state.canJoin && !state.canLink && state.checksDialogue)
     state.translation.provider = "gemini"
     precondition(state.translation.token.isEmpty && !state.translation.valid)
     state.consent = true
@@ -129,7 +137,10 @@ import SwiftUI
     state.translation.provider = "local"
     checkReaderChoice()
     checkFingerprint()
+    checkMeasuredShades()
+    checkThingsAroundText()
     checkSmallPrint()
+    checkOtherLanguages()
     try await checkAccounts()
     try await checkDenseMenu()
     try await checkModes()
@@ -143,7 +154,9 @@ import SwiftUI
     checkPickerFit()
     checkGarble()
     checkRowBounds()
+    checkDrawnShades()
     checkParagraphs()
+    checkTextSize()
     checkLinkedModel(state)
     checkPresets(state)
     state.analysis.provider = "joint"
@@ -242,7 +255,9 @@ import SwiftUI
     }
     var reply = await rpc(
       "start", ["model": "hy-mt3", "target": "it", "profile": "", "offline": true])
+    let loadStart = Date()
     while reply["loading"] as? Bool == true {
+      precondition(Date().timeIntervalSince(loadStart) < 60, "still loading: \(reply)")
       try await Task.sleep(nanoseconds: 100_000_000)
       reply = await rpc("status")
     }
@@ -478,7 +493,7 @@ import SwiftUI
   @MainActor static func checkSecondPress(_ window: NSWindow) async throws {
     let (state, engine) = manualState(window) { true }
     engine.loading = false
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.start()
     try await pause(0.3)
     fire(readKey)
@@ -504,7 +519,7 @@ import SwiftUI
     fire(readKey)
     try await expect("shown again", within: 2) { overlay() != nil }
     precondition(engine.feeds.last?["again"] == nil)
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result() }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result() }
     fire(readKey)
     try await expect("a page without text hides the old one", within: 2) { overlay() == nil }
     state.stop()
@@ -515,8 +530,8 @@ import SwiftUI
     let (state, engine) = manualState(window) { true }
     engine.loading = false
     let release = DispatchSemaphore(value: 0)
-    state.warm = { _ = release.wait(timeout: .now() + 6) }
-    state.scan = { _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
+    state.warm = { _ in _ = release.wait(timeout: .now() + 6) }
+    state.scan = { _, _, _, _, _, _, _ in WindowOCR.Result(lines: [["text": "First"]]) }
     state.accurateOCR = true
     state.translation.provider = "codex"
     state.delay = 5
@@ -547,6 +562,18 @@ import SwiftUI
     precondition(state.statusBadge.content == nil, "the symbol is off")
     state.showStatus = true
     state.stop()
+    state.translation.provider = "google-free"
+    state.offline = true
+    state.consent = true
+    state.start()
+    precondition(state.active, "the free service starts without a key")
+    state.stop()
+    precondition(!state.consent && state.offline, "it asks again in every session")
+    state.start()
+    precondition(!state.active)
+    state.translation.provider = "codex"
+    state.offline = true
+    state.consent = true
     state.translation.model = "gpt-6-luna"
     precondition(!state.offline && !state.consent, "another model needs a new confirmation")
   }

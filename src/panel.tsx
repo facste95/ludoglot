@@ -1,164 +1,71 @@
 import { useQuickAccessVisible } from "@decky/api";
-import {
-  ButtonItem,
-  DialogButton,
-  Focusable,
-  NavEntryPositionPreferences,
-  PanelSection,
-  PanelSectionRow,
-  ToggleField,
-} from "@decky/ui";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { ContextOptions, ScreenOptions } from "./advanced";
-import {
-  type AI,
-  BALANCED,
-  type Choice,
-  canSend,
-  changeProvider,
-  choice,
-  localModel,
-  needsConsent,
-  pace,
-  recipient,
-} from "./ai";
-import { AreaSettings } from "./area";
-import { TranslationCache } from "./cache";
-import { Glossary } from "./glossary";
-import { Models, names, useCatalog } from "./models";
-import { cancelArea, chooseArea, useEdit } from "./picker";
-import { canStart } from "./preferences";
-import { useConnections, useProfile } from "./profile";
-import { Provider } from "./provider";
+import { ButtonItem, DialogButton, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { nextAction, small } from "./action";
+import { canSend, isGoogle, localModel, needsConsent, recipient, UNOFFICIAL } from "./ai";
+import { WhenToTranslate } from "./area";
+import { languageName, languageOptions, useSteamLanguage } from "./languages";
+import { catalogItem, names } from "./models";
+import { cancelArea, useEdit } from "./picker";
+import { canStart, pair } from "./preferences";
 import { Select } from "./select";
 import { type Controller, lastReading } from "./session";
-import { Shortcuts } from "./shortcuts";
+import { useSetup } from "./setup";
+import { ShortcutHints } from "./shortcuts";
 import { currentGame, menuAvailable, overlayAvailable } from "./steam";
 
-declare const LUDOGLOT_VERSION: string;
+import { muted, singleLine } from "./theme";
 
-const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
-const languageOptions = (languages: Record<string, string>) =>
-  Object.entries(languages).map(([data, label]) => ({
-    data,
-    label: languageNames.of(data) || label,
-  }));
-
-const GAME_POLL_MS = 500;
-const tabs = ["Play", "Screen", "Keys", "Model", "Words"] as const;
-type Tab = (typeof tabs)[number];
-let remembered: Tab = "Play";
-export function Panel({ controller, issue }: { controller: Controller; issue: string }) {
+export function Panel({
+  controller,
+  issue,
+  openSettings,
+}: {
+  controller: Controller;
+  issue: string;
+  openSettings: () => void;
+}) {
   const visible = useQuickAccessVisible();
-  const [downloadModel, setDownloadModel] = useState(controller.settings.model);
-  const [game, setGame] = useState(currentGame);
-  const [offline, setOffline] = useState(false);
-  const { catalog, failure, refresh } = useCatalog(visible);
-  const session = useSyncExternalStore(controller.subscribe, controller.snapshot);
+  const {
+    game,
+    config,
+    profile,
+    session,
+    catalog,
+    languages,
+    failure,
+    installer,
+    error,
+    reload,
+    warning,
+    change,
+    ai,
+    allowJoint,
+    required,
+  } = useSetup(controller, visible);
+  const translator = ai.translation;
+  const remote = translator.provider !== "local";
+  const google = isGoogle(translator.provider);
+  const metered = translator.provider === "google";
+  const inSteam = useSteamLanguage(visible ? game.id : null);
+  const offline = profile?.settings.offline === true;
   const outcome = session.active && session.diag ? lastReading(session.diag) : "";
-  const { config, profile, error, change, retry, savedRules } = useProfile(
-    controller,
-    game.id,
-    !session.active,
-  );
-  useEffect(() => {
-    if (visible && error) retry();
-  }, [visible]);
-  useEffect(() => {
-    if (!visible) return;
-    // The same object, while the game is the same, does not draw the panel again.
-    const update = () =>
-      setGame((old) => {
-        const next = currentGame();
-        return old.id === next.id && old.name === next.name ? old : next;
-      });
-    update();
-    const poll = setInterval(update, GAME_POLL_MS);
-    return () => clearInterval(poll);
-  }, [visible]);
-  useEffect(() => {
-    setOffline(false);
-  }, [game.id, visible]);
-  const { translation, analysis, unsaved, update } = useConnections(controller, profile);
-  const picks = controller.picks;
-  const proposals =
-    picks?.game === (config.glossary ?? game.id) && picks?.target === config.target
-      ? picks
-      : undefined;
   const editing = useEdit();
   const draftArea = editing?.game === game.id;
-  const [selected, select] = useState(remembered);
-  function open(tab: Tab) {
-    remembered = tab;
-    select(tab);
-  }
-  const available: readonly Tab[] = game.id
-    ? tabs
-    : tabs.filter((t) => t === "Play" || t === "Model");
-  const tab = session.active || !available.includes(selected) ? "Play" : selected;
   useEffect(() => {
     if (error && draftArea) cancelArea();
   }, [error, draftArea]);
   const [queued, setQueued] = useState(false);
   useEffect(() => setQueued(false), [visible, session.active, session.suspended]);
-  const opts = config.options ?? {};
-  const display = "replace";
-  const translator = translation.provider === "local" ? choice("local", config.model) : translation;
-  const google = translator.provider === "google";
-  const canLink = !google && (translator.provider !== "local" || translator.model === "gemma4-e2b");
-  const linked = canLink && opts.linked === true;
-  const allowJoint = !google && (translation.provider !== "local" || config.model !== "hy-mt3");
-  const remote = translation.provider !== "local";
-  const [consent, setConsent] = useState(false);
+  const { consent, setConsent } = controller;
   useEffect(() => {
     setConsent(false);
-  }, [game.id, visible]);
-  function revoke() {
+    return () => setConsent(false);
+  }, [game.id, visible, setConsent]);
+  function settings() {
     setConsent(false);
-    setOffline(false);
-  }
-  const ai: AI = {
-    translation: translator,
-    ...(google ? { googleLimit: opts.googleLimit ?? 10000 } : {}),
-    linked,
-    analysis: linked ? choice("joint") : analysis,
-    consent,
-    story: opts.story ?? ["context"],
-    display,
-    baseStyle: opts.baseStyle,
-    timing: {
-      ...pace(BALANCED, !remote),
-      ...opts.timing,
-    },
-  };
-  function updateRole(role: "translation" | "analysis", value: Choice) {
-    revoke();
-    const options = {
-      ...opts,
-      // Exactly what is saved: typing a key must not look like a change.
-      [role]: { provider: value.provider, model: value.model, effort: value.effort ?? "" },
-    };
-    if (role === "translation" && remote !== (value.provider !== "local") && ai.timing) {
-      options.timing = changeProvider(ai.timing, remote);
-    }
-    if (
-      opts.linked &&
-      role === "translation" &&
-      (value.provider === "google" || (value.provider === "local" && value.model !== "gemma4-e2b"))
-    )
-      options.linked = false;
-    change({
-      options,
-      ...(role === "translation" && value.provider === "local" ? { model: value.model } : {}),
-    });
-    update(role, value);
-  }
-
-  let conflict = "";
-  try {
-    localModel(ai);
-  } catch {
-    conflict = "In Model, choose Qwen3 or Gemma for context.";
+    if (draftArea) cancelArea();
+    openSettings();
   }
   const unavailable =
     issue ||
@@ -167,413 +74,264 @@ export function Panel({ controller, issue }: { controller: Controller; issue: st
       : !overlayAvailable()
         ? "Steam overlay unavailable"
         : "");
-  const required = new Set(
-    [ai.translation, ai.analysis].filter((c) => c.provider === "local").map((c) => c.model),
-  );
-  if (!required.size) required.add("ocr-only");
   const missing = Array.from(required).filter(
     (m) => !catalog || !(m === "ocr-only" ? catalog.ocr?.installed : canStart(catalog, m)),
   );
-  const installed = catalog && !catalog.busy && !missing.length;
-  const ready = !draftArea && !unavailable && !failure && profile?.rules && installed;
-  const supported = ready && canSend(ai);
-  function status() {
-    if (session.active) return session.message || "Translating";
-    if (unavailable || error || failure) return unavailable || error || failure;
-    if (catalog?.busy) return "Installing";
-    if (!game.id) return "Open an offline game.";
-    if (!profile?.rules || !catalog) return "Loading…";
-    if (draftArea) return "Confirm or cancel the area in Screen.";
-    if (conflict) return conflict;
+  const model = remote ? "ocr-only" : translator.model;
+  const item = catalog && catalogItem(catalog, model);
+  const download =
+    catalog && item && missing.includes(model)
+      ? {
+          name: names[model] ?? model,
+          needed: item.needed,
+          free: catalog.free,
+          small: small(item, languageName(catalog.source)),
+        }
+      : undefined;
+  const blocked =
+    unavailable ||
+    error ||
+    failure ||
+    (!catalog || (game.id && !profile?.rules)
+      ? "Loading…"
+      : draftArea
+        ? "Confirm or cancel the area in Reading."
+        : "");
+  function setup() {
+    try {
+      localModel(ai);
+    } catch {
+      return "In Model, choose Qwen3 or Gemma for context.";
+    }
     if (!allowJoint && ai.analysis.provider === "joint")
       return "In Model, choose separate context or turn it off.";
-    if (!installed) return `In Model, install ${missing.map((m) => names[m] ?? m).join(", ")}.`;
+    if (missing.length) return `In Model, install ${missing.map((m) => names[m] ?? m).join(", ")}.`;
     if (!canSend({ ...ai, consent: true }))
       return "In Model, check the service, endpoint, model and key.";
-    if (needsConsent(ai) && !consent) return "Allow text sharing.";
     return "";
   }
-  const message = status();
-  function start() {
-    if (draftArea || !game.id || currentGame().id !== game.id || !offline || !supported) return;
-    revoke();
-    open("Play");
-    void controller.start(game.id, offline, { ...config, ai });
+  const action = nextAction({
+    active: session.active,
+    message: session.active ? session.message : (catalog?.message ?? ""),
+    blocked,
+    progress: catalog?.busy ? catalog.progress : undefined,
+    download,
+    failure: installer.issue(model),
+    setup: setup(),
+    game: !!game.id,
+    consent: !needsConsent(ai) || consent,
+    offline,
+  });
+  const showAction =
+    !!game.id || session.active || action.kind === "download" || action.kind === "cancel";
+  const settingsButton = useRef<HTMLDivElement>(null);
+  const actionFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (showAction && visible) return;
+    if (visible && actionFocused.current) settingsButton.current?.focus();
+    actionFocused.current = false;
+  }, [showAction, visible]);
+  const disabled = action.disabled || (action.kind !== "stop" && installer.pending);
+  function perform() {
+    if (disabled) return;
+    switch (action.kind) {
+      case "stop":
+        return controller.stop();
+      case "cancel":
+      case "download":
+        return void installer.run(model);
+      case "model":
+        return settings();
+      case "start":
+        if (!game.id || currentGame().id !== game.id) return;
+        setConsent(false);
+        void controller.start(game.id, offline, { ...config, ai: { ...ai, consent } });
+    }
   }
-  const controls = {
-    config,
-    change: (next: Partial<typeof config>) => {
-      revoke();
-      change(next);
-    },
-  };
-  const options = {
-    ai,
-    change: (patch: Partial<AI>) => controls.change({ options: { ...opts, ...patch } }),
-  };
+
   return (
-    <>
-      <PanelSection title={`${game.name} · Ludoglot ${LUDOGLOT_VERSION}`}>
-        {!session.active && (
-          <PanelSectionRow>
-            <Focusable
-              role="tablist"
-              flow-children="horizontal"
-              // Enter at the open tab, not at the first.
-              navEntryPreferPosition={NavEntryPositionPreferences.PREFERRED_CHILD}
-              style={{ display: "flex", gap: 2, width: "100%" }}
-            >
-              {available.map((name) => (
-                <DialogButton
-                  key={name}
-                  preferredFocus={tab === name}
-                  {...{ role: "tab", "aria-selected": tab === name }}
-                  style={{
-                    flex: "1 1 auto",
-                    width: "auto",
-                    minWidth: 0,
-                    height: 36,
-                    padding: 0,
-                    fontSize: 12,
-                    fontWeight: tab === name ? 700 : 400,
-                    boxShadow: tab === name ? "inset 0 -3px #79ddff" : undefined,
-                  }}
-                  onClick={() => open(name)}
-                >
-                  {name}
-                </DialogButton>
-              ))}
-            </Focusable>
-          </PanelSectionRow>
-        )}
-        {!session.active && game.id && controller.unsaved.has(game.id) && (
-          <PanelSectionRow>
-            <div role="alert">Could not save the last change. It lasts until Steam restarts.</div>
-          </PanelSectionRow>
-        )}
-        {tab === "Play" && !game.id && !session.active && (
-          <PanelSectionRow>
-            Open an offline game to choose its settings. You can install local models in Model.
-          </PanelSectionRow>
-        )}
-        {tab === "Play" && (!!game.id || session.active) && (
-          <>
-            {profile && catalog && (
-              <>
-                <PanelSectionRow>
-                  <Select
-                    label="Source language"
-                    selectedOption={config.source}
-                    rgOptions={languageOptions(catalog.sources)}
-                    onChange={(choice) => {
-                      revoke();
-                      change({ source: choice.data });
-                    }}
-                  />
-                </PanelSectionRow>
-                <PanelSectionRow>
-                  <Select
-                    label="Translate to"
-                    selectedOption={config.target}
-                    rgOptions={languageOptions(catalog.targets)}
-                    onChange={(choice) => {
-                      revoke();
-                      change({ target: choice.data });
-                    }}
-                  />
-                </PanelSectionRow>
-              </>
-            )}
-            {session.active && session.googleUsage && (
+    <PanelSection>
+      <style>{`
+.ludo-action :is(button,[role=button],.DialogButton) {background:var(--action)!important;color:white!important}
+.ludo-action :is(:focus,.gpfocus) {outline:3px solid white;outline-offset:2px}
+`}</style>
+      <strong style={{ ...singleLine, marginBottom: 8 }}>{game.name}</strong>
+      {!session.active && warning && (
+        <PanelSectionRow>
+          <div role="alert">{warning}</div>
+        </PanelSectionRow>
+      )}
+      {!game.id && !session.active && (
+        <PanelSectionRow>
+          {blocked || "Open an offline game to choose its settings."}
+        </PanelSectionRow>
+      )}
+      {showAction && (
+        <>
+          {profile && languages && (
+            <>
+              <WhenToTranslate config={config} change={change} />
               <PanelSectionRow>
-                <div role="status">
-                  Google · {session.googleUsage.characters.toLocaleString()}
-                  {session.googleUsage.limit
-                    ? ` / ${session.googleUsage.limit.toLocaleString()}`
-                    : ""}
-                  {" characters this session"}
-                  {session.googleUsage.blocked && " · Request blocked by limit"}
-                </div>
-              </PanelSectionRow>
-            )}
-            {outcome && (
-              <PanelSectionRow>
-                <div role="status">{outcome}</div>
-              </PanelSectionRow>
-            )}
-            {session.active && (!controller.settings.manual || session.suspended) && (
-              <PanelSectionRow>
-                <ButtonItem onClick={() => void controller.suspend(!session.suspended)}>
-                  {session.suspended ? "Show translation" : "Hide translation"}
-                </ButtonItem>
-              </PanelSectionRow>
-            )}
-            {session.active && !session.suspended && controller.settings.manual && (
-              <PanelSectionRow>
-                <ButtonItem
-                  layout="below"
+                <Select
+                  label="Translate from"
                   description={
-                    queued
-                      ? "Close the menu and return to the game."
-                      : "If the shortcut does not work, use this button."
+                    inSteam && inSteam !== config.source
+                      ? `In Steam this game is in ${languageName(inSteam)}.`
+                      : undefined
                   }
-                  disabled={queued}
-                  onClick={() => {
-                    controller.requestPage();
-                    setQueued(true);
-                  }}
-                >
-                  Translate when the menu closes
-                </ButtonItem>
-              </PanelSectionRow>
-            )}
-            {!session.active && profile && needsConsent(ai) && (
-              <PanelSectionRow>
-                <ToggleField
-                  label="Allow text sharing for this session"
-                  description={
-                    google && ["off", "local"].includes(ai.analysis.provider)
-                      ? "Send recognized text to Google Translate. API charges may apply."
-                      : "Translation · " +
-                        recipient(ai.translation) +
-                        " · Context · " +
-                        recipient(ai.analysis) +
-                        ". Text, terms and context may be sent to these services. API charges may apply."
-                  }
-                  disabled={draftArea}
-                  checked={consent}
-                  onChange={setConsent}
+                  selectedOption={config.source}
+                  rgOptions={languageOptions(languages.sources)}
+                  onChange={(choice) => change(pair(config, { source: choice.data }))}
                 />
               </PanelSectionRow>
-            )}
-            {!session.active && (
               <PanelSectionRow>
-                <ToggleField
-                  label="Confirm offline play"
-                  description={
-                    config.band === "custom" ? "Read the selected area" : "Read the entire screen"
-                  }
-                  disabled={!game.id || !ready}
-                  checked={offline}
-                  onChange={setOffline}
+                <Select
+                  label="Translate to"
+                  selectedOption={config.target}
+                  rgOptions={languageOptions(languages.targets)}
+                  onChange={(choice) => change(pair(config, { target: choice.data }))}
                 />
               </PanelSectionRow>
-            )}
-            {!session.active && session.message && (
-              <PanelSectionRow>
-                <div>Last session · {session.message}</div>
-              </PanelSectionRow>
-            )}
+            </>
+          )}
+
+          {session.active && session.googleUsage && (
+            <PanelSectionRow>
+              <div role="status">
+                Google · {session.googleUsage.characters.toLocaleString()}
+                {session.googleUsage.limit
+                  ? ` / ${session.googleUsage.limit.toLocaleString()}`
+                  : ""}
+                {" characters this session"}
+                {session.googleUsage.blocked && " · Request blocked by limit"}
+              </div>
+            </PanelSectionRow>
+          )}
+          {outcome && (
+            <PanelSectionRow>
+              <div role="status">{outcome}</div>
+            </PanelSectionRow>
+          )}
+          {session.active && (!controller.settings.manual || session.suspended) && (
             <PanelSectionRow>
               <ButtonItem
                 layout="below"
-                description={message}
-                disabled={!session.active && (!game.id || !offline || !supported)}
-                onClick={() => (session.active ? controller.stop() : start())}
+                onClick={() => void controller.suspend(!session.suspended)}
               >
-                {session.active ? "Stop" : "Start"}
+                {session.suspended ? "Turn reading on" : "Turn reading off"}
               </ButtonItem>
             </PanelSectionRow>
-            {!session.active && message.startsWith("In Model") && (
-              <PanelSectionRow>
-                <ButtonItem onClick={() => open("Model")}>Go to Model</ButtonItem>
-              </PanelSectionRow>
-            )}
-          </>
-        )}
-        {tab === "Screen" && draftArea && (
-          <PanelSectionRow>
-            <ButtonItem onClick={() => cancelArea()}>Cancel selection</ButtonItem>
-          </PanelSectionRow>
-        )}
-      </PanelSection>
-      {!session.active && (
-        <>
-          {error && game.id ? (
-            <PanelSection>
-              <PanelSectionRow>
-                <ButtonItem
-                  layout="below"
-                  onClick={() => {
-                    if (game.id) controller.drafts.delete(game.id);
-                    if (controller.gameKey === game.id) controller.connections = undefined;
-                    revoke();
-                    retry();
-                  }}
-                >
-                  Reload saved profile
-                </ButtonItem>
-              </PanelSectionRow>
-            </PanelSection>
-          ) : null}
-          {profile && tab === "Screen" && !draftArea && (
-            <>
-              <AreaSettings
-                {...controls}
-                edit={() => {
-                  revoke();
-                  void chooseArea(controller, profile.id, config);
+          )}
+          {session.active && !session.suspended && controller.settings.manual && (
+            <PanelSectionRow>
+              <ButtonItem
+                layout="below"
+                description={
+                  queued
+                    ? "Close the menu and return to the game."
+                    : "If the shortcut does not work, use this button."
+                }
+                disabled={queued}
+                onClick={() => {
+                  controller.requestPage();
+                  setQueued(true);
                 }}
-                ai={ai}
+              >
+                Translate when the menu closes
+              </ButtonItem>
+            </PanelSectionRow>
+          )}
+          {!session.active && profile && needsConsent(ai) && (
+            <PanelSectionRow>
+              <ToggleField
+                label="Allow text sharing for this session"
+                description={
+                  google && ["off", "local"].includes(ai.analysis.provider)
+                    ? metered
+                      ? "Send recognized text to Google Translate. API charges may apply."
+                      : `Send the text of the game to Google. ${UNOFFICIAL}`
+                    : "Translation · " +
+                      (recipient(ai.translation) || "Unavailable") +
+                      " · Context · " +
+                      (recipient(ai.analysis) || "Unavailable") +
+                      ". Text, terms and context may be sent to these services. API charges may apply." +
+                      (google && !metered ? ` ${UNOFFICIAL}` : "")
+                }
+                disabled={draftArea}
+                checked={consent}
+                onChange={setConsent}
               />
-              <ScreenOptions
-                {...options}
-                manual={!!(config.manual || config.onInput)}
-                anonymous={config.glossary === 0}
+            </PanelSectionRow>
+          )}
+          {!session.active && !!game.id && (
+            <PanelSectionRow>
+              <ToggleField
+                label="Confirm offline play"
+                description={
+                  config.band === "custom" ? "Read the selected area" : "Read the entire screen"
+                }
+                disabled={!!blocked || !!catalog?.busy || !!missing.length}
+                checked={offline}
+                onChange={(offline) => change({ offline })}
               />
-            </>
+            </PanelSectionRow>
           )}
-          {profile && tab === "Keys" && (
-            <PanelSection>
-              <Shortcuts key={profile.id} {...controls} />
-            </PanelSection>
+          {!session.active && session.message && (
+            <PanelSectionRow>
+              <div>Last session · {session.message}</div>
+            </PanelSectionRow>
           )}
-          {tab === "Model" && catalog && (
-            <>
-              {profile && (
-                <>
-                  <Provider
-                    value={ai.translation}
-                    unsaved={unsaved.has(ai.translation.provider)}
-                    catalog={catalog}
-                    local={config.model}
-                    change={(v) => updateRole("translation", v)}
-                  />
-                  {(google || canLink) && (
-                    <PanelSection>
-                      {google && (
-                        <PanelSectionRow>
-                          <Select
-                            label="Character limit per session"
-                            description="Counts attempted characters from Start to Stop. Google's monthly usage is separate."
-                            selectedOption={ai.googleLimit}
-                            rgOptions={[1000, 10000, 50000, 100000, 0].map((data) => ({
-                              data,
-                              label: data ? data.toLocaleString() : "Unlimited",
-                            }))}
-                            onChange={({ data }) => {
-                              revoke();
-                              change({ options: { ...opts, googleLimit: data } });
-                            }}
-                          />
-                        </PanelSectionRow>
-                      )}
-                      {canLink && (
-                        <PanelSectionRow>
-                          <ToggleField
-                            label="One model for everything"
-                            checked={linked}
-                            onChange={(on) => {
-                              revoke();
-                              change({ options: { ...opts, linked: on } });
-                            }}
-                          />
-                        </PanelSectionRow>
-                      )}
-                    </PanelSection>
-                  )}
-                  {!linked && (
-                    <Provider
-                      analysis
-                      allowJoint={allowJoint || analysis.provider === "joint"}
-                      value={ai.analysis}
-                      unsaved={unsaved.has(ai.analysis.provider)}
-                      catalog={catalog}
-                      local={config.model}
-                      change={(v) => updateRole("analysis", v)}
-                    />
-                  )}
-                  <ContextOptions {...options} />
-                </>
-              )}
-              {profile &&
-                Array.from(required).map((id) => {
-                  const uses = [
-                    ["Translation", ai.translation],
-                    ["Context", ai.analysis],
-                  ] as const;
-                  const label = uses
-                    .filter(([, v]) => v.provider === "local" && v.model === id)
-                    .map(([name]) => name)
-                    .join(" · ");
-                  return (
-                    <PanelSection
-                      key={id}
-                      title={label ? `${label} · ${names[id] ?? id}` : "Text recognition"}
-                    >
-                      <Models catalog={catalog} model={id} refresh={refresh} />
-                    </PanelSection>
-                  );
-                })}
-              <PanelSection>
-                <PanelSectionRow>
-                  <Select
-                    label="Local catalog"
-                    selectedOption={downloadModel}
-                    rgOptions={Object.keys({
-                      ...catalog.models,
-                      "ocr-only": catalog.ocr,
-                    }).map((data) => ({ data, label: names[data] ?? data }))}
-                    onChange={(o) => setDownloadModel(o.data)}
-                  />
-                </PanelSectionRow>
-                {(!profile || !required.has(downloadModel)) && (
-                  <Models
-                    key={downloadModel}
-                    catalog={catalog}
-                    model={downloadModel}
-                    refresh={refresh}
-                  />
-                )}
-              </PanelSection>
-            </>
-          )}
-          {tab === "Words" && catalog && profile && (
-            <>
-              <PanelSection>
-                {game.id && profile && (
-                  <PanelSectionRow>
-                    <Select
-                      label="Glossary profile"
-                      selectedOption={config.glossary ?? game.id}
-                      rgOptions={[
-                        { data: game.id, label: `Automatic · ${game.name}` },
-                        { data: 0, label: "No profile" },
-                        ...(catalog.profiles ?? [])
-                          .filter((n) => n !== game.id)
-                          .map((data) => ({ data, label: `Steam · ${data}` })),
-                      ]}
-                      onChange={(v) => {
-                        revoke();
-                        change({ glossary: v.data });
-                      }}
-                    />
-                  </PanelSectionRow>
-                )}
-              </PanelSection>
-              {config.glossary !== 0 && (
-                <TranslationCache key={`cache-${profile.id}`} id={profile.id} />
-              )}
-              {game.id && config.glossary !== 0 && profile.rules ? (
-                <Glossary
-                  key={[game.id, config.glossary ?? game.id, config.target].join("-")}
-                  automatic={profile.automatic}
-                  id={config.glossary ?? game.id}
-                  gameId={game.id}
-                  picks={proposals?.terms}
-                  onAccept={(name) => {
-                    delete proposals?.terms[name];
-                  }}
-                  target={config.target}
-                  initial={profile.rules}
-                  onSave={revoke}
-                  onSaved={savedRules}
-                />
-              ) : null}
-            </>
-          )}
+          <PanelSectionRow
+            className={
+              action.kind === "start" || action.kind === "stop" ? "ludo-action" : undefined
+            }
+            style={
+              { "--action": action.kind === "stop" ? "#b83340" : "#0966ba" } as React.CSSProperties
+            }
+            onFocus={() => {
+              actionFocused.current = true;
+            }}
+            onBlur={() => {
+              actionFocused.current = false;
+            }}
+          >
+            <ButtonItem
+              layout="below"
+              description={action.description}
+              disabled={disabled}
+              onClick={perform}
+            >
+              {action.label}
+            </ButtonItem>
+          </PanelSectionRow>
         </>
       )}
-    </>
+
+      {!session.active && error && game.id && (
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            onClick={() => {
+              setConsent(false);
+              reload();
+            }}
+          >
+            Reload saved profile
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {!session.active && (
+        <PanelSectionRow>
+          <DialogButton ref={settingsButton} style={{ width: "100%" }} onClick={settings}>
+            Settings
+          </DialogButton>
+        </PanelSectionRow>
+      )}
+      {(profile || session.active) && (
+        <div style={{ fontSize: 14, color: muted, marginTop: 8 }}>
+          <ShortcutHints config={config} />
+        </div>
+      )}
+    </PanelSection>
   );
 }

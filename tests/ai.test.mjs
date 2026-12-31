@@ -177,3 +177,17 @@ test("Google Translate is text-only and requires a key and consent", () => {
   assertCanSend(session(google, choice("joint"), true), false);
   assertCanSend(session(LOCAL, google, true), false);
 });
+
+test("free Google translates with consent and no account, but cannot provide context", () => {
+  const free = choice("google-free", "nmt");
+  const ai = session(free, OFF, true);
+  assertCanSend(ai, true);
+  assert.equal(localModel(ai), "ocr-only");
+  assert.equal(needsConsent(ai), true);
+  assertCanSend({ ...ai, consent: false }, false);
+  assertCanSend(session(LOCAL, free, true), false);
+  assertCanSend(session(free, choice("joint"), true), false);
+  assertCanSend(session(free, CLOUD[0], true), true);
+  for (const change of [{ model: "other" }, { token: "fake" }, { base: "https://example.org/v1" }])
+    assertCanSend(session({ ...free, ...change }, OFF, true), false);
+});

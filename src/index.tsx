@@ -1,5 +1,13 @@
 import { call, definePlugin, routerHook } from "@decky/api";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { PanelSection, PanelSectionRow } from "@decky/ui";
+import {
+  type ComponentProps,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { accounts } from "./accounts";
 import { afterClear, notice } from "./display";
 import { listenOpening } from "./keys";
@@ -7,7 +15,9 @@ import { Notice, Page, Subtitle } from "./overlay";
 import { Panel } from "./panel";
 import { areaRoute, cancelArea, checkArea, Picker } from "./picker";
 import { Controller, report, type Settings, type Status } from "./session";
+import { settingsPage, settingsRoute } from "./settings";
 import { asleep, currentGame, menuVisible, useOverlay } from "./steam";
+import { Icon } from "./theme";
 
 const HEARTBEAT_MS = 200;
 /** A sleep that never comes must not leave the translation paused. */
@@ -65,28 +75,49 @@ export default definePlugin(() => {
     useOverlay();
     return <Subtitle key={text} position={controller.settings.position} text={text} />;
   }
-  function Screen({ blocks }: { blocks: NonNullable<Status["blocks"]> }) {
+  function Screen({ blocks, text }: { blocks: NonNullable<Status["blocks"]>; text: string }) {
     useOverlay();
-    return <Page blocks={blocks} panels={controller.snapshot().panels} />;
+    return (
+      <>
+        <Page blocks={blocks} panels={controller.snapshot().panels} />
+        {text && <Notice text={text} />}
+      </>
+    );
   }
   function Message({ text }: { text: string }) {
     useOverlay();
     return <Notice text={text} />;
   }
   /** Some notices go away by themselves, so that they do not stay over the game. */
-  function useNotice({ active, stage, blocks }: Status) {
+  function useNotice({ active, stage, blocks, refusal }: Status) {
     const [last, setLast] = useState<Status["stage"]>();
     const [expired, setExpired] = useState(false);
-    const shown = notice(active && !blocks?.length ? stage : undefined, last, controller.settings);
+    // Automatic translation is refused at every reading until the pause ends. Say it once.
+    const [told, setTold] = useState(false);
+    const shown = notice(
+      // With a page on screen, only a refusal explains why a part of it is missing.
+      active && (!blocks?.length || stage === "refused") ? stage : undefined,
+      last,
+      controller.settings,
+      refusal,
+    );
     useEffect(() => {
       setExpired(false);
-      const timer = shown?.ms ? setTimeout(() => setExpired(true), shown.ms) : undefined;
+      const timer = shown?.ms
+        ? setTimeout(() => {
+            setExpired(true);
+            if (stage === "refused") setTold(true);
+          }, shown.ms)
+        : undefined;
       return () => {
         clearTimeout(timer);
         setLast(stage);
       };
     }, [stage]);
-    return expired ? "" : (shown?.text ?? "");
+    useEffect(() => {
+      if (!refusal) setTold(false);
+    }, [refusal]);
+    return expired || (told && stage === "refused") ? "" : (shown?.text ?? "");
   }
   function Overlay() {
     const status = useSyncExternalStore(controller.subscribe, controller.snapshot);
@@ -103,25 +134,51 @@ export default definePlugin(() => {
         clear = value;
       });
     }, [showing]);
-    if (showing) return page ? <Screen blocks={blocks} /> : <Message text={message} />;
+    if (showing)
+      return page ? <Screen blocks={blocks} text={message} /> : <Message text={message} />;
     return active && text && !issue ? <Layer text={text} /> : <span hidden ref={anchor} />;
   }
 
-  routerHook.addRoute(areaRoute, Picker);
+  // Decky keeps drawing a panel that was open during an update: it is the one of the old version.
+  let closed = false;
+  const watchers = new Set<() => void>();
+  function watchClosed(changed: () => void) {
+    watchers.add(changed);
+    return () => watchers.delete(changed);
+  }
+  function Content(panel: ComponentProps<typeof Panel>) {
+    if (useSyncExternalStore(watchClosed, () => closed))
+      return (
+        <PanelSection title="Ludoglot">
+          <PanelSectionRow>
+            Ludoglot was updated or restarted. Go back and open it again.
+          </PanelSectionRow>
+        </PanelSection>
+      );
+    return <Panel {...panel} />;
+  }
+
+  const settings = settingsPage(controller);
+  routerHook.addRoute(settingsRoute, settings.Page);
+  routerHook.addRoute(areaRoute, () => <Picker onReturn={() => settings.open("Reading", true)} />);
   routerHook.addGlobalComponent("LudoglotSubtitles", Overlay);
   return {
     name: "Ludoglot",
-    icon: <span>L</span>,
-    content: <Panel controller={controller} issue={issue} />,
+    icon: <Icon />,
+    content: (
+      <Content controller={controller} issue={issue} openSettings={() => settings.open("Model")} />
+    ),
     onDismount() {
+      closed = true;
       cancelArea(false);
       routerHook.removeRoute(areaRoute);
+      routerHook.removeRoute(settingsRoute);
       accounts.flush();
-      controller.connections = undefined;
       clearInterval(timer);
       focusListener?.unregister();
       routerHook.removeGlobalComponent("LudoglotSubtitles");
       controller.stop();
+      for (const changed of watchers) changed();
     },
   };
 });

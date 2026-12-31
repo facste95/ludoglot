@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from support import Awake
 from translate_game.assets import Paths
 from translate_game.cli import Cli
 from translate_game.providers import REPLY_TIMEOUT, Remote
@@ -116,7 +117,7 @@ class FakeRemote(Remote):
             raise RuntimeError("Provider unreachable") from None
 
 
-class FakeRuntime:
+class FakeRuntime(Awake):
     def __init__(self, reply: Model, server: Path, model: Path, model_id: str) -> None:
         self._reply = reply
 

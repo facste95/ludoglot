@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from macos.bridge import Bridge
+from desktop.bridge import Bridge
 from main import Plugin
 
 GAME, OTHER_GAME, NO_PROFILE = 620, 400, 0

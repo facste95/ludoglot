@@ -38,6 +38,7 @@ CONTENT = {
     "eng.traineddata": b"english data",
     "hy.gguf": b"hy model",
     "qwen.gguf": b"small qwen model",
+    "jpn.traineddata": b"japanese data",
 }
 
 
@@ -46,7 +47,7 @@ def artifact(name: str) -> Artifact:
     return Artifact(name, f"https://example.invalid/{name}", len(data), sha256(data).hexdigest())
 
 
-ENGINE, OCR, ENGLISH, HY, QWEN = map(artifact, CONTENT)
+ENGINE, OCR, ENGLISH, HY, QWEN, JAPANESE = map(artifact, CONTENT)
 COMMON = (ENGINE, OCR, ENGLISH)
 MODELS = {"hy-mt3": HY, "qwen3": QWEN}
 
@@ -76,11 +77,17 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         self.root = Path(directory.name) / "assets"  # Absent on the first run.
         self.requests: list[str] = []
         self.online = {
-            item.url: partial(BytesIO, CONTENT[item.name]) for item in (*COMMON, *MODELS.values())
+            item.url: partial(BytesIO, CONTENT[item.name])
+            for item in (*COMMON, JAPANESE, *MODELS.values())
         }
         for patch in (
             mock.patch.multiple(
-                catalog, MODELS=MODELS, COMMON=COMMON, ENGINE=ENGINE, OCR=OCR, ENGLISH=ENGLISH
+                catalog,
+                MODELS=MODELS,
+                COMMON=(ENGINE, OCR),
+                ENGINE=ENGINE,
+                OCR=OCR,
+                READERS={"en": ENGLISH, "ja": JAPANESE},
             ),
             mock.patch("translate_game.install.urlopen", self.open),
         ):
@@ -162,6 +169,31 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(self.requests, [item.url for item in (*COMMON, HY)])
         self.assertFalse(self.model(assets, "qwen3")["installed"])
 
+    async def test_another_language_only_adds_what_reads_it(self) -> None:
+        assets = await self.installed()
+        self.assertEqual(assets.catalog("ja")["source"], "ja")
+        entry = assets.catalog("ja")["models"]["hy-mt3"]
+        self.assertEqual((entry["installed"], entry["lacks"]), (False, "reader"))
+        self.assertEqual(assets.catalog("ja")["ocr"]["needed"], JAPANESE.size)
+        with self.assertRaises(ValueError):
+            await assets.prepare("hy-mt3", Event(), (), "ja")
+        self.requests.clear()
+        assets.install("hy-mt3", "ja")
+        await self.idle(assets)
+        self.assertEqual(self.requests, [JAPANESE.url])
+        paths = await assets.prepare("hy-mt3", Event(), (), "ja")
+        self.assertEqual(paths.data.name, "jpn.traineddata")
+        # English is still there, and its catalog says so.
+        self.assertTrue(self.model(assets)["installed"])
+        (self.root / ENGINE.name).unlink()
+        self.assertEqual(self.model(assets)["lacks"], "engine")
+
+    def test_an_unknown_language_is_refused(self) -> None:
+        assets = self.assets()
+        for source in ("xx", "", None, ["en"]):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                assets.catalog(source)  # type: ignore[arg-type]
+
     async def test_ocr_only_needs_neither_a_model_nor_the_server(self) -> None:
         assets = self.assets()
         await self.install(assets, "ocr-only")
@@ -236,6 +268,7 @@ class AssetsTest(unittest.IsolatedAsyncioTestCase):
                 self.online = fault
                 await self.install(assets, "qwen3")
                 self.assertTrue(assets.catalog()["message"])
+                self.assertEqual(assets.catalog()["messageModel"], "qwen3")
                 self.assertFalse(self.model(assets, "qwen3")["installed"])
                 paths = await assets.prepare("hy-mt3", Event())
                 assert paths.model is not None

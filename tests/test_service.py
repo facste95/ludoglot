@@ -20,9 +20,11 @@ from typing import Any
 from unittest import mock
 from urllib.error import URLError
 
+from support import Awake
 from translate_game.cli import CliError
 from translate_game.devices import Devices, Input
 from translate_game.live import ReadingTimeout
+from translate_game.still import ACROSS, DOWN, Print
 
 from main import Plugin
 
@@ -84,6 +86,9 @@ class Deck:
         self.held: set[str] = set()
         self.failing: dict[str, Exception] = {}
         self.recognized = 0
+        self.tiles: list[Print] = [(0.0,)] * (ACROSS * DOWN)
+        self.looks = 0
+        self.moving = False  # The scenery behind the text is never the same.
 
     @property
     def reads(self) -> int:
@@ -104,7 +109,9 @@ class Deck:
         if interrupted():
             raise InterruptedError if name == "prepare" else RuntimeError("Interrupted")
 
-    async def prepare(self, model: str, cancel: Event) -> SimpleNamespace:
+    async def prepare(
+        self, model: str, cancel: Event, _extra: tuple[str, ...] = (), _source: str = "en"
+    ) -> SimpleNamespace:
         await self.step("prepare", cancel.is_set)
         return SimpleNamespace(server=SERVER, model=model_file(model), ocr=OCR, data=ENGLISH)
 
@@ -121,6 +128,7 @@ class FakeCapture:
     def __init__(self, deck: Deck, band: str) -> None:
         self._deck = deck
         self.band = band
+        self.tiles: list[Print] = []
         self.reads = 0
         self.paused = False
         self.closed = False
@@ -130,7 +138,18 @@ class FakeCapture:
         self.reads += 1
         # Like the real one, a pause or a close interrupts the read in progress.
         await self._deck.step("read", lambda: self.paused or self.closed)
+        self._see()
         return self._deck.screen.encode()
+
+    async def look(self) -> bytes:
+        self._deck.looks += 1
+        self._see()
+        return b""
+
+    def _see(self) -> None:
+        if self._deck.moving:
+            self._deck.tiles = [(n + 100,) for (n, *_) in self._deck.tiles]
+        self.tiles = list(self._deck.tiles)
 
     async def pause(self) -> None:
         self.paused = True
@@ -139,7 +158,7 @@ class FakeCapture:
         self.closed = True
 
 
-class FakeRuntime:
+class FakeRuntime(Awake):
     def __init__(self, deck: Deck, *selection: object) -> None:
         self._deck = deck
         self.selection = selection
@@ -175,7 +194,9 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.clock = Clock()
         self.deck = Deck()
 
-        def prepare(_: object, model: str, cancel: Event) -> Awaitable[SimpleNamespace]:
+        def prepare(
+            _: object, model: str, cancel: Event, *_rest: object
+        ) -> Awaitable[SimpleNamespace]:
             return self.deck.prepare(model, cancel)
 
         def recognize(
@@ -614,7 +635,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         plugin = await self.plugin()
         self.assertTrue(await plugin.available())
         status = await plugin.start(GAME, True, CONFIG)
-        self.assertEqual(status.keys(), {"active", "message", "text", "suspended"})
+        self.assertEqual(status.keys(), {"active", "message", "text", "suspended", "saved"})
         self.assertTrue(status["active"], status["message"])
         await self.beat_until_shown(plugin, f"Italian: {FIRST}")
         await self.beat(plugin)
@@ -749,6 +770,17 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
                 await plugin.start(GAME, True, CONFIG)
                 await self.beat_until_shown(plugin, f"Italian: {FIRST}")
 
+    async def test_an_unexpected_error_ends_the_session_without_writing_its_text(self) -> None:
+        plugin = await self.plugin()
+        self.deck.failing = {"read": KeyError(FIRST)}
+        with self.assertLogs("ludoglot", "ERROR") as logs:
+            await plugin.start(GAME, True, CONFIG)
+            await self.beat_until(plugin, lambda status: not status["active"])
+        self.assertIn("KeyError", logs.output[0])
+        self.assertIn("supervisor.py", logs.output[0])
+        self.assertNotIn(FIRST, logs.output[0])
+        await self.assert_released()
+
     async def test_an_open_menu_suspends_reading_and_clears_the_subtitle(self) -> None:
         plugin = await self.plugin()
         await plugin.start(GAME, True, CONFIG)
@@ -774,6 +806,18 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         shown |= await self.beat(plugin, hidden=True)
         shown |= await self.beat_until_shown(plugin, f"Italian: {SECOND}")
         self.assertEqual(shown, {"", f"Italian: {SECOND}"})
+
+    async def test_manual_ignores_the_delay_but_keeps_it_for_automatic_reading(self) -> None:
+        plugin = await self.plugin()
+        clock = SimpleNamespace(monotonic=lambda: 0.0)
+        with mock.patch("main.time", clock), mock.patch("translate_game.supervisor.time", clock):
+            await plugin.start(GAME, True, {**DEFAULTS, "manual": True})
+            await self.beat_until(
+                plugin,
+                lambda status: status.get("canSnap") or "Waiting before" in status["message"],
+            )
+            self.assertTrue((await plugin.heartbeat(GAME, False))["canSnap"])
+        self.assertEqual((await plugin.profile(GAME, ""))["settings"]["delay"], 5)
 
     async def test_reading_waits_for_the_chosen_delay(self) -> None:
         plugin = await self.plugin()
@@ -986,6 +1030,20 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             await plugin.catalog()
         await plugin._unload()
 
+    async def test_unsaved_confirmation_is_retried_on_each_start(self) -> None:
+        plugin = await self.plugin()
+        config = {**DEFAULTS, "offline": True}
+        draft = {**config, "unsaved": True}
+        with mock.patch.object(Path, "write_text", side_effect=OSError(errno.ENOSPC, "full")):
+            self.assertFalse(await plugin.save_profile(GAME, config))
+            started = await plugin.start(GAME, True, draft)
+        self.assertEqual((started["active"], started.get("saved")), (True, False))
+        await plugin.stop()
+        self.assertNotIn("offline", (await plugin.profile(GAME, ""))["settings"])
+        started = await plugin.start(GAME, True, draft)
+        self.assertEqual((started["active"], started.get("saved")), (True, True))
+        self.assertIs((await plugin.profile(GAME, ""))["settings"].get("offline"), True)
+
     async def test_failed_write_leaves_no_partial_file(self) -> None:
         plugin = await self.plugin()
         with mock.patch.object(Path, "write_text", side_effect=OSError(errno.ENOSPC, "full")):
@@ -1150,6 +1208,104 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await plugin.save_profile(0, config))
         self.assertEqual((await plugin.profile(GAME, ""))["settings"], config)
 
+    async def looked(self, plugin: Plugin, seconds: float) -> list[bool]:
+        """Whether the translations were on screen, at each simulated fifth of a second."""
+        shown = []
+        for _ in range(round(seconds / 0.2)):
+            looks = self.deck.looks
+            shown.append(bool((await plugin.heartbeat(GAME, False, True)).get("blocks")))
+            self.clock.advance(0.2)
+            for _ in range(5):
+                await asyncio.sleep(STEP)
+                if self.deck.looks > looks:
+                    break
+        return shown
+
+    async def test_a_still_page_keeps_its_translations(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, PAGE)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertTrue(all(await self.looked(plugin, 9)))
+        self.assertFalse(all(await self.looked(plugin, 5)))  # Not forever.
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+
+    async def test_a_page_that_changes_is_read_again_at_once(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, PAGE)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertTrue(all(await self.looked(plugin, 2.4)))
+        reads = self.deck.reads
+        self.deck.screen = SECOND
+        self.deck.tiles = [(100.0,)] * len(self.deck.tiles)
+        self.assertFalse(all(await self.looked(plugin, 1)))
+        self.assertGreater(self.deck.reads, reads)
+        await self.beat_until(plugin, lambda s: SECOND in str(s.get("blocks")))
+
+    async def test_a_page_replaced_before_its_translation_shows_does_not_stay(self) -> None:
+        plugin = await self.plugin()
+        await plugin.start(GAME, True, PAGE)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.deck.tiles = [(100.0,)] * len(self.deck.tiles)
+        self.assertFalse(all(await self.looked(plugin, 1.6)))
+
+    async def test_a_new_page_does_not_show_only_the_buttons_it_shares(self) -> None:
+        plugin = await self.plugin()
+        self.deck.moving = True
+        texts = ["Close the menu"]
+
+        async def recognize(*args: object, **kwargs: object) -> str:
+            self.deck.recognized += 1
+            return "\n".join(
+                f"5\t1\t{i}\t1\t1\t1\t64\t{80 * i}\t{12 * len(text)}\t32\t98\t{text}"
+                for i, text in enumerate(texts, 1)
+            )
+
+        with mock.patch("translate_game.supervisor.recognize", recognize):
+            await plugin.start(GAME, True, PAGE)
+            await self.beat_until(plugin, lambda s: len(s.get("blocks") or []) == 1)
+            texts += ["Quick save", "Load the last save", "Zoom in"]
+            self.deck.screen = SECOND
+            waited = 0.0
+            for _ in range(400):
+                state = await plugin.heartbeat(GAME, False, True)
+                if len(state.get("blocks") or []) == 4:
+                    break
+                self.clock.advance(0.2)
+                waited += 0.2 * (self.deck.recognized == 2)
+                await asyncio.sleep(STEP)
+        self.assertEqual(len(state.get("blocks") or []), 4)
+        self.assertLess(waited, 2.5)
+
+    async def test_the_page_comes_back_while_it_is_read_again(self) -> None:
+        plugin = await self.plugin()
+        self.deck.moving = True
+        await plugin.start(GAME, True, PAGE)
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertTrue(plugin.running)
+        reads = self.deck.reads
+        reading, finish = asyncio.Event(), asyncio.Event()
+
+        async def recognize(*args: object, **kwargs: object) -> str:
+            reading.set()
+            await finish.wait()
+            return f"5\t1\t1\t1\t1\t1\t64\t80\t180\t32\t98\t{FIRST}"
+
+        self.deck.screen += " "  # Another picture of the same text.
+        with mock.patch("translate_game.supervisor.recognize", recognize):
+            for _ in range(200):
+                self.clock.advance(0.2)
+                await plugin.heartbeat(GAME, False, True)
+                await asyncio.sleep(STEP)
+                if reading.is_set():
+                    break
+            self.assertGreater(self.deck.reads, reads)
+            for _ in range(3):
+                self.assertTrue((await plugin.heartbeat(GAME, False, True)).get("blocks"))
+            self.assertEqual(self.deck.reads, reads + 1)  # They are on screen: no other picture.
+            finish.set()
+            await asyncio.sleep(STEP * 3)
+            self.assertTrue((await plugin.heartbeat(GAME, False, True)).get("blocks"))
+
     async def test_on_input_waits_for_quiet_and_does_not_translate_fragments(self) -> None:
         plugin = await self.plugin()
         self.deck.screen = "Hel"
@@ -1175,6 +1331,32 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         await plugin.heartbeat(GAME, False, True)
         await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
         self.assertEqual((self.deck.reads, self.deck.translated), (3, ["Hello there!"]))
+
+    async def test_on_input_one_press_is_enough_for_one_other_word(self) -> None:
+        plugin = await self.plugin()
+        north, south = (f"You must attack the {side} gate now." for side in ("north", "south"))
+        self.deck.screen = north
+        await plugin.start(GAME, True, {**PAGE, "onInput": True})
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.deck.screen = south
+        self.press(plugin)
+        await self.beat_until(plugin, lambda _: south in self.deck.translated)
+        self.assertEqual(self.deck.translated, [north, south])
+
+    async def test_on_input_stops_reading_a_word_that_never_settles(self) -> None:
+        plugin = await self.plugin()
+        self.deck.screen = "You must attack the north gate now."
+        await plugin.start(GAME, True, {**PAGE, "onInput": True})
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.press(plugin)
+        reads = self.deck.reads
+        for turn in range(12):
+            self.deck.screen = f"You must attack the nort{'bn'[turn % 2]} gate now."
+            self.clock.advance(0.6)
+            await self.beat(plugin, times=4)
+        self.assertIn(self.deck.reads - reads, range(3, 6))
+        await self.beat_until(plugin, lambda s: bool(s.get("blocks")))
+        self.assertEqual(len(self.deck.translated), 1)
 
     async def test_suspend_across_menu_keeps_one_model_and_manual_waits(self) -> None:
         for mode in ({"manual": True}, {"onInput": True}, {}):

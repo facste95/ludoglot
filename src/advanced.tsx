@@ -1,8 +1,9 @@
-import { PanelSection, PanelSectionRow as Row, ToggleField } from "@decky/ui";
+import { PanelSectionRow as Row, SliderField, ToggleField } from "@decky/ui";
 import { useState } from "react";
-import { type AI, PRESETS, pace } from "./ai";
-import { labelLook } from "./display";
+import { type AI, isGoogle, PRESETS, pace } from "./ai";
+import { Preview } from "./preview";
 import { Select } from "./select";
+import { Card } from "./theme";
 
 const story: Record<string, { label: string; description: string }> = {
   context: {
@@ -19,8 +20,8 @@ const story: Record<string, { label: string; description: string }> = {
     description: "Saves them without asking. They only advise the model, unlike your own rules.",
   },
 };
-const fonts = { sans: "Sans serif", serif: "Serif", mono: "Monospace" };
-const sizes = [14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48];
+const fonts = { sans: "Sans serif", serif: "Serif", mono: "Monospace", legible: "Easy to read" };
+const scales = [125, 150, 175, 200];
 const colors = {
   "": "Automatic",
   "#ffffff": "White",
@@ -44,7 +45,7 @@ function timingOptions(value: number, timeout: boolean) {
 
 /** Hy-MT3 and Google cannot read notes, so the context model checks their dialogue with them. */
 const checksDialogue = ({ translation: { provider, model } }: AI) =>
-  provider === "google" || (provider === "local" && model === "hy-mt3");
+  isGoogle(provider) || (provider === "local" && model === "hy-mt3");
 
 function timingRows(ai: AI, manual: boolean) {
   const separateAnalysis =
@@ -56,7 +57,7 @@ function timingRows(ai: AI, manual: boolean) {
   ];
 }
 
-export function readingPreset(ai: AI) {
+function readingPreset(ai: AI) {
   const rows = timingRows(ai, false);
   return PRESETS.map((o) => o.data).find((ms) => {
     const defaults: Record<string, number[]> = pace(ms, ai.translation.provider === "local");
@@ -91,39 +92,23 @@ export function ContextOptions({ ai, change }: Options) {
       />
     </Row>
   ));
-  return <PanelSection>{checks}</PanelSection>;
+  return <Card title="Story">{checks}</Card>;
 }
 
-export function ScreenOptions({
-  ai,
-  change,
-  anonymous,
-  manual,
-}: Options & {
-  manual: boolean;
-  anonymous: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [baseOpen, setBaseOpen] = useState(false);
+export function Look({ ai, change, anonymous }: Options & { anonymous: boolean }) {
   const base = ai.baseStyle ?? {};
-  const rows = timingRows(ai, manual);
   return (
-    <PanelSection>
-      <Row>
-        <ToggleField
-          label="Font, colors and opacity"
-          checked={baseOpen}
-          description={anonymous ? "Temporary for this session." : "Saved for this game."}
-          onChange={setBaseOpen}
-        />
-      </Row>
-      {baseOpen && (
-        <>
-          <Row>
-            <div style={{ ...labelLook({ ...base, customInk: !!base.color }), padding: "8px" }}>
-              Sample text
-            </div>
-          </Row>
+    <div className="ludoglot-look">
+      <style>{`
+        .ludoglot-look { display: grid; grid-template-columns: minmax(0, 1fr) 44%; align-items: start; gap: 24px; }
+        .ludoglot-look > .ludoglot-preview { position: sticky; top: 12px; }
+        @media (max-width: 899px) {
+          .ludoglot-look { grid-template-columns: minmax(0, 1fr) 40%; gap: 16px; }
+        }
+      `}</style>
+      <div>
+        <Card title="Text">
+          {anonymous && <Row>Temporary for this session.</Row>}
           <Row>
             <Select
               label="Font"
@@ -136,12 +121,20 @@ export function ScreenOptions({
             <Select
               label="Text size"
               description="Long translations may still use smaller text."
-              selectedOption={base.size ?? 0}
+              selectedOption={base.size ?? base.scale ?? 100}
               rgOptions={[
-                { data: 0, label: "Same as the game" },
-                ...sizes.map((data) => ({ data, label: String(data) })),
+                { data: 100, label: "Same as the game" },
+                ...scales.map((data) => ({ data, label: `${data}%` })),
+                ...(base.scale && base.scale > 100 && !scales.includes(base.scale)
+                  ? [{ data: base.scale, label: `${base.scale}%` }]
+                  : []),
+                ...(base.size ? [{ data: base.size, label: `Fixed · ${base.size}` }] : []),
               ]}
-              onChange={(o) => change({ baseStyle: { ...base, size: o.data || undefined } })}
+              onChange={({ data }) =>
+                change({
+                  baseStyle: { ...base, size: undefined, scale: data > 100 ? data : undefined },
+                })
+              }
             />
           </Row>
           {(["color", "background"] as const).map((key) => (
@@ -155,22 +148,47 @@ export function ScreenOptions({
             </Row>
           ))}
           <Row>
-            <Select
+            <SliderField
               label="Background opacity"
-              selectedOption={base.opacity ?? 100}
-              rgOptions={Array.from({ length: 11 }, (_, i) => ({
-                data: i * 10,
-                label: `${i * 10}%`,
-              }))}
-              onChange={(o) => change({ baseStyle: { ...base, opacity: o.data } })}
+              min={0}
+              max={100}
+              step={10}
+              showValue
+              valueSuffix="%"
+              value={base.opacity ?? 100}
+              onChange={(opacity) => change({ baseStyle: { ...base, opacity } })}
             />
           </Row>
           {(base.opacity ?? 100) < 80 && <Row>The original text may show through.</Row>}
-        </>
-      )}
+        </Card>
+      </div>
+      <div className="ludoglot-preview">
+        <Preview style={base} />
+      </div>
+    </div>
+  );
+}
 
+export function Timings({ ai, change, manual }: Options & { manual: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const rows = timingRows(ai, manual);
+  return (
+    <Card title="Timing">
+      {!manual && (
+        <Row>
+          <Select
+            label="Pace"
+            selectedOption={readingPreset(ai) ?? -1}
+            rgOptions={[...PRESETS, { data: -1, label: "Custom" }]}
+            onChange={({ data }) => {
+              if (data === -1) setExpanded(true);
+              else change({ timing: pace(data, ai.translation.provider === "local") });
+            }}
+          />
+        </Row>
+      )}
       <Row>
-        <ToggleField label="Frequency and timeouts" checked={expanded} onChange={setExpanded} />
+        <ToggleField label="Advanced" checked={expanded} onChange={setExpanded} />
       </Row>
       {expanded &&
         rows.map(({ key, title, fields }) => {
@@ -194,6 +212,6 @@ export function ScreenOptions({
             </Row>
           ));
         })}
-    </PanelSection>
+    </Card>
   );
 }
